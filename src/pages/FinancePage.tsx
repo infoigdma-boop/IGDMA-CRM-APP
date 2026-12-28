@@ -15,6 +15,7 @@ import {
   writeAuditLog,
 } from '../services/firestoreService';
 import { notifyActivity } from '../services/notificationService';
+import { submitApprovalRequest } from '../services/approvalService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { KpiCard } from '../components/ui/KpiCard';
 import { Modal } from '../components/ui/Modal';
@@ -24,6 +25,7 @@ import {
   ALL_CURRENCIES,
   INVOICE_STATUSES,
   isFinanceOrAdminRole,
+  isOwnerOrAdminRole,
   PAYMENT_METHODS,
   type CrmClient,
   type CrmExpense,
@@ -82,6 +84,7 @@ export const FinancePage: React.FC = () => {
     description: '',
   });
 
+  const isOwnerOrAdmin = profile ? isOwnerOrAdminRole(profile.role) : false;
   const canWrite = profile
     ? isFinanceOrAdminRole(profile.role) && hasCapability('manage_invoices', profile.role)
     : false;
@@ -152,15 +155,49 @@ export const FinancePage: React.FC = () => {
 
   const saveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canWrite || !invForm.clientId) return;
+    if (!canWrite || !invForm.clientId || !profile) return;
     const id = makeId('inv');
+    const cleanItems = lineItems.filter((l) => l.description.trim()).slice(0, 100);
+    const targetClient = clients.find((c) => c.id === invForm.clientId);
+
     try {
+      if (!isOwnerOrAdmin && (invForm.status === 'Paid' || invForm.status === 'Cancelled')) {
+        await submitApprovalRequest({
+          type: 'finance_major_change',
+          action: 'create',
+          entityType: 'crm_invoices',
+          entityId: id,
+          clientId: invForm.clientId,
+          title: `Create ${invForm.status} invoice ${invForm.invoiceNumber}`,
+          summary: `${profile.displayName} requested creating invoice ${invForm.invoiceNumber} (${invForm.currency} ${total.toFixed(2)}) directly in ${invForm.status} status.`,
+          proposedValues: {
+            invoiceNumber: clampStr(invForm.invoiceNumber, 40),
+            clientId: invForm.clientId,
+            currency: invForm.currency,
+            lineItems: cleanItems,
+            subtotal,
+            taxRate: taxRateNum,
+            taxAmount,
+            total,
+            status: invForm.status,
+            issueDate: invForm.issueDate,
+            dueDate: invForm.dueDate,
+          },
+          requester: profile,
+          clientName: targetClient?.name,
+          dueDate: invForm.dueDate,
+        });
+        setInvoiceModal(false);
+        showToast('Invoice submitted for Owner/Admin approval', 'info');
+        return;
+      }
+
       await createDocumentWithId('crm_invoices', id, {
         id,
         invoiceNumber: clampStr(invForm.invoiceNumber, 40),
         clientId: invForm.clientId,
         currency: invForm.currency,
-        lineItems: lineItems.filter((l) => l.description.trim()).slice(0, 100),
+        lineItems: cleanItems,
         subtotal,
         taxRate: taxRateNum,
         taxAmount,
@@ -176,26 +213,23 @@ export const FinancePage: React.FC = () => {
         entityId: id,
         summary: `Created invoice ${invForm.invoiceNumber} (${invForm.currency} ${total})`,
       });
-      if (profile) {
-        const targetClient = clients.find((c) => c.id === invForm.clientId);
-        void notifyActivity({
-          eventType: 'invoice_sent',
-          category: 'finance',
-          title: `Invoice ${invForm.invoiceNumber} (${invForm.status})`,
-          body: `Invoice ${invForm.invoiceNumber} for ${formatMoney(total, invForm.currency)} is due ${invForm.dueDate}.`,
-          linkTab: 'finance',
-          actorUid: profile.uid,
-          actorName: profile.displayName,
-          notifyAgencyLeadership: true,
-          recipientEmails:
-            invForm.status !== 'Draft' && targetClient?.primaryEmail
-              ? [targetClient.primaryEmail]
-              : undefined,
-          clientName: targetClient?.name,
-          amountLabel: `${invForm.currency} ${total.toFixed(2)}`,
-          dueDate: invForm.dueDate,
-        });
-      }
+      void notifyActivity({
+        eventType: 'invoice_sent',
+        category: 'finance',
+        title: `Invoice ${invForm.invoiceNumber} (${invForm.status})`,
+        body: `Invoice ${invForm.invoiceNumber} for ${formatMoney(total, invForm.currency)} is due ${invForm.dueDate}.`,
+        linkTab: 'finance',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        notifyAgencyLeadership: true,
+        recipientEmails:
+          invForm.status !== 'Draft' && targetClient?.primaryEmail
+            ? [targetClient.primaryEmail]
+            : undefined,
+        clientName: targetClient?.name,
+        amountLabel: `${invForm.currency} ${total.toFixed(2)}`,
+        dueDate: invForm.dueDate,
+      });
       setInvoiceModal(false);
       showToast('Invoice created', 'success');
       await loadData();
@@ -206,12 +240,44 @@ export const FinancePage: React.FC = () => {
 
   const savePayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canWrite || !payForm.invoiceId) return;
+    if (!canWrite || !payForm.invoiceId || !profile) return;
     const inv = invoices.find((i) => i.id === payForm.invoiceId);
     if (!inv) return;
     const amt = Math.max(0.01, Number(payForm.amount) || 0);
     const id = makeId('pay');
+    const targetClient = clients.find((c) => c.id === inv.clientId);
+
     try {
+      if (!isOwnerOrAdmin && amt >= inv.total) {
+        await submitApprovalRequest({
+          type: 'finance_major_change',
+          action: 'update',
+          entityType: 'crm_invoices',
+          entityId: inv.id,
+          clientId: inv.clientId,
+          title: `Mark invoice ${inv.invoiceNumber} as Paid`,
+          summary: `${profile.displayName} recorded ${formatMoney(amt, inv.currency)} via ${payForm.method} and requested marking ${inv.invoiceNumber} Paid.`,
+          previousValues: { status: inv.status, total: inv.total },
+          proposedValues: {
+            status: 'Paid',
+            _recordPayment: {
+              clientId: inv.clientId,
+              amount: amt,
+              currency: inv.currency,
+              method: payForm.method,
+              reference: payForm.reference.trim() ? clampStr(payForm.reference, 140) : undefined,
+              paidAt: payForm.paidAt,
+            },
+          },
+          requester: profile,
+          clientName: targetClient?.name,
+          dueDate: payForm.paidAt,
+        });
+        setPayModal(false);
+        showToast('Payment approval requested', 'info', 'Owner/Admin must approve marking an invoice Paid.');
+        return;
+      }
+
       await createDocumentWithId('crm_payments', id, {
         id,
         invoiceId: inv.id,
@@ -232,23 +298,20 @@ export const FinancePage: React.FC = () => {
         entityId: id,
         summary: `Recorded payment of ${inv.currency} ${amt} for ${inv.invoiceNumber}`,
       });
-      if (profile) {
-        const targetClient = clients.find((c) => c.id === inv.clientId);
-        void notifyActivity({
-          eventType: 'payment_recorded',
-          category: 'finance',
-          title: `Payment received: ${inv.invoiceNumber}`,
-          body: `Recorded ${formatMoney(amt, inv.currency)} via ${payForm.method} for invoice ${inv.invoiceNumber}.`,
-          linkTab: 'finance',
-          actorUid: profile.uid,
-          actorName: profile.displayName,
-          notifyAgencyLeadership: true,
-          recipientEmails: targetClient?.primaryEmail ? [targetClient.primaryEmail] : undefined,
-          clientName: targetClient?.name,
-          amountLabel: `${inv.currency} ${amt.toFixed(2)}`,
-          dueDate: payForm.paidAt,
-        });
-      }
+      void notifyActivity({
+        eventType: 'payment_recorded',
+        category: 'finance',
+        title: `Payment received: ${inv.invoiceNumber}`,
+        body: `Recorded ${formatMoney(amt, inv.currency)} via ${payForm.method} for invoice ${inv.invoiceNumber}.`,
+        linkTab: 'finance',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        notifyAgencyLeadership: true,
+        recipientEmails: targetClient?.primaryEmail ? [targetClient.primaryEmail] : undefined,
+        clientName: targetClient?.name,
+        amountLabel: `${inv.currency} ${amt.toFixed(2)}`,
+        dueDate: payForm.paidAt,
+      });
       setPayModal(false);
       showToast('Payment recorded', 'success');
       await loadData();
@@ -261,16 +324,38 @@ export const FinancePage: React.FC = () => {
     e.preventDefault();
     if (!canExpenses || !profile) return;
     const id = makeId('exp');
+    const amount = Math.max(0.01, Number(expForm.amount) || 0);
+    const expensePayload = {
+      category: clampStr(expForm.category, 80),
+      vendor: clampStr(expForm.vendor, 140),
+      amount,
+      currency: expForm.currency,
+      date: expForm.date,
+      description: clampStr(expForm.description || expForm.vendor, 1000),
+      recordedBy: profile.uid,
+    };
+
     try {
+      if (!isOwnerOrAdmin && amount >= 500) {
+        await submitApprovalRequest({
+          type: 'finance_major_change',
+          action: 'create',
+          entityType: 'crm_expenses',
+          entityId: id,
+          title: `Approve expense: ${expensePayload.vendor} (${formatMoney(amount, expForm.currency)})`,
+          summary: `${profile.displayName} submitted a high-value expense (${formatMoney(amount, expForm.currency)} at ${expensePayload.vendor}) for Owner/Admin approval.`,
+          proposedValues: expensePayload,
+          requester: profile,
+          dueDate: expForm.date,
+        });
+        setExpModal(false);
+        showToast('Expense submitted for Owner/Admin approval', 'info', 'Expenses of 500+ require leadership sign-off.');
+        return;
+      }
+
       await createDocumentWithId('crm_expenses', id, {
         id,
-        category: clampStr(expForm.category, 80),
-        vendor: clampStr(expForm.vendor, 140),
-        amount: Math.max(0.01, Number(expForm.amount) || 0),
-        currency: expForm.currency,
-        date: expForm.date,
-        description: clampStr(expForm.description || expForm.vendor, 1000),
-        recordedBy: profile.uid,
+        ...expensePayload,
         createdAt: serverTimestamp(),
       });
       await writeAuditLog({
@@ -349,7 +434,24 @@ export const FinancePage: React.FC = () => {
           {canWrite && (
             <button
               type="button"
-              onClick={() => void deleteDocumentById('crm_invoices', r.id).then(() => loadData())}
+              onClick={() => {
+                if (!profile) return;
+                if (isOwnerOrAdmin) {
+                  void deleteDocumentById('crm_invoices', r.id).then(() => loadData());
+                } else {
+                  void submitApprovalRequest({
+                    type: 'delete_request',
+                    action: 'delete',
+                    entityType: 'crm_invoices',
+                    entityId: r.id,
+                    clientId: r.clientId,
+                    title: `Delete invoice ${r.invoiceNumber}`,
+                    summary: `${profile.displayName} requested deletion of invoice ${r.invoiceNumber} (${formatMoney(r.total, r.currency)}).`,
+                    previousValues: { invoiceNumber: r.invoiceNumber, total: r.total, status: r.status },
+                    requester: profile,
+                  }).then(() => showToast('Deletion submitted for Owner/Admin approval', 'info'));
+                }
+              }}
               className="p-2 text-slate-400 hover:text-rose-600 rounded-lg"
               aria-label="Delete invoice"
             >
@@ -398,10 +500,26 @@ export const FinancePage: React.FC = () => {
       header: '',
       align: 'right',
       render: (r) =>
-        canWrite ? (
+        canExpenses ? (
           <button
             type="button"
-            onClick={() => void deleteDocumentById('crm_expenses', r.id).then(() => loadData())}
+            onClick={() => {
+              if (!profile) return;
+              if (isOwnerOrAdmin) {
+                void deleteDocumentById('crm_expenses', r.id).then(() => loadData());
+              } else {
+                void submitApprovalRequest({
+                  type: 'delete_request',
+                  action: 'delete',
+                  entityType: 'crm_expenses',
+                  entityId: r.id,
+                  title: `Delete expense: ${r.vendor}`,
+                  summary: `${profile.displayName} requested deletion of expense "${r.vendor}" (${formatMoney(r.amount, r.currency)}).`,
+                  previousValues: { vendor: r.vendor, amount: r.amount, date: r.date },
+                  requester: profile,
+                }).then(() => showToast('Deletion submitted for Owner/Admin approval', 'info'));
+              }
+            }}
             className="p-2 text-slate-400 hover:text-rose-600"
             aria-label="Delete expense"
           >

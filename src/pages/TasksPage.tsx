@@ -15,11 +15,13 @@ import {
   writeAuditLog,
 } from '../services/firestoreService';
 import { notifyActivity } from '../services/notificationService';
+import { submitApprovalRequest } from '../services/approvalService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
 import {
+  isOwnerOrAdminRole,
   isSalesOrManagerRole,
   isStaffRole,
   PRIORITIES,
@@ -72,11 +74,14 @@ export const TasksPage: React.FC<TasksPageProps> = ({
   const [feedback, setFeedback] = useState('');
 
   const isStaff = profile ? isStaffRole(profile.role) : false;
+  const isOwnerOrAdmin = profile ? isOwnerOrAdminRole(profile.role) : false;
   const canDelete = profile
     ? isSalesOrManagerRole(profile.role) && hasCapability('delete_tasks', profile.role)
     : false;
   const canCreateTask = profile
-    ? hasCapability('create_tasks', profile.role) && (isStaff || projects.length > 0)
+    ? isStaff
+      ? hasCapability('create_tasks', profile.role)
+      : projects.length > 0
     : false;
 
   const canEditTask = (task: CrmTask) =>
@@ -345,7 +350,25 @@ export const TasksPage: React.FC<TasksPageProps> = ({
           {canDelete && (
             <button
               type="button"
-              onClick={() => void deleteDocumentById('crm_tasks', r.id).then(() => loadData())}
+              onClick={() => {
+                if (!profile) return;
+                if (isOwnerOrAdmin) {
+                  void deleteDocumentById('crm_tasks', r.id).then(() => loadData());
+                } else {
+                  void submitApprovalRequest({
+                    type: 'delete_request',
+                    action: 'delete',
+                    entityType: 'crm_tasks',
+                    entityId: r.id,
+                    clientId: r.clientId,
+                    title: `Delete task: ${r.title}`,
+                    summary: `${profile.displayName} requested permanent deletion of task "${r.title}".`,
+                    previousValues: { title: r.title, status: r.status, dueDate: r.dueDate },
+                    requester: profile,
+                    projectName: projectName(r.projectId),
+                  }).then(() => showToast('Deletion submitted for Owner/Admin approval', 'info'));
+                }
+              }}
               className="p-2 text-slate-400 hover:text-rose-600"
               aria-label="Delete task"
             >

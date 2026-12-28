@@ -15,11 +15,13 @@ import {
   writeAuditLog,
 } from '../services/firestoreService';
 import { notifyActivity } from '../services/notificationService';
+import { submitApprovalRequest } from '../services/approvalService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
 import {
+  isOwnerOrAdminRole,
   isSalesOrManagerRole,
   isStaffRole,
   PRIORITIES,
@@ -77,14 +79,13 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   });
 
   const isStaff = profile ? isStaffRole(profile.role) : false;
+  const isOwnerOrAdmin = profile ? isOwnerOrAdminRole(profile.role) : false;
   const canManageAllProjects = profile
     ? isSalesOrManagerRole(profile.role) && hasCapability('manage_projects', profile.role)
     : false;
-  const canClientCreateProject = profile
-    ? !isStaff && hasCapability('manage_projects', profile.role)
-    : false;
+  const canClientCreateProject = Boolean(profile && !isStaff);
   const canCreateProject = canManageAllProjects || canClientCreateProject;
-  const canCreateTask = profile ? hasCapability('create_tasks', profile.role) : false;
+  const canCreateTask = Boolean(profile && (!isStaff || hasCapability('create_tasks', profile.role)));
 
   const canEditProject = (project: CrmProject) => {
     if (canManageAllProjects) return true;
@@ -92,7 +93,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
       canClientCreateProject &&
         profile &&
         project.managerUid === profile.uid &&
-        profile.clientIds.includes(project.clientId)
+        (profile.clientIds.includes(project.clientId) || project.clientId === `cli_${profile.uid}`)
     );
   };
 
@@ -170,7 +171,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
       }
 
       if (editing) {
-        if (isStaff && canManageAllProjects) {
+        const nextBudget = Math.max(0, Number(form.budgetUsd) || 0);
+        const targetClient = clients.find((c) => c.id === targetClientId);
+
+        if (isOwnerOrAdmin) {
           await updateDocumentFields('crm_projects', editing.id, {
             clientId: targetClientId,
             ...(form.serviceId ? { serviceId: form.serviceId } : {}),
@@ -178,30 +182,132 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
             status: form.status,
             startDate: form.startDate,
             dueDate: form.dueDate,
-            budgetUsd: Math.max(0, Number(form.budgetUsd) || 0),
+            budgetUsd: nextBudget,
           });
+          showToast('Project updated', 'success');
+        } else if (isStaff && canManageAllProjects) {
+          const majorChanges: Record<string, unknown> = {};
+          const prevMajor: Record<string, unknown> = {};
+
+          if (targetClientId !== editing.clientId) {
+            majorChanges.clientId = targetClientId;
+            prevMajor.clientId = editing.clientId;
+          }
+          if (nextBudget !== editing.budgetUsd) {
+            majorChanges.budgetUsd = nextBudget;
+            prevMajor.budgetUsd = editing.budgetUsd;
+          }
+          if (form.dueDate !== editing.dueDate) {
+            majorChanges.dueDate = form.dueDate;
+            prevMajor.dueDate = editing.dueDate;
+          }
+          if ((form.status === 'Completed' || form.status === 'On Hold') && form.status !== editing.status) {
+            majorChanges.status = form.status;
+            prevMajor.status = editing.status;
+          }
+
+          const minorPatch: Record<string, unknown> = {};
+          if (clampStr(form.name, 160) !== editing.name) minorPatch.name = clampStr(form.name, 160);
+          if (form.startDate !== editing.startDate) minorPatch.startDate = form.startDate;
+          if (form.serviceId && form.serviceId !== (editing.serviceId || '')) minorPatch.serviceId = form.serviceId;
+          if (
+            form.status !== editing.status &&
+            form.status !== 'Completed' &&
+            form.status !== 'On Hold'
+          ) {
+            minorPatch.status = form.status;
+          }
+
+          if (Object.keys(minorPatch).length > 0) {
+            await updateDocumentFields('crm_projects', editing.id, minorPatch);
+          }
+
+          if (Object.keys(majorChanges).length > 0) {
+            await submitApprovalRequest({
+              type: 'project_major_change',
+              action: 'update',
+              entityType: 'crm_projects',
+              entityId: editing.id,
+              clientId: editing.clientId,
+              title: `Major update: ${editing.name}`,
+              summary: `${profile.displayName} proposed major changes (${Object.keys(majorChanges).join(', ')}) on project "${editing.name}".`,
+              previousValues: prevMajor,
+              proposedValues: majorChanges,
+              requester: profile,
+              projectName: editing.name,
+              clientName: targetClient?.name,
+              dueDate: form.dueDate,
+            });
+            showToast(
+              'Major changes queued for approval',
+              'info',
+              'Owner/Admin must approve budget, deadline, client, or completion updates.'
+            );
+          } else {
+            showToast('Project updated', 'success');
+          }
         } else {
-          // Client updates only editable fields permitted by Firestore rules
-          await updateDocumentFields('crm_projects', editing.id, {
-            ...(form.serviceId ? { serviceId: form.serviceId } : {}),
-            name: clampStr(form.name, 160),
-            startDate: form.startDate,
-            dueDate: form.dueDate,
-            budgetUsd: Math.max(0, Number(form.budgetUsd) || 0),
-          });
+          // Client updates: name, startDate, serviceId apply directly; budget/dueDate wait for Owner/Admin approval
+          const minorPatch: Record<string, unknown> = {};
+          if (clampStr(form.name, 160) !== editing.name) minorPatch.name = clampStr(form.name, 160);
+          if (form.startDate !== editing.startDate) minorPatch.startDate = form.startDate;
+          if (form.serviceId && form.serviceId !== (editing.serviceId || '')) minorPatch.serviceId = form.serviceId;
+          if (Object.keys(minorPatch).length > 0) {
+            await updateDocumentFields('crm_projects', editing.id, minorPatch);
+          }
+
+          const majorChanges: Record<string, unknown> = {};
+          const prevMajor: Record<string, unknown> = {};
+          if (nextBudget !== editing.budgetUsd) {
+            majorChanges.budgetUsd = nextBudget;
+            prevMajor.budgetUsd = editing.budgetUsd;
+          }
+          if (form.dueDate !== editing.dueDate) {
+            majorChanges.dueDate = form.dueDate;
+            prevMajor.dueDate = editing.dueDate;
+          }
+
+          if (Object.keys(majorChanges).length > 0) {
+            await submitApprovalRequest({
+              type: 'project_major_change',
+              action: 'update',
+              entityType: 'crm_projects',
+              entityId: editing.id,
+              clientId: editing.clientId,
+              title: `Client edit request: ${editing.name}`,
+              summary: `${profile.displayName} requested changes (${Object.keys(majorChanges).join(', ')}) on project "${editing.name}".`,
+              previousValues: prevMajor,
+              proposedValues: majorChanges,
+              requester: profile,
+              projectName: editing.name,
+              dueDate: form.dueDate,
+            });
+            showToast(
+              'Changes submitted for Owner/Admin approval',
+              'info',
+              'Budget and deadline edits take effect once approved.'
+            );
+          } else {
+            showToast('Project updated', 'success');
+          }
         }
-        showToast('Project updated', 'success');
       } else {
         const id = makeId('prj');
         const nextStatus: ProjectStatus = isStaff ? form.status : 'Planning';
+        const approvalId = !isStaff ? makeId('apr') : undefined;
+        const cleanName = clampStr(form.name, 160);
+        const budgetNum = Math.max(0, Number(form.budgetUsd) || 0);
+
         const payload: Record<string, unknown> = {
           id,
           clientId: targetClientId,
-          name: clampStr(form.name, 160),
+          name: cleanName,
           status: nextStatus,
+          approvalStatus: isStaff ? 'Approved' : 'Pending Approval',
+          ...(approvalId ? { approvalId } : {}),
           startDate: form.startDate,
           dueDate: form.dueDate,
-          budgetUsd: Math.max(0, Number(form.budgetUsd) || 0),
+          budgetUsd: budgetNum,
           managerUid: profile.uid,
           createdAt: serverTimestamp(),
         };
@@ -244,33 +350,61 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
             }
           }
         }
-        await writeAuditLog({
-          action: isStaff ? 'CREATE_PROJECT' : 'CLIENT_CREATE_PROJECT',
-          entityType: 'crm_projects',
-          entityId: id,
-          summary: `${isStaff ? 'Created' : 'Client created'} project "${clampStr(form.name, 120)}"${spawned ? ` with ${spawned} template tasks` : ''}.`,
-        });
+
         const targetClient = clients.find((c) => c.id === targetClientId);
-        void notifyActivity({
-          eventType: 'project_created',
-          category: 'project',
-          title: isStaff
-            ? `New project: ${clampStr(form.name, 90)}`
-            : `Client project request: ${clampStr(form.name, 80)}`,
-          body: `${profile.displayName} created "${clampStr(form.name, 120)}"${targetClient ? ` for ${targetClient.name}` : ''}${spawned ? ` (${spawned} starter tasks created)` : ''}.`,
-          linkTab: 'projects',
-          actorUid: profile.uid,
-          actorName: profile.displayName,
-          notifyAgencyLeadership: true,
-          recipientEmails: isStaff && targetClient?.primaryEmail ? [targetClient.primaryEmail] : undefined,
-          clientName: targetClient?.name,
-          projectName: form.name,
-          dueDate: form.dueDate,
-        });
+
+        if (!isStaff && approvalId) {
+          await submitApprovalRequest({
+            id: approvalId,
+            type: 'client_project',
+            action: 'create_project',
+            entityType: 'crm_projects',
+            entityId: id,
+            clientId: targetClientId,
+            title: `Client project: ${cleanName}`,
+            summary: `${profile.displayName} submitted new project "${cleanName}" ($${budgetNum.toLocaleString()}, due ${form.dueDate}) for Owner/Admin approval.`,
+            proposedValues: {
+              name: cleanName,
+              clientId: targetClientId,
+              budgetUsd: budgetNum,
+              startDate: form.startDate,
+              dueDate: form.dueDate,
+              status: 'Planning',
+            },
+            requester: profile,
+            projectName: cleanName,
+            clientName: targetClient?.name,
+            dueDate: form.dueDate,
+          });
+        } else {
+          await writeAuditLog({
+            action: 'CREATE_PROJECT',
+            entityType: 'crm_projects',
+            entityId: id,
+            summary: `Created project "${clampStr(form.name, 120)}"${spawned ? ` with ${spawned} template tasks` : ''}.`,
+          });
+          void notifyActivity({
+            eventType: 'project_created',
+            category: 'project',
+            title: `New project: ${clampStr(form.name, 90)}`,
+            body: `${profile.displayName} created "${clampStr(form.name, 120)}"${targetClient ? ` for ${targetClient.name}` : ''}${spawned ? ` (${spawned} starter tasks created)` : ''}.`,
+            linkTab: 'projects',
+            actorUid: profile.uid,
+            actorName: profile.displayName,
+            notifyAgencyLeadership: true,
+            recipientEmails: targetClient?.primaryEmail ? [targetClient.primaryEmail] : undefined,
+            clientName: targetClient?.name,
+            projectName: form.name,
+            dueDate: form.dueDate,
+          });
+        }
+
         showToast(
-          'Project created',
+          !isStaff ? 'Submitted for Owner/Admin approval' : 'Project created',
           'success',
-          spawned > 0
+          !isStaff
+            ? 'Your project is in Planning & waiting for Owner/Admin review.'
+            : spawned > 0
             ? `Spawned ${spawned} tasks from service template.`
             : 'Click Tasks on your project to add tasks anytime.'
         );
@@ -358,7 +492,12 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
       header: 'Project',
       render: (r) => (
         <div>
-          <p className="font-medium text-slate-900 dark:text-slate-100">{r.name}</p>
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="font-medium text-slate-900 dark:text-slate-100">{r.name}</p>
+            {(r.approvalStatus === 'Pending Approval' || r.approvalStatus === 'Rejected') && (
+              <StatusBadge status={r.approvalStatus} />
+            )}
+          </div>
           <p className="text-xs text-slate-500">
             {clientName(r.clientId)} · {serviceName(r.serviceId)}
           </p>
@@ -408,9 +547,30 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
             {canManageAllProjects && (
               <button
                 type="button"
-                onClick={() => void deleteDocumentById('crm_projects', r.id).then(() => loadData())}
+                onClick={() => {
+                  if (!profile) return;
+                  if (isOwnerOrAdmin) {
+                    void deleteDocumentById('crm_projects', r.id).then(() => loadData());
+                  } else {
+                    void submitApprovalRequest({
+                      type: 'delete_request',
+                      action: 'delete',
+                      entityType: 'crm_projects',
+                      entityId: r.id,
+                      clientId: r.clientId,
+                      title: `Delete project: ${r.name}`,
+                      summary: `${profile.displayName} requested permanent deletion of project "${r.name}".`,
+                      previousValues: { name: r.name, budgetUsd: r.budgetUsd, status: r.status },
+                      requester: profile,
+                      projectName: r.name,
+                    }).then(() => {
+                      showToast('Deletion submitted for Owner/Admin approval', 'info');
+                    });
+                  }
+                }}
                 className="p-2 text-slate-400 hover:text-rose-600"
                 aria-label="Delete project"
+                title={isOwnerOrAdmin ? 'Delete project' : 'Request project deletion'}
               >
                 <Trash2 className="w-4 h-4" />
               </button>
@@ -503,8 +663,27 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         emptyTitle="No projects yet"
         emptyDescription={
           canCreateProject
-            ? 'Click "New Project" above to start a project, then add tasks right under it.'
+            ? 'Click "New Project" below to start a project, then add tasks right under it.'
             : 'Projects assigned to your account will appear here.'
+        }
+        emptyActionLabel={canCreateProject ? 'New Project' : undefined}
+        onEmptyAction={
+          canCreateProject
+            ? () => {
+                setEditing(null);
+                setForm({
+                  clientId: clients[0]?.id || profile?.clientIds?.[0] || '',
+                  serviceId: services[0]?.id || '',
+                  name: '',
+                  status: 'Planning',
+                  startDate: new Date().toISOString().slice(0, 10),
+                  dueDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+                  budgetUsd: String(services[0]?.defaultRateUsd || 2500),
+                  spawnTemplate: isStaff,
+                });
+                setModalOpen(true);
+              }
+            : undefined
         }
       />
 
@@ -514,8 +693,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         onClose={() => setModalOpen(false)}
         title={editing ? 'Edit Project' : isStaff ? 'New Project' : 'Create New Project'}
         description={
-          !isStaff
-            ? 'New projects start in Planning status and notify your agency team immediately.'
+          editing && !isOwnerOrAdmin
+            ? 'Changes to budget, deadline, client, or holding/completing a project wait for Owner/Admin approval.'
+            : !isStaff
+            ? 'New client projects start in Planning status and wait for Owner/Admin approval.'
             : undefined
         }
         footer={

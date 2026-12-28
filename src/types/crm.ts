@@ -17,8 +17,25 @@ export type DealStage = 'New' | 'Contacted' | 'Meeting' | 'Proposal' | 'Negotiat
 export type ProposalStatus = 'Draft' | 'Sent' | 'Accepted' | 'Revision Requested' | 'Declined';
 export type ClientStatus = 'Onboarding' | 'Active' | 'Paused' | 'Churned';
 export type ProjectStatus = 'Planning' | 'In Progress' | 'Review' | 'Completed' | 'On Hold';
+export type ProjectApprovalStatus = 'Pending Approval' | 'Approved' | 'Rejected';
 export type TaskStatus = 'To Do' | 'In Progress' | 'Client Review' | 'Done';
 export type ApprovalStatus = 'Pending' | 'Approved' | 'Changes Requested';
+export type ApprovalRequestStatus = 'Pending' | 'Approved' | 'Rejected' | 'Cancelled';
+export type ApprovalRequestType =
+  | 'client_project'
+  | 'service_order'
+  | 'project_major_change'
+  | 'deal_major_change'
+  | 'client_major_change'
+  | 'finance_major_change'
+  | 'delete_request';
+export type ApprovalEntityType =
+  | 'crm_projects'
+  | 'crm_deals'
+  | 'crm_clients'
+  | 'crm_invoices'
+  | 'crm_expenses'
+  | 'crm_tasks';
 export type InvoiceStatus = 'Draft' | 'Sent' | 'Paid' | 'Overdue' | 'Cancelled';
 export type PaymentMethod = 'Bank Transfer' | 'PayPal' | 'Stripe' | 'Payoneer' | 'bKash' | 'Cash';
 export type ChatRoomType = 'channel' | 'dm' | 'client';
@@ -34,6 +51,7 @@ export type AppTab =
   | 'finance'
   | 'timelogs'
   | 'files'
+  | 'approvals'
   | 'team'
   | 'ichat'
   | 'sheets'
@@ -250,11 +268,37 @@ export interface CrmProject {
   name: string;
   serviceId?: string;
   status: ProjectStatus;
+  approvalStatus?: ProjectApprovalStatus;
+  approvalId?: string;
+  approvalNote?: string;
   startDate: string;
   dueDate: string;
   budgetUsd: number;
   managerUid: string;
   createdAt: Timestamp | null;
+}
+
+export interface CrmApprovalRequest {
+  id: string;
+  type: ApprovalRequestType;
+  action: 'create_project' | 'create' | 'update' | 'delete';
+  entityType: ApprovalEntityType;
+  entityId: string;
+  clientId?: string;
+  title: string;
+  summary: string;
+  previousValues?: Record<string, unknown>;
+  proposedValues?: Record<string, unknown>;
+  requestedByUid: string;
+  requestedByName: string;
+  requestedByEmail: string;
+  requestedByRole: UserRole;
+  status: ApprovalRequestStatus;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  reviewNote?: string;
+  createdAt: Timestamp | null;
+  reviewedAt?: Timestamp | null;
 }
 
 export interface CrmTask {
@@ -789,10 +833,11 @@ export const DEFAULT_MENU_ITEMS: MenuItemConfig[] = [
   { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 8, visible: true, mobilePinned: false },
   { id: 'files', label: 'Files', section: 'Delivery', order: 9, visible: true, mobilePinned: false },
   { id: 'finance', label: 'Finance', section: 'Operations', order: 10, visible: true, mobilePinned: false },
-  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 11, visible: true, mobilePinned: false },
-  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 12, visible: true, mobilePinned: false },
-  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 13, visible: true, mobilePinned: false },
-  { id: 'settings', label: 'Settings', section: 'Administration', order: 14, visible: true, mobilePinned: false },
+  { id: 'approvals', label: 'Approvals', section: 'Operations', order: 11, visible: true, mobilePinned: false },
+  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 12, visible: true, mobilePinned: false },
+  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 13, visible: true, mobilePinned: false },
+  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 14, visible: true, mobilePinned: false },
+  { id: 'settings', label: 'Settings', section: 'Administration', order: 15, visible: true, mobilePinned: false },
 ];
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
@@ -816,6 +861,7 @@ export const DEFAULT_PERMISSIONS: Partial<Record<AppTab, UserRole[]>> = {
   timelogs: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance'],
   files: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   finance: ['Owner', 'Admin', 'Finance', 'Manager', 'Client'],
+  approvals: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   team: ['Owner', 'Admin'],
   sheets: ['Owner', 'Admin'],
   admin: ['Owner', 'Admin'],

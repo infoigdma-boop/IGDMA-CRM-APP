@@ -17,6 +17,7 @@ import { TasksPage } from './pages/TasksPage';
 import { FinancePage } from './pages/FinancePage';
 import { TimeLogsPage } from './pages/TimeLogsPage';
 import { FilesPage } from './pages/FilesPage';
+import { ApprovalsPage } from './pages/ApprovalsPage';
 import { TeamPage } from './pages/TeamPage';
 import { IChatPage } from './pages/IChatPage';
 import { SheetsStudioPage } from './pages/SheetsStudioPage';
@@ -144,6 +145,8 @@ const WorkspaceRouter: React.FC = () => {
         return guardByCms('files', <FilesPage />);
       case 'finance':
         return guardByCms('finance', <FinancePage />);
+      case 'approvals':
+        return guardByCms('approvals', <ApprovalsPage searchQuery={searchQuery} />);
       case 'ichat':
         return guardByCms('ichat', <IChatPage />);
       case 'team':

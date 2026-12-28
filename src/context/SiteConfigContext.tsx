@@ -115,7 +115,8 @@ function mergeWithDefaults(raw: Partial<AdminCmsConfig> | undefined): AdminCmsCo
     target: sanitizeSafeUrlOrTab(q?.target || 'dashboard', 'dashboard'),
   }));
 
-  // Merge page permissions across all roles; Owner permanently keeps full access
+  // Merge page permissions across all roles; Owner permanently keeps full access,
+  // and Client keeps core self-service access (services, projects, tasks) so legacy saved docs never lock them out.
   const validRoleSet = new Set<UserRole>(ALL_ROLES);
   const rawPerms = raw.permissions && typeof raw.permissions === 'object' ? raw.permissions : {};
   const mergedPerms: Partial<Record<AppTab, UserRole[]>> = {};
@@ -130,11 +131,21 @@ function mergeWithDefaults(raw: Partial<AdminCmsConfig> | undefined): AdminCmsCo
       for (const r of rawRoles) {
         if (validRoleSet.has(r)) roleSet.add(r);
       }
+      if (tab === 'services') {
+        for (const r of ALL_ROLES) roleSet.add(r);
+      }
+      if (tab === 'projects' || tab === 'tasks') {
+        roleSet.add('Client');
+      }
+      if (tab === 'approvals' && !Array.isArray(rawPerms[tab])) {
+        for (const r of ALL_ROLES) roleSet.add(r);
+      }
     }
     mergedPerms[tab] = Array.from(roleSet);
   }
 
-  // Merge granular action capabilities; Owner permanently retains every capability
+  // Merge granular action capabilities; Owner permanently retains every capability,
+  // and Client always retains manage_projects & create_tasks for their own workspace.
   const rawCaps =
     raw.roleCapabilities && typeof raw.roleCapabilities === 'object' ? raw.roleCapabilities : {};
   const mergedCaps: Partial<Record<RoleCapabilityKey, UserRole[]>> = {};
@@ -144,6 +155,9 @@ function mergeWithDefaults(raw: Partial<AdminCmsConfig> | undefined): AdminCmsCo
     const roleSet = new Set<UserRole>(['Owner']);
     for (const r of rawRoles) {
       if (validRoleSet.has(r)) roleSet.add(r);
+    }
+    if (def.key === 'manage_projects' || def.key === 'create_tasks') {
+      roleSet.add('Client');
     }
     mergedCaps[def.key] = Array.from(roleSet);
   }

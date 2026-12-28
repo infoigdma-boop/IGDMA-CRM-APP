@@ -10,6 +10,7 @@ import {
   Menu,
   Palette,
   Receipt,
+  ShieldCheck,
   SlidersHorizontal,
   Target,
   UserPlus,
@@ -72,6 +73,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const [seeding, setSeeding] = useState(false);
   const [initialized, setInitialized] = useState<boolean | null>(null);
   const [activeServiceCount, setActiveServiceCount] = useState<number>(0);
+  const [pendingApprovalRequestsCount, setPendingApprovalRequestsCount] = useState<number>(0);
 
   const [leads, setLeads] = useState<CrmLead[]>([]);
   const [deals, setDeals] = useState<CrmDeal[]>([]);
@@ -107,6 +109,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           promises.push(
             getCollectionCount('crm_services', [where('active', '==', true)]).then((c) =>
               setActiveServiceCount(c),
+            ),
+            getCollectionCount('crm_approvals', [where('status', '==', 'Pending')]).then((c) =>
+              setPendingApprovalRequestsCount(c),
             ),
           );
         }
@@ -642,6 +647,31 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           </button>
         </div>
       </div>
+
+      {/* Pending Owner / Admin Approvals Alert */}
+      {canSeed && pendingApprovalRequestsCount > 0 && (
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <ShieldCheck className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-semibold text-amber-950 dark:text-amber-100">
+                {pendingApprovalRequestsCount} request{pendingApprovalRequestsCount === 1 ? '' : 's'} waiting for Owner/Admin approval
+              </p>
+              <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
+                New client projects and major team changes remain paused until reviewed and approved.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('approvals')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium shrink-0"
+          >
+            Review Approvals
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Starter Seed Banner for Owner/Admin */}
       {canSeed && initialized === false && (

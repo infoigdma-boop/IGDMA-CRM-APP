@@ -26,6 +26,7 @@ import {
   writeAuditLog,
 } from '../services/firestoreService';
 import { notifyActivity } from '../services/notificationService';
+import { submitApprovalRequest } from '../services/approvalService';
 import { ServiceDetailModal } from '../components/services/ServiceDetailModal';
 import { ServiceEditorModal } from '../components/services/ServiceEditorModal';
 import { Modal } from '../components/ui/Modal';
@@ -72,8 +73,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
     ? isOwnerOrAdminRole(profile.role) && hasCapability('manage_services', profile.role)
     : false;
   const canOrderProject = profile
-    ? (isSalesOrManagerRole(profile.role) || !isStaff) &&
-      hasCapability('manage_projects', profile.role)
+    ? !isStaff || (isSalesOrManagerRole(profile.role) && hasCapability('manage_projects', profile.role))
     : false;
 
   const [view, setView] = useState<'marketplace' | 'manage' | 'inspiration'>('marketplace');
@@ -320,6 +320,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
     }
 
     const projectId = makeId('prj');
+    const approvalId = !isStaff ? makeId('apr') : undefined;
     const startDate = new Date().toISOString().slice(0, 10);
     const dueDays = payload.deliveryDays > 0 ? payload.deliveryDays : 30;
     const dueDate = new Date(Date.now() + dueDays * 86400000).toISOString().slice(0, 10);
@@ -333,6 +334,8 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
       serviceId: payload.service.id,
       name: clampStr(finalName, 160),
       status: 'Planning',
+      approvalStatus: isStaff ? 'Approved' : 'Pending Approval',
+      ...(approvalId ? { approvalId } : {}),
       startDate,
       dueDate,
       budgetUsd: Math.max(0, payload.priceUsd),
@@ -352,7 +355,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
           await createDocumentWithId('crm_tasks', tId, {
             id: tId,
             projectId,
-            clientId: payload.clientId,
+            clientId: resolvedClientId,
             title: clampStr(task.title, 200),
             priority: task.priority,
             status: 'To Do',
@@ -368,35 +371,60 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
       }
     }
 
-    await writeAuditLog({
-      action: isStaff ? 'LAUNCH_SERVICE_PROJECT' : 'CLIENT_ORDER_SERVICE',
-      entityType: 'crm_projects',
-      entityId: projectId,
-      summary: `${isStaff ? 'Launched' : 'Client ordered'} "${finalName}" ($${payload.priceUsd}).`,
-    });
-
     const targetClient = clients.find((c) => c.id === resolvedClientId);
-    void notifyActivity({
-      eventType: 'project_created',
-      category: 'project',
-      title: isStaff
-        ? `Service launched: ${clampStr(finalName, 75)}`
-        : `New service order: ${clampStr(finalName, 75)}`,
-      body: `${profile.displayName} ${isStaff ? 'launched' : 'ordered'} "${finalName}" ($${payload.priceUsd.toLocaleString()})${targetClient ? ` for ${targetClient.name}` : ''}${spawned ? ` with ${spawned} tasks.` : '.'}`,
-      linkTab: 'projects',
-      actorUid: profile.uid,
-      actorName: profile.displayName,
-      notifyAgencyLeadership: true,
-      recipientEmails: isStaff && targetClient?.primaryEmail ? [targetClient.primaryEmail] : undefined,
-      clientName: targetClient?.name,
-      projectName: finalName,
-      dueDate,
-    });
+
+    if (!isStaff && approvalId) {
+      await submitApprovalRequest({
+        id: approvalId,
+        type: 'service_order',
+        action: 'create_project',
+        entityType: 'crm_projects',
+        entityId: projectId,
+        clientId: resolvedClientId,
+        title: `Service order: ${clampStr(finalName, 120)}`,
+        summary: `${profile.displayName} ordered "${finalName}" ($${payload.priceUsd.toLocaleString()}, ${dueDays}d delivery) — awaiting Owner/Admin approval.`,
+        proposedValues: {
+          name: clampStr(finalName, 160),
+          clientId: resolvedClientId,
+          budgetUsd: Math.max(0, payload.priceUsd),
+          startDate,
+          dueDate,
+          status: 'Planning',
+        },
+        requester: profile,
+        projectName: finalName,
+        clientName: targetClient?.name,
+        dueDate,
+      });
+    } else {
+      await writeAuditLog({
+        action: 'LAUNCH_SERVICE_PROJECT',
+        entityType: 'crm_projects',
+        entityId: projectId,
+        summary: `Launched "${finalName}" ($${payload.priceUsd}).`,
+      });
+      void notifyActivity({
+        eventType: 'project_created',
+        category: 'project',
+        title: `Service launched: ${clampStr(finalName, 75)}`,
+        body: `${profile.displayName} launched "${finalName}" ($${payload.priceUsd.toLocaleString()})${targetClient ? ` for ${targetClient.name}` : ''}${spawned ? ` with ${spawned} tasks.` : '.'}`,
+        linkTab: 'projects',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        notifyAgencyLeadership: true,
+        recipientEmails: targetClient?.primaryEmail ? [targetClient.primaryEmail] : undefined,
+        clientName: targetClient?.name,
+        projectName: finalName,
+        dueDate,
+      });
+    }
 
     showToast(
-      isStaff ? 'Project launched from service' : 'Service order placed!',
+      isStaff ? 'Project launched from service' : 'Service order submitted for approval',
       'success',
-      spawned > 0
+      !isStaff
+        ? 'Your order is queued for Owner/Admin approval and visible in Projects.'
+        : spawned > 0
         ? `Created project and ${spawned} starter tasks.`
         : 'Added to Projects in Planning status.'
     );

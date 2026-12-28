@@ -15,12 +15,14 @@ import {
   writeAuditLog,
 } from '../services/firestoreService';
 import { createChatRoom } from '../services/ichatService';
+import { submitApprovalRequest } from '../services/approvalService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
 import {
   ALL_CURRENCIES,
+  isOwnerOrAdminRole,
   isSalesOrManagerRole,
   isStaffRole,
   type ClientStatus,
@@ -59,6 +61,7 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
   const [checklist, setChecklist] = useState<CrmOnboarding[]>([]);
   const [newStep, setNewStep] = useState('');
 
+  const isOwnerOrAdmin = profile ? isOwnerOrAdminRole(profile.role) : false;
   const canWrite = profile
     ? isSalesOrManagerRole(profile.role) && hasCapability('manage_clients', profile.role)
     : false;
@@ -145,21 +148,52 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
     if (!profile || !canWrite) return;
     try {
       if (editing) {
-        await updateDocumentFields('crm_clients', editing.id, {
+        const nextRetainer = Math.max(0, Number(form.totalRetainerUsd) || 0);
+        const nextPayload = {
           name: clampStr(form.name, 140),
           primaryEmail: clampStr(form.primaryEmail, 200),
           country: clampStr(form.country, 80),
           currency: form.currency,
           status: form.status,
-          totalRetainerUsd: Math.max(0, Number(form.totalRetainerUsd) || 0),
-        });
-        await writeAuditLog({
-          action: 'UPDATE_CLIENT',
-          entityType: 'crm_clients',
-          entityId: editing.id,
-          summary: `Updated client ${form.name}`,
-        });
-        showToast('Client updated', 'success');
+          totalRetainerUsd: nextRetainer,
+        };
+        const isMajorChange =
+          !isOwnerOrAdmin &&
+          (nextRetainer !== editing.totalRetainerUsd ||
+            ((form.status === 'Paused' || form.status === 'Churned') && form.status !== editing.status));
+
+        if (isMajorChange) {
+          await submitApprovalRequest({
+            type: 'client_major_change',
+            action: 'update',
+            entityType: 'crm_clients',
+            entityId: editing.id,
+            clientId: editing.id,
+            title: `Client update: ${editing.name}`,
+            summary: `${profile.displayName} proposed major changes for "${editing.name}" (retainer $${editing.totalRetainerUsd.toLocaleString()} → $${nextRetainer.toLocaleString()}, status ${editing.status} → ${form.status}).`,
+            previousValues: {
+              status: editing.status,
+              totalRetainerUsd: editing.totalRetainerUsd,
+            },
+            proposedValues: nextPayload,
+            requester: profile,
+            clientName: editing.name,
+          });
+          showToast(
+            'Submitted for Owner/Admin approval',
+            'info',
+            'Retainer changes and Paused/Churned statuses require Owner/Admin sign-off.'
+          );
+        } else {
+          await updateDocumentFields('crm_clients', editing.id, nextPayload);
+          await writeAuditLog({
+            action: 'UPDATE_CLIENT',
+            entityType: 'crm_clients',
+            entityId: editing.id,
+            summary: `Updated client ${form.name}`,
+          });
+          showToast('Client updated', 'success');
+        }
       } else {
         const id = makeId('cli');
         await createDocumentWithId('crm_clients', id, {
@@ -282,8 +316,26 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
           {canWrite && (
             <button
               type="button"
-              onClick={() => void deleteDocumentById('crm_clients', r.id).then(() => loadClients())}
-              title="Delete Client"
+              onClick={() => {
+                if (!profile) return;
+                if (isOwnerOrAdmin) {
+                  void deleteDocumentById('crm_clients', r.id).then(() => loadClients());
+                } else {
+                  void submitApprovalRequest({
+                    type: 'delete_request',
+                    action: 'delete',
+                    entityType: 'crm_clients',
+                    entityId: r.id,
+                    clientId: r.id,
+                    title: `Delete client: ${r.name}`,
+                    summary: `${profile.displayName} requested permanent deletion of client "${r.name}".`,
+                    previousValues: { name: r.name, totalRetainerUsd: r.totalRetainerUsd, status: r.status },
+                    requester: profile,
+                    clientName: r.name,
+                  }).then(() => showToast('Deletion submitted for Owner/Admin approval', 'info'));
+                }
+              }}
+              title={isOwnerOrAdmin ? 'Delete Client' : 'Request Client Deletion'}
               className="p-2 text-slate-400 hover:text-rose-600"
             >
               <Trash2 className="w-4 h-4" />

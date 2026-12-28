@@ -12,6 +12,7 @@ import {
   updateDocumentFields,
   writeAuditLog,
 } from '../services/firestoreService';
+import { submitApprovalRequest } from '../services/approvalService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -19,6 +20,7 @@ import { useToast } from '../components/ui/Toast';
 import {
   ALL_CURRENCIES,
   DEAL_STAGES,
+  isOwnerOrAdminRole,
   isSalesOrManagerRole,
   type CrmDeal,
   type CrmProposal,
@@ -65,6 +67,7 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
     linePrice: '3500',
   });
 
+  const isOwnerOrAdmin = profile ? isOwnerOrAdminRole(profile.role) : false;
   const canWrite = profile ? isSalesOrManagerRole(profile.role) : false;
 
   const loadData = useCallback(async () => {
@@ -126,14 +129,46 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
         expectedCloseDate: dealForm.expectedCloseDate,
       };
       if (editingDeal) {
-        await updateDocumentFields('crm_deals', editingDeal.id, payload);
-        await writeAuditLog({
-          action: 'UPDATE_DEAL',
-          entityType: 'crm_deals',
-          entityId: editingDeal.id,
-          summary: `Updated deal "${payload.title}" to ${payload.stage}`,
-        });
-        showToast('Deal updated', 'success');
+        const valueDiff = Math.abs(payload.valueUsd - editingDeal.valueUsd);
+        const pctDiff = editingDeal.valueUsd > 0 ? valueDiff / editingDeal.valueUsd : 0;
+        const isMajorChange =
+          !isOwnerOrAdmin &&
+          ((payload.stage !== editingDeal.stage && (payload.stage === 'Won' || payload.stage === 'Lost')) ||
+            valueDiff >= 1000 ||
+            pctDiff >= 0.2);
+
+        if (isMajorChange) {
+          await submitApprovalRequest({
+            type: 'deal_major_change',
+            action: 'update',
+            entityType: 'crm_deals',
+            entityId: editingDeal.id,
+            title: `Deal update: ${payload.title}`,
+            summary: `${profile.displayName} proposed major changes on deal "${editingDeal.title}" (stage ${editingDeal.stage} → ${payload.stage}, value $${editingDeal.valueUsd.toLocaleString()} → $${payload.valueUsd.toLocaleString()}).`,
+            previousValues: {
+              title: editingDeal.title,
+              stage: editingDeal.stage,
+              valueUsd: editingDeal.valueUsd,
+              probability: editingDeal.probability,
+            },
+            proposedValues: payload,
+            requester: profile,
+          });
+          showToast(
+            'Submitted for Owner/Admin approval',
+            'info',
+            'Closing a deal (Won/Lost) or major value changes require Owner/Admin sign-off.'
+          );
+        } else {
+          await updateDocumentFields('crm_deals', editingDeal.id, payload);
+          await writeAuditLog({
+            action: 'UPDATE_DEAL',
+            entityType: 'crm_deals',
+            entityId: editingDeal.id,
+            summary: `Updated deal "${payload.title}" to ${payload.stage}`,
+          });
+          showToast('Deal updated', 'success');
+        }
       } else {
         const id = makeId('deal');
         await createDocumentWithId('crm_deals', id, {
@@ -158,7 +193,7 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
   };
 
   const moveStage = async (deal: CrmDeal, stage: DealStage) => {
-    if (!canWrite) return;
+    if (!canWrite || !profile) return;
     const probMap: Record<DealStage, number> = {
       New: 15,
       Contacted: 30,
@@ -168,6 +203,21 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
       Won: 100,
       Lost: 0,
     };
+    if (!isOwnerOrAdmin && (stage === 'Won' || stage === 'Lost')) {
+      await submitApprovalRequest({
+        type: 'deal_major_change',
+        action: 'update',
+        entityType: 'crm_deals',
+        entityId: deal.id,
+        title: `Close deal as ${stage}: ${deal.title}`,
+        summary: `${profile.displayName} requested marking deal "${deal.title}" ($${deal.valueUsd.toLocaleString()}) as ${stage}.`,
+        previousValues: { stage: deal.stage, probability: deal.probability },
+        proposedValues: { stage, probability: probMap[stage] },
+        requester: profile,
+      });
+      showToast('Submitted for Owner/Admin approval', 'info', `Marking a deal ${stage} requires Owner/Admin approval.`);
+      return;
+    }
     await updateDocumentFields('crm_deals', deal.id, { stage, probability: probMap[stage] });
     showToast(`Moved to ${stage}`, 'success');
     await loadData();
@@ -249,7 +299,21 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              void deleteDocumentById('crm_deals', r.id).then(() => loadData());
+              if (!profile) return;
+              if (isOwnerOrAdmin) {
+                void deleteDocumentById('crm_deals', r.id).then(() => loadData());
+              } else {
+                void submitApprovalRequest({
+                  type: 'delete_request',
+                  action: 'delete',
+                  entityType: 'crm_deals',
+                  entityId: r.id,
+                  title: `Delete deal: ${r.title}`,
+                  summary: `${profile.displayName} requested permanent deletion of deal "${r.title}".`,
+                  previousValues: { title: r.title, valueUsd: r.valueUsd, stage: r.stage },
+                  requester: profile,
+                }).then(() => showToast('Deletion submitted for Owner/Admin approval', 'info'));
+              }
             }}
             className="p-2 text-slate-400 hover:text-rose-600"
             aria-label="Delete deal"

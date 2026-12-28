@@ -397,17 +397,60 @@ service cloud.firestore {
 
     function isValidProject(data) {
       return data.keys().hasAll(['id', 'clientId', 'name', 'status', 'startDate', 'dueDate', 'budgetUsd', 'managerUid', 'createdAt'])
-        && data.keys().hasOnly(['id', 'clientId', 'name', 'serviceId', 'status', 'startDate', 'dueDate', 'budgetUsd', 'managerUid', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'clientId', 'name', 'serviceId', 'status', 'approvalStatus', 'approvalId', 'approvalNote',
+          'startDate', 'dueDate', 'budgetUsd', 'managerUid', 'createdAt'
+        ])
         && data.id is string && data.id.size() <= 128
         && data.clientId is string && data.clientId.size() <= 128
         && data.name is string && data.name.size() <= 160
         && isOptId(data, 'serviceId')
         && data.status in ['Planning', 'In Progress', 'Review', 'Completed', 'On Hold']
+        && (!('approvalStatus' in data) || data.approvalStatus in ['Pending Approval', 'Approved', 'Rejected'])
+        && isOptId(data, 'approvalId')
+        && isOptStr(data, 'approvalNote', 500)
         && data.startDate is string && data.startDate.size() <= 32
         && data.dueDate is string && data.dueDate.size() <= 32
         && data.budgetUsd is number && data.budgetUsd >= 0
         && data.managerUid is string && data.managerUid.size() <= 128
         && data.createdAt is timestamp;
+    }
+
+    function isValidApprovalRequest(data) {
+      return data.keys().hasAll([
+          'id', 'type', 'action', 'entityType', 'entityId', 'title', 'summary',
+          'requestedByUid', 'requestedByName', 'requestedByEmail', 'requestedByRole',
+          'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'type', 'action', 'entityType', 'entityId', 'clientId', 'title', 'summary',
+          'previousValues', 'proposedValues', 'requestedByUid', 'requestedByName',
+          'requestedByEmail', 'requestedByRole', 'status', 'reviewedByUid', 'reviewedByName',
+          'reviewNote', 'createdAt', 'reviewedAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.type in [
+          'client_project', 'service_order', 'project_major_change',
+          'deal_major_change', 'client_major_change', 'finance_major_change', 'delete_request'
+        ]
+        && data.action in ['create_project', 'create', 'update', 'delete']
+        && data.entityType in ['crm_projects', 'crm_deals', 'crm_clients', 'crm_invoices', 'crm_expenses', 'crm_tasks']
+        && data.entityId is string && data.entityId.size() <= 128
+        && isOptId(data, 'clientId')
+        && data.title is string && data.title.size() <= 180
+        && data.summary is string && data.summary.size() <= 600
+        && (!('previousValues' in data) || (data.previousValues is map && data.previousValues.size() <= 20))
+        && (!('proposedValues' in data) || (data.proposedValues is map && data.proposedValues.size() <= 20))
+        && data.requestedByUid is string && data.requestedByUid.size() <= 128
+        && data.requestedByName is string && data.requestedByName.size() <= 120
+        && data.requestedByEmail is string && data.requestedByEmail.size() <= 200
+        && isValidRole(data.requestedByRole)
+        && data.status in ['Pending', 'Approved', 'Rejected', 'Cancelled']
+        && isOptId(data, 'reviewedByUid')
+        && isOptStr(data, 'reviewedByName', 120)
+        && isOptStr(data, 'reviewNote', 500)
+        && data.createdAt is timestamp
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp);
     }
 
     function isValidTask(data) {
@@ -793,34 +836,52 @@ service cloud.firestore {
     }
 
     match /crm_projects/{projectId} {
-      allow get: if isValidId(projectId) && canAccessClient(existing().clientId);
-      allow list: if isStaff() || (isClient() && existing().clientId in callerClientIds());
+      allow get: if isValidId(projectId) && (
+        canAccessClient(existing().clientId) ||
+        (isClient() && existing().clientId == ('cli_' + request.auth.uid))
+      );
+      allow list: if isStaff() || (isClient() && (
+        existing().clientId in callerClientIds() ||
+        existing().clientId == ('cli_' + request.auth.uid)
+      ));
       allow create: if isValidId(projectId) && isValidProject(incoming()) && (
-        isSalesOrManager() || (
+        isOwnerOrAdmin() ||
+        (isSalesOrManager() && (!('approvalStatus' in incoming()) || incoming().approvalStatus in ['Pending Approval', 'Approved'])) ||
+        (
           isClient() &&
-          incoming().clientId in callerClientIds() &&
+          (incoming().clientId in callerClientIds() || incoming().clientId == ('cli_' + request.auth.uid)) &&
           incoming().status == 'Planning' &&
+          incoming().approvalStatus == 'Pending Approval' &&
           incoming().managerUid == request.auth.uid
         )
       );
       allow update: if isValidId(projectId) && isValidProject(incoming()) && incoming().createdAt == existing().createdAt && (
-        isSalesOrManager() || (
+        isOwnerOrAdmin() || (
+          isSalesOrManager() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'name', 'serviceId', 'status', 'startDate', 'dueDate', 'budgetUsd'])
+        ) || (
           isClient() &&
-          existing().clientId in callerClientIds() &&
+          (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid)) &&
           existing().managerUid == request.auth.uid &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startDate', 'dueDate', 'budgetUsd', 'serviceId'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startDate', 'serviceId'])
         )
       );
-      allow delete: if isValidId(projectId) && isSalesOrManager();
+      allow delete: if isValidId(projectId) && isOwnerOrAdmin();
     }
 
     match /crm_tasks/{taskId} {
-      allow get: if isValidId(taskId) && canAccessClient(existing().clientId);
-      allow list: if isStaff() || (isClient() && existing().clientId in callerClientIds());
+      allow get: if isValidId(taskId) && (
+        canAccessClient(existing().clientId) ||
+        (isClient() && existing().clientId == ('cli_' + request.auth.uid))
+      );
+      allow list: if isStaff() || (isClient() && (
+        existing().clientId in callerClientIds() ||
+        existing().clientId == ('cli_' + request.auth.uid)
+      ));
       allow create: if isValidId(taskId) && isValidTask(incoming()) && (
         isStaff() || (
           isClient() &&
-          incoming().clientId in callerClientIds() &&
+          (incoming().clientId in callerClientIds() || incoming().clientId == ('cli_' + request.auth.uid)) &&
           exists(/databases/$(database)/documents/crm_projects/$(incoming().projectId)) &&
           get(/databases/$(database)/documents/crm_projects/$(incoming().projectId)).data.clientId == incoming().clientId &&
           incoming().status == 'To Do' &&
@@ -833,10 +894,10 @@ service cloud.firestore {
       );
       allow update: if isValidId(taskId) && isValidTask(incoming()) && (
         isStaff() || (
-          isClient() && existing().clientId in callerClientIds() &&
+          isClient() && (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid)) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['clientApprovalStatus', 'clientFeedback', 'status', 'updatedAt'])
         ) || (
-          isClient() && existing().clientId in callerClientIds() &&
+          isClient() && (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid)) &&
           ('createdBy' in existing()) && existing().createdBy == request.auth.uid &&
           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'priority', 'dueDate', 'updatedAt'])
         )
@@ -892,7 +953,9 @@ service cloud.firestore {
     match /crm_expenses/{expenseId} {
       allow get: if isValidId(expenseId) && isFinanceOrAdmin();
       allow list: if isFinanceOrAdmin();
-      allow create: if isValidId(expenseId) && isFinanceOrAdmin() && isValidExpense(incoming()) && incoming().recordedBy == request.auth.uid;
+      allow create: if isValidId(expenseId) && isFinanceOrAdmin() && isValidExpense(incoming()) && (
+        isOwnerOrAdmin() || incoming().recordedBy == request.auth.uid
+      );
       allow update: if isValidId(expenseId) && isFinanceOrAdmin() && isValidExpense(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(expenseId) && isFinanceOrAdmin();
     }
@@ -917,6 +980,57 @@ service cloud.firestore {
         && isValidNotification(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
       allow delete: if isValidId(notifId) && isVerified() && existing().recipientUid == request.auth.uid;
+    }
+
+    match /crm_approvals/{approvalId} {
+      allow get: if isValidId(approvalId) && isVerified() && (
+        isOwnerOrAdmin() ||
+        existing().requestedByUid == request.auth.uid ||
+        (isClient() && ('clientId' in existing()) && (
+          existing().clientId in callerClientIds() ||
+          existing().clientId == ('cli_' + request.auth.uid)
+        ))
+      );
+      allow list: if isVerified() && (
+        isOwnerOrAdmin() ||
+        existing().requestedByUid == request.auth.uid ||
+        (isClient() && ('clientId' in existing()) && (
+          existing().clientId in callerClientIds() ||
+          existing().clientId == ('cli_' + request.auth.uid)
+        ))
+      );
+      allow create: if isValidId(approvalId) && isVerified() && isValidApprovalRequest(incoming())
+        && incoming().requestedByUid == request.auth.uid
+        && incoming().status == 'Pending'
+        && !('reviewedByUid' in incoming())
+        && !('reviewedByName' in incoming())
+        && !('reviewedAt' in incoming())
+        && !('reviewNote' in incoming())
+        && (
+          isStaff() ||
+          !('clientId' in incoming()) ||
+          incoming().clientId in callerClientIds() ||
+          incoming().clientId == ('cli_' + request.auth.uid)
+        );
+      allow update: if isValidId(approvalId) && isVerified() && isValidApprovalRequest(incoming())
+        && incoming().requestedByUid == existing().requestedByUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          (
+            isOwnerOrAdmin() &&
+            existing().status == 'Pending' &&
+            incoming().status in ['Approved', 'Rejected'] &&
+            incoming().reviewedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByUid', 'reviewedByName', 'reviewNote', 'reviewedAt'])
+          ) ||
+          (
+            existing().requestedByUid == request.auth.uid &&
+            existing().status == 'Pending' &&
+            incoming().status == 'Cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt'])
+          )
+        );
+      allow delete: if isValidId(approvalId) && isOwnerOrAdmin();
     }
 
     match /crm_audit_log/{logId} {

@@ -255,6 +255,9 @@
         "name": { "type": "string", "maxLength": 160 },
         "serviceId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["Planning", "In Progress", "Review", "Completed", "On Hold"] },
+        "approvalStatus": { "type": "string", "enum": ["Pending Approval", "Approved", "Rejected"] },
+        "approvalId": { "type": "string", "maxLength": 128 },
+        "approvalNote": { "type": "string", "maxLength": 500 },
         "startDate": { "type": "string", "maxLength": 32 },
         "dueDate": { "type": "string", "maxLength": 32 },
         "budgetUsd": { "type": "number" },
@@ -262,6 +265,34 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "clientId", "name", "status", "startDate", "dueDate", "budgetUsd", "managerUid", "createdAt"]
+    },
+    "CrmApprovalRequest": {
+      "title": "CrmApprovalRequest",
+      "description": "Governance queue for client-created projects and major CRM modifications awaiting Owner/Admin sign-off.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["client_project", "service_order", "project_major_change", "deal_major_change", "client_major_change", "finance_major_change", "delete_request"] },
+        "action": { "type": "string", "enum": ["create_project", "create", "update", "delete"] },
+        "entityType": { "type": "string", "enum": ["crm_projects", "crm_deals", "crm_clients", "crm_invoices", "crm_expenses", "crm_tasks"] },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 180 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "previousValues": { "type": "object" },
+        "proposedValues": { "type": "object" },
+        "requestedByUid": { "type": "string", "maxLength": 128 },
+        "requestedByName": { "type": "string", "maxLength": 120 },
+        "requestedByEmail": { "type": "string", "maxLength": 200 },
+        "requestedByRole": { "type": "string", "enum": ["Owner", "Admin", "Manager", "Sales", "Team Member", "Finance", "Client"] },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Rejected", "Cancelled"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "action", "entityType", "entityId", "title", "summary", "requestedByUid", "requestedByName", "requestedByEmail", "requestedByRole", "status", "createdAt"]
     },
     "CrmTask": {
       "title": "CrmTask",
@@ -467,6 +498,7 @@
     "/crm_files/{fileId}": { "schema": { "$ref": "#/entities/CrmFile" }, "description": "Shared client file links." },
     "/crm_notifications/{notifId}": { "schema": { "$ref": "#/entities/CrmNotification" }, "description": "Per-user notifications." },
     "/crm_audit_log/{logId}": { "schema": { "$ref": "#/entities/CrmAuditLog" }, "description": "Append-only audit trail." },
+    "/crm_approvals/{approvalId}": { "schema": { "$ref": "#/entities/CrmApprovalRequest" }, "description": "Owner & Admin approval requests for client projects and major changes." },
     "/ichat_rooms/{roomId}": { "schema": { "$ref": "#/entities/IChatRoom" }, "description": "iChat rooms." },
     "/ichat_rooms/{roomId}/messages/{messageId}": { "schema": { "$ref": "#/entities/IChatMessage" }, "description": "iChat messages subcollection." }
   }
