@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CreditCard, Plus, Printer, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useSiteConfig } from '../context/SiteConfigContext';
 import {
   clampStr,
   createDocumentWithId,
@@ -13,6 +14,7 @@ import {
   where,
   writeAuditLog,
 } from '../services/firestoreService';
+import { notifyActivity } from '../services/notificationService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { KpiCard } from '../components/ui/KpiCard';
 import { Modal } from '../components/ui/Modal';
@@ -36,6 +38,7 @@ import {
 export const FinancePage: React.FC = () => {
   const { profile } = useAuth();
   const { formatMoney, formatDate } = useTheme();
+  const { hasCapability } = useSiteConfig();
   const { showToast } = useToast();
 
   const [tab, setTab] = useState<'invoices' | 'payments' | 'expenses'>('invoices');
@@ -79,7 +82,12 @@ export const FinancePage: React.FC = () => {
     description: '',
   });
 
-  const canWrite = profile ? isFinanceOrAdminRole(profile.role) : false;
+  const canWrite = profile
+    ? isFinanceOrAdminRole(profile.role) && hasCapability('manage_invoices', profile.role)
+    : false;
+  const canExpenses = profile
+    ? isFinanceOrAdminRole(profile.role) && hasCapability('record_expenses', profile.role)
+    : false;
 
   const loadData = useCallback(async () => {
     if (!profile) return;
@@ -168,6 +176,26 @@ export const FinancePage: React.FC = () => {
         entityId: id,
         summary: `Created invoice ${invForm.invoiceNumber} (${invForm.currency} ${total})`,
       });
+      if (profile) {
+        const targetClient = clients.find((c) => c.id === invForm.clientId);
+        void notifyActivity({
+          eventType: 'invoice_sent',
+          category: 'finance',
+          title: `Invoice ${invForm.invoiceNumber} (${invForm.status})`,
+          body: `Invoice ${invForm.invoiceNumber} for ${formatMoney(total, invForm.currency)} is due ${invForm.dueDate}.`,
+          linkTab: 'finance',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          notifyAgencyLeadership: true,
+          recipientEmails:
+            invForm.status !== 'Draft' && targetClient?.primaryEmail
+              ? [targetClient.primaryEmail]
+              : undefined,
+          clientName: targetClient?.name,
+          amountLabel: `${invForm.currency} ${total.toFixed(2)}`,
+          dueDate: invForm.dueDate,
+        });
+      }
       setInvoiceModal(false);
       showToast('Invoice created', 'success');
       await loadData();
@@ -204,6 +232,23 @@ export const FinancePage: React.FC = () => {
         entityId: id,
         summary: `Recorded payment of ${inv.currency} ${amt} for ${inv.invoiceNumber}`,
       });
+      if (profile) {
+        const targetClient = clients.find((c) => c.id === inv.clientId);
+        void notifyActivity({
+          eventType: 'payment_recorded',
+          category: 'finance',
+          title: `Payment received: ${inv.invoiceNumber}`,
+          body: `Recorded ${formatMoney(amt, inv.currency)} via ${payForm.method} for invoice ${inv.invoiceNumber}.`,
+          linkTab: 'finance',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          notifyAgencyLeadership: true,
+          recipientEmails: targetClient?.primaryEmail ? [targetClient.primaryEmail] : undefined,
+          clientName: targetClient?.name,
+          amountLabel: `${inv.currency} ${amt.toFixed(2)}`,
+          dueDate: payForm.paidAt,
+        });
+      }
       setPayModal(false);
       showToast('Payment recorded', 'success');
       await loadData();
@@ -214,7 +259,7 @@ export const FinancePage: React.FC = () => {
 
   const saveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canWrite || !profile) return;
+    if (!canExpenses || !profile) return;
     const id = makeId('exp');
     try {
       await createDocumentWithId('crm_expenses', id, {
@@ -368,10 +413,10 @@ export const FinancePage: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className={`grid grid-cols-2 ${canWrite ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-3`}>
+      <div className={`grid grid-cols-2 ${canExpenses ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-3`}>
         <KpiCard label="Collected Payments" value={formatMoney(totalPaid, 'USD')} />
         <KpiCard label="Outstanding Invoices" value={formatMoney(totalOutstanding, 'USD')} />
-        {canWrite && <KpiCard label="Operating Expenses" value={formatMoney(totalExpenses, 'USD')} />}
+        {canExpenses && <KpiCard label="Operating Expenses" value={formatMoney(totalExpenses, 'USD')} />}
       </div>
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -390,7 +435,7 @@ export const FinancePage: React.FC = () => {
           >
             Payments ({payments.length})
           </button>
-          {canWrite && (
+          {canExpenses && (
             <button
               type="button"
               onClick={() => setTab('expenses')}
@@ -401,7 +446,7 @@ export const FinancePage: React.FC = () => {
           )}
         </div>
 
-        {canWrite && (
+        {(tab === 'expenses' ? canExpenses : canWrite) && (
           <div className="flex items-center gap-2">
             {tab === 'expenses' ? (
               <button
@@ -441,7 +486,7 @@ export const FinancePage: React.FC = () => {
       {tab === 'payments' && (
         <DataTable columns={payColumns} data={payments} loading={loading} emptyTitle="No payments recorded" emptyDescription="Payments recorded against invoices appear here." />
       )}
-      {tab === 'expenses' && canWrite && (
+      {tab === 'expenses' && canExpenses && (
         <DataTable columns={expColumns} data={expenses} loading={loading} emptyTitle="No expenses logged" emptyDescription="Track agency subscriptions, contractors, and ad spend tools." />
       )}
 

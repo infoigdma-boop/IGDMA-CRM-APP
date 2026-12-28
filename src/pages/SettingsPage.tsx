@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Moon, Smartphone, Sun } from 'lucide-react';
+import { Bell, Mail, Moon, SlidersHorizontal, Smartphone, Sun, User, Volume2 } from 'lucide-react';
+import { ProfileEditorPanel } from '../components/profile/ProfileEditorPanel';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { firebaseConfigMeta } from '../config/firebase';
@@ -9,20 +10,45 @@ import {
   listCollectionPage,
   serverTimestamp,
 } from '../services/firestoreService';
+import {
+  getBrowserNotificationPermission,
+  getLocalAlertPrefs,
+  loadNotificationSettings,
+  playNotificationChime,
+  requestBrowserNotificationPermission,
+  saveLocalAlertPrefs,
+  saveNotificationSettings,
+  showBrowserNotification,
+  type LocalAlertPrefs,
+} from '../services/notificationService';
 import { useToast } from '../components/ui/Toast';
 import {
   ALL_CURRENCIES,
+  DEFAULT_NOTIFICATION_SETTINGS,
   isOwnerOrAdminRole,
   type CrmService,
   type CrmSettings,
   type Currency,
+  type NotificationEventKey,
+  type NotificationSettings,
 } from '../types/crm';
+
+const EMAIL_EVENT_OPTIONS: { key: NotificationEventKey; label: string; description: string }[] = [
+  { key: 'chat_message', label: 'New iChat Messages', description: 'Client messages & new support threads' },
+  { key: 'task_created', label: 'New Project Tasks', description: 'Tasks added by team members or clients' },
+  { key: 'task_approval', label: 'Deliverable Approvals', description: 'Client approvals & revision requests' },
+  { key: 'project_created', label: 'New Projects', description: 'Project kickoffs and updates' },
+  { key: 'invoice_sent', label: 'Invoices Issued', description: 'New and sent client invoices' },
+  { key: 'payment_recorded', label: 'Payments Recorded', description: 'Payment confirmations & receipts' },
+  { key: 'file_shared', label: 'Shared Files & Assets', description: 'New deliverables or links uploaded' },
+];
 
 export const SettingsPage: React.FC = () => {
   const { profile } = useAuth();
   const { theme, toggleTheme, defaultCurrency, setDefaultCurrency, formatMoney } = useTheme();
   const { showToast } = useToast();
 
+  const [activeTab, setActiveTab] = useState<'profile' | 'notifications' | 'workspace'>('profile');
   const canEdit = profile ? isOwnerOrAdminRole(profile.role) : false;
 
   const [form, setForm] = useState<CrmSettings>({
@@ -34,6 +60,14 @@ export const SettingsPage: React.FC = () => {
   const [services, setServices] = useState<CrmService[]>([]);
   const [saving, setSaving] = useState(false);
 
+  // Notification preferences (personal web alerts + cloud company Gmail toggles)
+  const [localPrefs, setLocalPrefs] = useState<LocalAlertPrefs>(() => getLocalAlertPrefs());
+  const [browserPerm, setBrowserPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    getBrowserNotificationPermission(),
+  );
+  const [cloudNotif, setCloudNotif] = useState<NotificationSettings>(DEFAULT_NOTIFICATION_SETTINGS);
+  const [savingNotif, setSavingNotif] = useState(false);
+
   useEffect(() => {
     void getDocumentById<CrmSettings>('crm_settings', 'workspace')
       .then((s) => {
@@ -43,7 +77,42 @@ export const SettingsPage: React.FC = () => {
     void listCollectionPage<CrmService>('crm_services', [], 30)
       .then((res) => setServices(res.items))
       .catch(() => {});
+    void loadNotificationSettings(true).then((s) => setCloudNotif(s));
   }, []);
+
+  const updateLocalPref = (patch: Partial<LocalAlertPrefs>) => {
+    const next = { ...localPrefs, ...patch };
+    setLocalPrefs(next);
+    saveLocalAlertPrefs(next);
+  };
+
+  const handleEnableBrowserPush = async () => {
+    const res = await requestBrowserNotificationPermission();
+    setBrowserPerm(res);
+    if (res === 'granted') {
+      updateLocalPref({ browserPushEnabled: true });
+      showBrowserNotification('Notifications Enabled', 'You will receive real-time alerts from your workspace.');
+      showToast('Browser alerts enabled', 'success');
+    } else if (res === 'denied') {
+      showToast('Blocked by browser', 'info', 'Allow notifications in your browser site settings.');
+    }
+  };
+
+  const handleSaveCloudNotif = async () => {
+    if (!canEdit || !profile) return;
+    setSavingNotif(true);
+    try {
+      await saveNotificationSettings(
+        { emailEnabled: cloudNotif.emailEnabled, events: cloudNotif.events },
+        profile.email || profile.uid,
+      );
+      showToast('Company email alerts updated', 'success');
+    } catch (err) {
+      showToast('Could not save notification settings', 'error', err instanceof Error ? err.message : undefined);
+    } finally {
+      setSavingNotif(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,7 +138,51 @@ export const SettingsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="space-y-5 max-w-4xl">
+      {/* Sub-navigation tabs */}
+      <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80 gap-1">
+        <button
+          type="button"
+          onClick={() => setActiveTab('profile')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activeTab === 'profile'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <User className="w-3.5 h-3.5" />
+          My Profile
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('notifications')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activeTab === 'notifications'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <Bell className="w-3.5 h-3.5" />
+          Alerts &amp; Theme
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('workspace')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activeTab === 'workspace'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          Workspace
+        </button>
+      </div>
+
+      {activeTab === 'profile' && <ProfileEditorPanel />}
+
+      {activeTab === 'notifications' && (
+      <div className="space-y-5">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex items-center justify-between gap-4">
         <div>
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Appearance</h3>
@@ -87,6 +200,163 @@ export const SettingsPage: React.FC = () => {
         </button>
       </div>
 
+      {/* Web App & Browser Notification Preferences */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+              <Bell className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Web App Notifications
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Control instant pop-up alerts, chime sound, and browser push notifications on this device.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              playNotificationChime();
+              showToast('Sample notification', 'info', 'Real-time alerts look just like this.');
+            }}
+            className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            Test Alert
+          </button>
+        </div>
+
+        <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
+          <label className="py-3 flex items-center justify-between gap-4 cursor-pointer">
+            <div>
+              <p className="text-xs font-medium text-slate-900 dark:text-slate-100">Live In-App Pop-up Alerts</p>
+              <p className="text-[11px] text-slate-500">Show banner alerts whenever a new message, task, or approval arrives.</p>
+            </div>
+            <input
+              type="checkbox"
+              checked={localPrefs.toastEnabled}
+              onChange={(e) => updateLocalPref({ toastEnabled: e.target.checked })}
+              className="rounded border-slate-300 accent-accent w-4 h-4"
+            />
+          </label>
+          <label className="py-3 flex items-center justify-between gap-4 cursor-pointer">
+            <div>
+              <p className="text-xs font-medium text-slate-900 dark:text-slate-100">Notification Sound Chime</p>
+              <p className="text-[11px] text-slate-500">Play a gentle tone when new real-time activity arrives.</p>
+            </div>
+            <input
+              type="checkbox"
+              checked={localPrefs.soundEnabled}
+              onChange={(e) => updateLocalPref({ soundEnabled: e.target.checked })}
+              className="rounded border-slate-300 accent-accent w-4 h-4"
+            />
+          </label>
+          <div className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-slate-900 dark:text-slate-100">Browser / Desktop Push Alerts</p>
+              <p className="text-[11px] text-slate-500">
+                Status: {browserPerm === 'granted' ? 'Enabled' : browserPerm === 'denied' ? 'Blocked in browser settings' : browserPerm === 'unsupported' ? 'Not supported on this device' : 'Not enabled yet'}
+              </p>
+            </div>
+            {browserPerm === 'granted' ? (
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <span>Active</span>
+                <input
+                  type="checkbox"
+                  checked={localPrefs.browserPushEnabled}
+                  onChange={(e) => updateLocalPref({ browserPushEnabled: e.target.checked })}
+                  className="rounded border-slate-300 accent-accent w-4 h-4"
+                />
+              </label>
+            ) : browserPerm === 'default' ? (
+              <button
+                type="button"
+                onClick={() => void handleEnableBrowserPush()}
+                className="px-3.5 h-8 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium shrink-0"
+              >
+                Enable Browser Alerts
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {/* Company Gmail Email Notifications (Owner/Admin editable) */}
+      {canEdit && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <Mail className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Company Gmail Activity Emails
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Automatically send branded Gmail notifications for key workspace activities using your connected SMTP server.
+                </p>
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer shrink-0">
+              <span>{cloudNotif.emailEnabled ? 'Enabled' : 'Paused'}</span>
+              <input
+                type="checkbox"
+                checked={cloudNotif.emailEnabled}
+                onChange={(e) => setCloudNotif((prev) => ({ ...prev, emailEnabled: e.target.checked }))}
+                className="rounded border-slate-300 accent-accent w-4 h-4"
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            {EMAIL_EVENT_OPTIONS.map((evt) => (
+              <label
+                key={evt.key}
+                className={`flex items-start justify-between gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer ${
+                  cloudNotif.emailEnabled ? 'hover:bg-slate-50 dark:hover:bg-slate-800/40' : 'opacity-50'
+                }`}
+              >
+                <div>
+                  <p className="text-xs font-medium text-slate-900 dark:text-slate-100">{evt.label}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">{evt.description}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!cloudNotif.emailEnabled}
+                  checked={cloudNotif.events[evt.key] !== false}
+                  onChange={(e) =>
+                    setCloudNotif((prev) => ({
+                      ...prev,
+                      events: { ...prev.events, [evt.key]: e.target.checked },
+                    }))
+                  }
+                  className="rounded border-slate-300 accent-accent w-4 h-4 mt-0.5 shrink-0"
+                />
+              </label>
+            ))}
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={savingNotif}
+              onClick={() => void handleSaveCloudNotif()}
+              className="px-4 h-9 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium disabled:opacity-60"
+            >
+              {savingNotif ? 'Saving...' : 'Save Email Rules'}
+            </button>
+          </div>
+        </div>
+      )}
+      </div>
+      )}
+
+      {activeTab === 'workspace' && (
+      <div className="space-y-5">
       <form
         onSubmit={(e) => void handleSave(e)}
         className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
@@ -146,7 +416,7 @@ export const SettingsPage: React.FC = () => {
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 min-h-[40px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-60"
+              className="px-4 py-2 min-h-[40px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium disabled:opacity-60"
             >
               {saving ? 'Saving...' : 'Save Settings'}
             </button>
@@ -179,7 +449,7 @@ export const SettingsPage: React.FC = () => {
       {/* Phase 2 Mobile APK Readiness */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-2.5">
         <div className="flex items-center gap-2">
-          <Smartphone className="w-4 h-4 text-blue-600" />
+          <Smartphone className="w-4 h-4 text-accent" />
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Android APK Packaging (Phase 2 Ready)
           </h3>
@@ -193,6 +463,8 @@ export const SettingsPage: React.FC = () => {
           <p>Next step: npm install @capacitor/core @capacitor/android @capacitor/app && npx cap add android</p>
         </div>
       </div>
+      </div>
+      )}
     </div>
   );
 };

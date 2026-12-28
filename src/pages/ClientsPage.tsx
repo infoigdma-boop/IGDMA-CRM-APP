@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CheckSquare, MessageSquarePlus, Plus, Square, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useSiteConfig } from '../context/SiteConfigContext';
 import {
   clampStr,
   createDocumentWithId,
@@ -37,6 +38,7 @@ const CLIENT_STATUSES: ClientStatus[] = ['Onboarding', 'Active', 'Paused', 'Chur
 export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
   const { profile } = useAuth();
   const { formatMoney } = useTheme();
+  const { hasCapability } = useSiteConfig();
   const { showToast } = useToast();
 
   const [clients, setClients] = useState<CrmClient[]>([]);
@@ -57,7 +59,9 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
   const [checklist, setChecklist] = useState<CrmOnboarding[]>([]);
   const [newStep, setNewStep] = useState('');
 
-  const canWrite = profile ? isSalesOrManagerRole(profile.role) : false;
+  const canWrite = profile
+    ? isSalesOrManagerRole(profile.role) && hasCapability('manage_clients', profile.role)
+    : false;
 
   const loadClients = useCallback(async () => {
     if (!profile) return;

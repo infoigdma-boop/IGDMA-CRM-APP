@@ -5,11 +5,14 @@ import { useAuth } from './AuthContext';
 import { clampStr, writeAuditLog } from '../services/firestoreService';
 import {
   ACCENT_PRESETS,
+  ALL_ROLES,
   DEFAULT_ADMIN_CMS,
   DEFAULT_DASHBOARD_WIDGETS,
   DEFAULT_MENU_ITEMS,
   DEFAULT_PERMISSIONS,
+  DEFAULT_ROLE_CAPABILITIES,
   isOwnerOrAdminRole,
+  ROLE_CAPABILITY_DEFS,
   type AccentPreset,
   type AdminCmsConfig,
   type AnnouncementTone,
@@ -17,6 +20,7 @@ import {
   type DashboardWidgetConfig,
   type MenuItemConfig,
   type QuickLinkConfig,
+  type RoleCapabilityKey,
   type UserRole,
 } from '../types/crm';
 
@@ -29,6 +33,7 @@ interface SiteConfigContextValue {
   getMenuItemsForRole: (role: UserRole) => MenuItemConfig[];
   getMobileTabsForRole: (role: UserRole) => MenuItemConfig[];
   isTabAllowed: (tab: AppTab, role: UserRole) => boolean;
+  hasCapability: (capability: RoleCapabilityKey, role: UserRole) => boolean;
 }
 
 const VALID_ACCENTS = new Set<AccentPreset>(Object.keys(ACCENT_PRESETS) as AccentPreset[]);
@@ -110,18 +115,37 @@ function mergeWithDefaults(raw: Partial<AdminCmsConfig> | undefined): AdminCmsCo
     target: sanitizeSafeUrlOrTab(q?.target || 'dashboard', 'dashboard'),
   }));
 
-  // Merge permissions and guarantee Owner/Admin always retain access to every tab
+  // Merge page permissions across all roles; Owner permanently keeps full access
+  const validRoleSet = new Set<UserRole>(ALL_ROLES);
   const rawPerms = raw.permissions && typeof raw.permissions === 'object' ? raw.permissions : {};
   const mergedPerms: Partial<Record<AppTab, UserRole[]>> = {};
   for (const tab of KNOWN_TABS) {
     const fallbackRoles = DEFAULT_PERMISSIONS[tab] ?? ['Owner', 'Admin'];
     const rawRoles = Array.isArray(rawPerms[tab]) ? rawPerms[tab]! : fallbackRoles;
-    if (tab === 'admin' || tab === 'team' || tab === 'sheets') {
-      mergedPerms[tab] = ['Owner', 'Admin'];
+    const roleSet = new Set<UserRole>(['Owner']);
+    if (tab === 'dashboard') {
+      // Every role can always return to the dashboard home
+      for (const r of ALL_ROLES) roleSet.add(r);
     } else {
-      const roleSet = new Set<UserRole>(['Owner', 'Admin', ...rawRoles]);
-      mergedPerms[tab] = Array.from(roleSet);
+      for (const r of rawRoles) {
+        if (validRoleSet.has(r)) roleSet.add(r);
+      }
     }
+    mergedPerms[tab] = Array.from(roleSet);
+  }
+
+  // Merge granular action capabilities; Owner permanently retains every capability
+  const rawCaps =
+    raw.roleCapabilities && typeof raw.roleCapabilities === 'object' ? raw.roleCapabilities : {};
+  const mergedCaps: Partial<Record<RoleCapabilityKey, UserRole[]>> = {};
+  for (const def of ROLE_CAPABILITY_DEFS) {
+    const fallbackRoles = DEFAULT_ROLE_CAPABILITIES[def.key] ?? ['Owner', 'Admin'];
+    const rawRoles = Array.isArray(rawCaps[def.key]) ? rawCaps[def.key]! : fallbackRoles;
+    const roleSet = new Set<UserRole>(['Owner']);
+    for (const r of rawRoles) {
+      if (validRoleSet.has(r)) roleSet.add(r);
+    }
+    mergedCaps[def.key] = Array.from(roleSet);
   }
 
   return {
@@ -189,6 +213,7 @@ function mergeWithDefaults(raw: Partial<AdminCmsConfig> | undefined): AdminCmsCo
       quickLinks: mergedQuickLinks,
     },
     permissions: mergedPerms,
+    roleCapabilities: mergedCaps,
     updatedAt: raw.updatedAt ?? null,
     updatedBy: raw.updatedBy,
   };
@@ -248,6 +273,7 @@ export function sanitizeAdminCmsForWrite(next: AdminCmsConfig, updatedBy: string
       })),
     },
     permissions: clean.permissions,
+    roleCapabilities: clean.roleCapabilities,
     updatedAt: serverTimestamp(),
     updatedBy: clampStr(updatedBy, 200),
   };
@@ -327,29 +353,37 @@ export const SiteConfigProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const resetConfig: AdminCmsConfig = {
       ...DEFAULT_ADMIN_CMS,
       permissions: config.permissions,
+      roleCapabilities: config.roleCapabilities,
     };
     await saveConfig(resetConfig, 'Reset appearance, menu, and dashboard layout to defaults');
-  }, [config.permissions, saveConfig]);
+  }, [config.permissions, config.roleCapabilities, saveConfig]);
 
   const isTabAllowed = useCallback(
     (tab: AppTab, role: UserRole): boolean => {
-      if (isOwnerOrAdminRole(role)) return true;
-      if (tab === 'admin' || tab === 'team' || tab === 'sheets') return false;
+      if (role === 'Owner' || tab === 'dashboard') return true;
       const allowed = config.permissions[tab] ?? DEFAULT_PERMISSIONS[tab] ?? [];
       return allowed.includes(role);
     },
     [config.permissions],
   );
 
+  const hasCapability = useCallback(
+    (capability: RoleCapabilityKey, role: UserRole): boolean => {
+      if (role === 'Owner') return true;
+      const allowed = config.roleCapabilities?.[capability] ?? DEFAULT_ROLE_CAPABILITIES[capability] ?? [];
+      return allowed.includes(role);
+    },
+    [config.roleCapabilities],
+  );
+
   const getMenuItemsForRole = useCallback(
     (role: UserRole): MenuItemConfig[] => {
-      const admin = isOwnerOrAdminRole(role);
+      const canSeeHidden = role === 'Owner';
       return [...config.menuItems]
         .sort((a, b) => a.order - b.order)
         .filter((item) => {
-          if (item.id === 'admin') return admin;
           if (!isTabAllowed(item.id, role)) return false;
-          if (admin) return item.visible || item.id === 'dashboard';
+          if (canSeeHidden) return true;
           return item.visible;
         });
     },
@@ -376,6 +410,7 @@ export const SiteConfigProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       getMenuItemsForRole,
       getMobileTabsForRole,
       isTabAllowed,
+      hasCapability,
     }),
     [
       config,
@@ -386,6 +421,7 @@ export const SiteConfigProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       getMenuItemsForRole,
       getMobileTabsForRole,
       isTabAllowed,
+      hasCapability,
     ],
   );
 

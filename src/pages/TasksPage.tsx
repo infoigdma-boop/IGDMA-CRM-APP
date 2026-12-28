@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Check, MessageSquareWarning, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useSiteConfig } from '../context/SiteConfigContext';
 import {
   clampStr,
   createDocumentWithId,
@@ -11,7 +12,9 @@ import {
   serverTimestamp,
   updateDocumentFields,
   where,
+  writeAuditLog,
 } from '../services/firestoreService';
+import { notifyActivity } from '../services/notificationService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -30,11 +33,18 @@ import {
 
 interface TasksPageProps {
   searchQuery: string;
+  initialProjectId?: string | null;
+  onConsumeInitialProject?: () => void;
 }
 
-export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
+export const TasksPage: React.FC<TasksPageProps> = ({
+  searchQuery,
+  initialProjectId,
+  onConsumeInitialProject,
+}) => {
   const { profile } = useAuth();
   const { formatDate } = useTheme();
+  const { hasCapability } = useSiteConfig();
   const { showToast } = useToast();
 
   const [tasks, setTasks] = useState<CrmTask[]>([]);
@@ -42,6 +52,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
   const [staff, setStaff] = useState<CrmStaffPublic[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'All' | TaskStatus>('All');
+  const [projectFilter, setProjectFilter] = useState<string>('All');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CrmTask | null>(null);
@@ -61,7 +72,15 @@ export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
   const [feedback, setFeedback] = useState('');
 
   const isStaff = profile ? isStaffRole(profile.role) : false;
-  const canDelete = profile ? isSalesOrManagerRole(profile.role) : false;
+  const canDelete = profile
+    ? isSalesOrManagerRole(profile.role) && hasCapability('delete_tasks', profile.role)
+    : false;
+  const canCreateTask = profile
+    ? hasCapability('create_tasks', profile.role) && (isStaff || projects.length > 0)
+    : false;
+
+  const canEditTask = (task: CrmTask) =>
+    isStaff || Boolean(profile && task.createdBy && task.createdBy === profile.uid);
 
   const loadData = useCallback(async () => {
     if (!profile) return;
@@ -100,43 +119,120 @@ export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
     void loadData();
   }, [loadData]);
 
+  // Pre-select project and open New Task modal when navigated from ProjectsPage
+  useEffect(() => {
+    if (!initialProjectId || loading) return;
+    const match = projects.find((p) => p.id === initialProjectId);
+    if (match) {
+      setProjectFilter(match.id);
+      if (canCreateTask) {
+        setEditing(null);
+        setForm({
+          projectId: match.id,
+          title: '',
+          description: '',
+          assigneeUid: isStaff ? profile?.uid || '' : '',
+          priority: 'Medium',
+          status: 'To Do',
+          estimatedHours: isStaff ? '2' : '0',
+          actualHours: '0',
+          dueDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+        });
+        setModalOpen(true);
+      }
+    }
+    onConsumeInitialProject?.();
+  }, [initialProjectId, loading, projects, isStaff, canCreateTask, profile?.uid, onConsumeInitialProject]);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isStaff || !form.projectId) return;
+    if (!profile || !form.projectId) return;
     const project = projects.find((p) => p.id === form.projectId);
     if (!project) return;
+
     try {
       if (editing) {
-        await updateDocumentFields('crm_tasks', editing.id, {
-          title: clampStr(form.title, 200),
-          description: form.description.trim() ? clampStr(form.description, 2000) : undefined,
-          assigneeUid: form.assigneeUid || undefined,
-          priority: form.priority,
-          status: form.status,
-          estimatedHours: Math.max(0, Number(form.estimatedHours) || 0),
-          actualHours: Math.max(0, Number(form.actualHours) || 0),
-          dueDate: form.dueDate,
-          updatedAt: serverTimestamp(),
-        });
+        if (isStaff) {
+          await updateDocumentFields('crm_tasks', editing.id, {
+            title: clampStr(form.title, 200),
+            description: form.description.trim() ? clampStr(form.description, 2000) : undefined,
+            assigneeUid: form.assigneeUid || undefined,
+            priority: form.priority,
+            status: form.status,
+            estimatedHours: Math.max(0, Number(form.estimatedHours) || 0),
+            actualHours: Math.max(0, Number(form.actualHours) || 0),
+            dueDate: form.dueDate,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (editing.createdBy === profile.uid) {
+          await updateDocumentFields('crm_tasks', editing.id, {
+            title: clampStr(form.title, 200),
+            description: form.description.trim() ? clampStr(form.description, 2000) : undefined,
+            priority: form.priority,
+            dueDate: form.dueDate,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          return;
+        }
         showToast('Task updated', 'success');
       } else {
         const id = makeId('tsk');
-        await createDocumentWithId('crm_tasks', id, {
-          id,
-          projectId: project.id,
-          clientId: project.clientId,
-          title: clampStr(form.title, 200),
-          description: form.description.trim() ? clampStr(form.description, 2000) : undefined,
-          assigneeUid: form.assigneeUid || undefined,
-          priority: form.priority,
-          status: form.status,
-          estimatedHours: Math.max(0, Number(form.estimatedHours) || 0),
-          actualHours: Math.max(0, Number(form.actualHours) || 0),
-          dueDate: form.dueDate,
-          clientApprovalStatus: 'Pending',
-          updatedAt: serverTimestamp(),
+        if (isStaff) {
+          await createDocumentWithId('crm_tasks', id, {
+            id,
+            projectId: project.id,
+            clientId: project.clientId,
+            title: clampStr(form.title, 200),
+            description: form.description.trim() ? clampStr(form.description, 2000) : undefined,
+            assigneeUid: form.assigneeUid || undefined,
+            priority: form.priority,
+            status: form.status,
+            estimatedHours: Math.max(0, Number(form.estimatedHours) || 0),
+            actualHours: Math.max(0, Number(form.actualHours) || 0),
+            dueDate: form.dueDate,
+            clientApprovalStatus: 'Pending',
+            createdBy: profile.uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          // Client task request under their assigned project (strictly scoped by Firestore rules)
+          await createDocumentWithId('crm_tasks', id, {
+            id,
+            projectId: project.id,
+            clientId: project.clientId,
+            title: clampStr(form.title, 200),
+            description: form.description.trim() ? clampStr(form.description, 2000) : undefined,
+            priority: form.priority,
+            status: 'To Do',
+            estimatedHours: 0,
+            actualHours: 0,
+            dueDate: form.dueDate,
+            clientApprovalStatus: 'Pending',
+            createdBy: profile.uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await writeAuditLog({
+          action: isStaff ? 'CREATE_TASK' : 'CLIENT_ADD_TASK',
+          entityType: 'crm_tasks',
+          entityId: id,
+          summary: `${isStaff ? 'Created' : 'Client requested'} task "${clampStr(form.title, 120)}" under ${project.name}.`,
         });
-        showToast('Task created', 'success');
+        void notifyActivity({
+          eventType: 'task_created',
+          category: 'task',
+          title: isStaff ? `New task: ${clampStr(form.title, 80)}` : `Client task request: ${clampStr(form.title, 80)}`,
+          body: `${profile.displayName} added "${clampStr(form.title, 140)}" under ${project.name} (${form.priority} priority).`,
+          linkTab: 'tasks',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          recipientUids: form.assigneeUid ? [form.assigneeUid] : [],
+          notifyAgencyLeadership: !isStaff,
+          projectName: project.name,
+          dueDate: form.dueDate,
+        });
+        showToast(isStaff ? 'Task created' : 'Task added to project', 'success');
       }
       setModalOpen(false);
       await loadData();
@@ -146,13 +242,27 @@ export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
   };
 
   const submitClientReview = async (decision: 'Approved' | 'Changes Requested') => {
-    if (!reviewTask) return;
+    if (!reviewTask || !profile) return;
     try {
       await updateDocumentFields('crm_tasks', reviewTask.id, {
         clientApprovalStatus: decision,
         clientFeedback: feedback.trim() ? clampStr(feedback, 2000) : undefined,
         status: decision === 'Approved' ? 'Done' : 'In Progress',
         updatedAt: serverTimestamp(),
+      });
+      void notifyActivity({
+        eventType: 'task_approval',
+        category: 'approval',
+        title: `Deliverable ${decision}: ${reviewTask.title}`,
+        body: feedback.trim()
+          ? `${profile.displayName} marked "${reviewTask.title}" as ${decision}. Note: ${feedback.trim().slice(0, 180)}`
+          : `${profile.displayName} marked "${reviewTask.title}" as ${decision}.`,
+        linkTab: 'tasks',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        recipientUids: [reviewTask.assigneeUid, reviewTask.createdBy].filter((x): x is string => Boolean(x)),
+        notifyAgencyLeadership: true,
+        projectName: projectName(reviewTask.projectId),
       });
       showToast(
         decision === 'Approved' ? 'Deliverable approved' : 'Feedback submitted',
@@ -172,6 +282,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
 
   const filtered = tasks.filter((t) => {
     if (statusFilter !== 'All' && t.status !== statusFilter) return false;
+    if (projectFilter !== 'All' && t.projectId !== projectFilter) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       return t.title.toLowerCase().includes(q) || projectName(t.projectId).toLowerCase().includes(q);
@@ -188,6 +299,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
           <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{r.title}</p>
           <p className="text-xs text-slate-500 truncate">
             {projectName(r.projectId)} · {staffName(r.assigneeUid)}
+            {profile && r.createdBy === profile.uid && !isStaff ? ' · Added by you' : ''}
           </p>
         </div>
       ),
@@ -226,7 +338,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
               setReviewTask(r);
               setFeedback(r.clientFeedback || '');
             }}
-            className="px-2.5 py-1.5 text-xs font-medium rounded-md text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 whitespace-nowrap"
+            className="px-2.5 py-1.5 text-xs font-medium rounded-md text-accent hover:bg-accent-soft whitespace-nowrap"
           >
             {isStaff ? 'Approval' : 'Review'}
           </button>
@@ -247,88 +359,117 @@ export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-lg overflow-x-auto max-w-full">
-          {(['All', ...TASK_STATUSES] as const).map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => setStatusFilter(s)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-                statusFilter === s
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-lg overflow-x-auto max-w-full">
+            {(['All', ...TASK_STATUSES] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setStatusFilter(s)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                  statusFilter === s
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+
+          {projects.length > 0 && (
+            <select
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+              aria-label="Filter by project"
+              className="h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
             >
-              {s}
-            </button>
-          ))}
+              <option value="All">All Projects</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
-        {isStaff && (
+        {canCreateTask && (
           <button
             type="button"
             onClick={() => {
               setEditing(null);
               setForm({
-                projectId: projects[0]?.id || '',
+                projectId: projectFilter !== 'All' ? projectFilter : projects[0]?.id || '',
                 title: '',
                 description: '',
-                assigneeUid: profile?.uid || '',
+                assigneeUid: isStaff ? profile?.uid || '' : '',
                 priority: 'Medium',
                 status: 'To Do',
-                estimatedHours: '2',
+                estimatedHours: isStaff ? '2' : '0',
                 actualHours: '0',
                 dueDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
               });
               setModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
-            New Task
+            {isStaff ? 'New Task' : 'Add Project Task'}
           </button>
         )}
       </div>
+
+      {!isStaff && projects.length === 0 && !loading && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-xs text-slate-600 dark:text-slate-400">
+          Once your account manager assigns a project to your account, you can add tasks and approve deliverables right here.
+        </div>
+      )}
 
       <DataTable
         columns={columns}
         data={filtered}
         loading={loading}
-        onRowClick={
-          isStaff
-            ? (row) => {
-                setEditing(row);
-                setForm({
-                  projectId: row.projectId,
-                  title: row.title,
-                  description: row.description || '',
-                  assigneeUid: row.assigneeUid || '',
-                  priority: row.priority,
-                  status: row.status,
-                  estimatedHours: String(row.estimatedHours),
-                  actualHours: String(row.actualHours),
-                  dueDate: row.dueDate,
-                });
-                setModalOpen(true);
-              }
-            : undefined
-        }
+        onRowClick={(row) => {
+          if (canEditTask(row)) {
+            setEditing(row);
+            setForm({
+              projectId: row.projectId,
+              title: row.title,
+              description: row.description || '',
+              assigneeUid: row.assigneeUid || '',
+              priority: row.priority,
+              status: row.status,
+              estimatedHours: String(row.estimatedHours),
+              actualHours: String(row.actualHours),
+              dueDate: row.dueDate,
+            });
+            setModalOpen(true);
+          } else {
+            setReviewTask(row);
+            setFeedback(row.clientFeedback || '');
+          }
+        }}
         emptyTitle="No tasks found"
-        emptyDescription="Tasks track execution hours, statuses, and client approvals."
+        emptyDescription={
+          isStaff
+            ? 'Tasks track execution hours, statuses, and client approvals.'
+            : 'Click "Add Project Task" above to submit a new request under one of your projects.'
+        }
       />
 
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? 'Edit Task' : 'New Task'}
+        title={editing ? 'Edit Task' : isStaff ? 'New Task' : 'Add Task Under Project'}
         footer={
           <>
             <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700">
               Cancel
             </button>
-            <button type="submit" form="task-form" className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white">
-              Save Task
+            <button type="submit" form="task-form" className="px-4 py-2 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-white">
+              {editing ? 'Save Changes' : isStaff ? 'Save Task' : 'Add Task'}
             </button>
           </>
         }
@@ -354,20 +495,25 @@ export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
               required
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
+              placeholder={isStaff ? 'Audit Core Web Vitals' : 'e.g. Update homepage headline & CTA'}
               className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             />
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Assignee</label>
-            <select
-              value={form.assigneeUid}
-              onChange={(e) => setForm({ ...form, assigneeUid: e.target.value })}
-              className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            >
-              <option value="">Unassigned</option>
-              {staff.map((s) => <option key={s.uid} value={s.uid}>{s.displayName}</option>)}
-            </select>
-          </div>
+
+          {isStaff && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Assignee</label>
+              <select
+                value={form.assigneeUid}
+                onChange={(e) => setForm({ ...form, assigneeUid: e.target.value })}
+                className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              >
+                <option value="">Unassigned</option>
+                {staff.map((s) => <option key={s.uid} value={s.uid}>{s.displayName}</option>)}
+              </select>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Priority</label>
             <select
@@ -378,18 +524,24 @@ export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
               {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           </div>
+
+          {isStaff && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Status</label>
+              <select
+                value={form.status}
+                onChange={(e) => setForm({ ...form, status: e.target.value as TaskStatus })}
+                className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              >
+                {TASK_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </div>
+          )}
+
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Status</label>
-            <select
-              value={form.status}
-              onChange={(e) => setForm({ ...form, status: e.target.value as TaskStatus })}
-              className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            >
-              {TASK_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Due Date</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {isStaff ? 'Due Date' : 'Target Date'}
+            </label>
             <input
               type="date"
               required
@@ -398,34 +550,43 @@ export const TasksPage: React.FC<TasksPageProps> = ({ searchQuery }) => {
               className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             />
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Estimated Hours</label>
-            <input
-              type="number"
-              min="0"
-              step="0.5"
-              value={form.estimatedHours}
-              onChange={(e) => setForm({ ...form, estimatedHours: e.target.value })}
-              className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Actual Hours</label>
-            <input
-              type="number"
-              min="0"
-              step="0.5"
-              value={form.actualHours}
-              onChange={(e) => setForm({ ...form, actualHours: e.target.value })}
-              className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            />
-          </div>
+
+          {isStaff && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Estimated Hours</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={form.estimatedHours}
+                  onChange={(e) => setForm({ ...form, estimatedHours: e.target.value })}
+                  className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Actual Hours</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={form.actualHours}
+                  onChange={(e) => setForm({ ...form, actualHours: e.target.value })}
+                  className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+            </>
+          )}
+
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Description</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {isStaff ? 'Description' : 'Details / Instructions'}
+            </label>
             <textarea
               rows={3}
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
+              placeholder={isStaff ? 'Scope, links, acceptance criteria...' : 'Share details, links, or notes for our team...'}
               className="w-full p-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             />
           </div>

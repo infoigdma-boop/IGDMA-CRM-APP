@@ -500,6 +500,233 @@ async function bootstrap() {
     }
   });
 
+  // Marketplace-style automatic activity notifications via Company Gmail
+  // Strict anti-relay rules: Clients can ONLY trigger notifications to the company inbox.
+  const notifRateBuckets = new Map<string, { count: number; resetAt: number }>();
+  const ALLOWED_EVENT_LABELS: Record<string, { badge: string; accent: string }> = {
+    chat_message: { badge: 'New Message', accent: '#2563eb' },
+    task_created: { badge: 'New Task', accent: '#4f46e5' },
+    task_approval: { badge: 'Deliverable Review', accent: '#059669' },
+    project_created: { badge: 'New Project', accent: '#0d9488' },
+    invoice_sent: { badge: 'Invoice', accent: '#b45309' },
+    payment_recorded: { badge: 'Payment', accent: '#059669' },
+    file_shared: { badge: 'Shared Asset', accent: '#334155' },
+  };
+
+  function checkNotifRateLimit(uid: string): boolean {
+    const now = Date.now();
+    const windowMs = 10 * 60 * 1000;
+    const current = notifRateBuckets.get(uid);
+    if (!current || current.resetAt <= now) {
+      notifRateBuckets.set(uid, { count: 1, resetAt: now + windowMs });
+      return true;
+    }
+    if (current.count >= 40) return false;
+    current.count += 1;
+    return true;
+  }
+
+  function buildNotificationEmailHtml(opts: {
+    agencyName: string;
+    badge: string;
+    accentHex: string;
+    title: string;
+    summary: string;
+    actorName: string;
+    details: { label: string; value: string }[];
+    ctaUrl?: string;
+  }): string {
+    const detailRows = opts.details
+      .filter((d) => d.value.trim())
+      .map(
+        (d, i) => `
+          <tr style="background:${i % 2 === 0 ? '#f8fafc' : '#ffffff'};">
+            <td style="padding:10px 14px;font-size:12px;color:#64748b;border-bottom:1px solid #e2e8f0;">${escapeHtml(d.label)}</td>
+            <td style="padding:10px 14px;font-size:13px;font-weight:600;color:#0f172a;text-align:right;border-bottom:1px solid #e2e8f0;">${escapeHtml(d.value)}</td>
+          </tr>`,
+      )
+      .join('');
+
+    const ctaHtml = opts.ctaUrl
+      ? `<tr>
+          <td style="padding:6px 28px 26px;">
+            <a href="${escapeHtml(opts.ctaUrl)}" target="_blank" rel="noopener noreferrer"
+               style="display:inline-block;padding:11px 22px;background:${opts.accentHex};color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;border-radius:8px;">
+              Open Workspace
+            </a>
+          </td>
+        </tr>`
+      : '';
+
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(opts.title)}</title>
+</head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f1f5f9;padding:28px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+          <tr>
+            <td style="padding:18px 28px;background:#0f172a;color:#ffffff;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td style="font-size:14px;font-weight:700;color:#ffffff;">${escapeHtml(opts.agencyName)}</td>
+                  <td align="right" style="font-size:11px;font-weight:600;letter-spacing:0.05em;text-transform:uppercase;color:#93c5fd;">${escapeHtml(opts.badge)}</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:26px 28px 10px;">
+              <h1 style="margin:0;font-size:20px;line-height:1.3;font-weight:700;color:#0f172a;">${escapeHtml(opts.title)}</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:4px 28px 18px;font-size:14px;line-height:1.6;color:#334155;">
+              <p style="margin:0;">${escapeHtml(opts.summary)}</p>
+              ${detailRows ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:18px 0 0;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">${detailRows}</table>` : ''}
+            </td>
+          </tr>
+          ${ctaHtml}
+          <tr>
+            <td style="padding:14px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.5;color:#64748b;">
+              Activity alert triggered by ${escapeHtml(opts.actorName)} · ${escapeHtml(opts.agencyName)} Notification Center
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+  }
+
+  app.post('/api/notifications/email', async (req, res) => {
+    const authResult = await verifyCaller(req);
+    if (!authResult.caller) {
+      res.status(authResult.status).json({ ok: false, error: authResult.message });
+      return;
+    }
+    const caller = authResult.caller;
+    if (!checkNotifRateLimit(caller.uid)) {
+      res.status(429).json({ ok: false, error: 'Notification rate limit reached.' });
+      return;
+    }
+
+    const { settings, configured } = readSmtpSettings();
+    if (!configured) {
+      res.json({ ok: true, skipped: true, reason: 'SMTP not configured.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      eventType?: unknown;
+      title?: unknown;
+      summary?: unknown;
+      actorName?: unknown;
+      clientName?: unknown;
+      projectName?: unknown;
+      amountLabel?: unknown;
+      dueDate?: unknown;
+      linkTab?: unknown;
+      recipientEmails?: unknown;
+      notifyCompany?: unknown;
+    };
+
+    const eventKey = sanitizeHeaderText(body.eventType || 'task_created', 40);
+    const meta = ALLOWED_EVENT_LABELS[eventKey] || { badge: 'Activity Alert', accent: '#2563eb' };
+    const title = sanitizeHeaderText(body.title, 140);
+    const summary = String(body.summary ?? '').trim().slice(0, 1200);
+    if (!title || !summary) {
+      res.status(400).json({ ok: false, error: 'Notification title and summary are required.' });
+      return;
+    }
+
+    const actorName = sanitizeHeaderText(body.actorName || caller.email, 100);
+    const safeTargets = new Set<string>();
+
+    // Strict anti-relay rule: Clients only ever email the company inbox
+    if (!caller.isStaff) {
+      safeTargets.add(settings.fromEmail.toLowerCase());
+      if (isValidEmail(BOOTSTRAP_ADMIN_EMAIL)) safeTargets.add(BOOTSTRAP_ADMIN_EMAIL);
+    } else {
+      if (body.notifyCompany !== false) {
+        safeTargets.add(settings.fromEmail.toLowerCase());
+      }
+      if (Array.isArray(body.recipientEmails)) {
+        for (const raw of body.recipientEmails.slice(0, 8)) {
+          const email = sanitizeHeaderText(raw, 200).toLowerCase();
+          if (isValidEmail(email)) safeTargets.add(email);
+        }
+      }
+    }
+
+    // Avoid emailing the person who performed the action when other recipients exist
+    if (safeTargets.size > 1) safeTargets.delete(caller.email.toLowerCase());
+
+    const recipients = Array.from(safeTargets).slice(0, 8);
+    if (recipients.length === 0) {
+      res.json({ ok: true, skipped: true, reason: 'No target recipients.' });
+      return;
+    }
+
+    const linkTab = sanitizeHeaderText(body.linkTab || 'dashboard', 30);
+    const allowedTabs = new Set(['dashboard', 'ichat', 'clients', 'projects', 'tasks', 'files', 'finance', 'settings']);
+    const tabSlug = allowedTabs.has(linkTab) ? linkTab : 'dashboard';
+    const appOrigin = sanitizeHeaderText(process.env.APP_URL || '', 300);
+    let ctaUrl = '';
+    if (appOrigin) {
+      try {
+        const parsed = new URL(appOrigin);
+        if (parsed.protocol === 'https:') {
+          ctaUrl = `${parsed.origin}/#/${tabSlug}`;
+        }
+      } catch {
+        ctaUrl = '';
+      }
+    }
+
+    const details = [
+      { label: 'Triggered By', value: actorName },
+      { label: 'Client Account', value: sanitizeHeaderText(body.clientName || '', 120) },
+      { label: 'Project', value: sanitizeHeaderText(body.projectName || '', 140) },
+      { label: 'Amount', value: sanitizeHeaderText(body.amountLabel || '', 60) },
+      { label: 'Target Date', value: sanitizeHeaderText(body.dueDate || '', 40) },
+    ];
+
+    const subject = sanitizeHeaderText(`[${meta.badge}] ${title}`, 160);
+    const html = buildNotificationEmailHtml({
+      agencyName: settings.fromName,
+      badge: meta.badge,
+      accentHex: meta.accent,
+      title,
+      summary,
+      actorName,
+      details,
+      ctaUrl: ctaUrl || undefined,
+    });
+    const text = `${meta.badge}: ${title}\n\n${summary}\n\nTriggered by: ${actorName}${ctaUrl ? `\nOpen workspace: ${ctaUrl}` : ''}`;
+
+    try {
+      const transporter = createTransporter(settings);
+      const info = await transporter.sendMail({
+        from: `"${settings.fromName.replace(/"/g, '')}" <${settings.fromEmail}>`,
+        to: recipients.join(', '),
+        replyTo: settings.fromEmail,
+        subject,
+        text,
+        html,
+      });
+      res.json({ ok: true, messageId: info.messageId, count: recipients.length });
+    } catch (err) {
+      res.status(502).json({ ok: false, error: formatSmtpError(err, settings.host) });
+    }
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

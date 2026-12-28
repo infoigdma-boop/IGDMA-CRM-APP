@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useSiteConfig } from '../context/SiteConfigContext';
 import {
   createChatRoom,
   deleteChatMessage,
@@ -23,12 +24,14 @@ import {
   subscribeRoomMessages,
   toggleMessageReaction,
 } from '../services/ichatService';
-import { listCollectionPage } from '../services/firestoreService';
+import { listCollectionPage, where } from '../services/firestoreService';
+import { notifyActivity } from '../services/notificationService';
 import { Modal } from '../components/ui/Modal';
 import { useToast } from '../components/ui/Toast';
 import {
   isStaffRole,
   type ChatRoomType,
+  type CrmClient,
   type CrmStaffPublic,
   type IChatMessage,
   type IChatRoom,
@@ -38,12 +41,14 @@ const QUICK_EMOJIS = ['👍', '✅', '❤️', '🔥', '👀'];
 
 export const IChatPage: React.FC = () => {
   const { profile, authReady } = useAuth();
+  const { hasCapability } = useSiteConfig();
   const { showToast } = useToast();
 
   const [rooms, setRooms] = useState<IChatRoom[]>([]);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [messages, setMessages] = useState<IChatMessage[]>([]);
   const [staff, setStaff] = useState<CrmStaffPublic[]>([]);
+  const [clients, setClients] = useState<CrmClient[]>([]);
   const [mobileShowChat, setMobileShowChat] = useState(false);
 
   const [draft, setDraft] = useState('');
@@ -54,19 +59,28 @@ export const IChatPage: React.FC = () => {
   const [editingMsg, setEditingMsg] = useState<IChatMessage | null>(null);
 
   const [newRoomModal, setNewRoomModal] = useState(false);
+  const [creatingRoom, setCreatingRoom] = useState(false);
   const [roomForm, setRoomForm] = useState({
     name: '',
     type: 'channel' as ChatRoomType,
     dmTargetUid: '',
+    clientId: '',
   });
 
   const endRef = useRef<HTMLDivElement>(null);
 
   const isStaff = profile ? isStaffRole(profile.role) : false;
+  const canStartChat = profile ? hasCapability('start_chat', profile.role) : false;
+  const hasClientAccounts = Boolean(profile && profile.clientIds && profile.clientIds.length > 0);
 
   useEffect(() => {
     if (!authReady || !profile) return;
     const unsub = subscribeChatRooms(
+      {
+        uid: profile.uid,
+        role: profile.role,
+        clientIds: profile.clientIds || [],
+      },
       (items) => {
         setRooms(items);
         setSelectedRoomId((prev) => {
@@ -78,11 +92,27 @@ export const IChatPage: React.FC = () => {
         console.warn('iChat rooms listener error:', err);
       }
     );
+
+    // Load non-PII staff list so BOTH staff and clients can start direct chats with the team
+    void listCollectionPage<CrmStaffPublic>('crm_staff_public', [], 50)
+      .then((res) => setStaff(res.items))
+      .catch(() => {});
+
+    // Load permitted client accounts for creating client support/project rooms
     if (isStaffRole(profile.role)) {
-      void listCollectionPage<CrmStaffPublic>('crm_staff_public', [], 50)
-        .then((res) => setStaff(res.items))
+      void listCollectionPage<CrmClient>('crm_clients', [], 50)
+        .then((res) => setClients(res.items))
+        .catch(() => {});
+    } else if (profile.clientIds.length > 0) {
+      void listCollectionPage<CrmClient>(
+        'crm_clients',
+        [where('id', 'in', profile.clientIds.slice(0, 10))],
+        25
+      )
+        .then((res) => setClients(res.items))
         .catch(() => {});
     }
+
     return unsub;
   }, [authReady, profile]);
 
@@ -111,6 +141,17 @@ export const IChatPage: React.FC = () => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, selectedRoomId]);
 
+  const openStartChatModal = () => {
+    const defaultType: ChatRoomType = isStaff ? 'channel' : hasClientAccounts ? 'client' : 'dm';
+    setRoomForm({
+      name: '',
+      type: defaultType,
+      dmTargetUid: '',
+      clientId: clients[0]?.id || profile?.clientIds?.[0] || '',
+    });
+    setNewRoomModal(true);
+  };
+
   const activeRoom = rooms.find((r) => r.id === selectedRoomId) || null;
 
   const handleSend = async (e: React.FormEvent) => {
@@ -133,6 +174,23 @@ export const IChatPage: React.FC = () => {
           attachmentLabel: attachLabel.trim() || undefined,
           attachmentUrl: attachUrl.trim() || undefined,
         });
+        const targetRoom = rooms.find((r) => r.id === selectedRoomId);
+        if (targetRoom) {
+          void notifyActivity({
+            eventType: 'chat_message',
+            category: 'chat',
+            title: `New message in ${targetRoom.name}`,
+            body: `${profile.displayName}: ${(clean || attachLabel || 'Shared a link').slice(0, 180)}`,
+            linkTab: 'ichat',
+            actorUid: profile.uid,
+            actorName: profile.displayName,
+            recipientUids: targetRoom.memberUids.filter((id) => id !== profile.uid),
+            notifyAgencyLeadership: !isStaff || targetRoom.type === 'client',
+            clientName: targetRoom.clientId
+              ? clients.find((c) => c.id === targetRoom.clientId)?.name
+              : undefined,
+          });
+        }
       }
       setDraft('');
       setAttachLabel('');
@@ -146,29 +204,78 @@ export const IChatPage: React.FC = () => {
 
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!profile || !isStaff) return;
+    if (!profile) return;
+
+    // Enforce client constraints clearly in UI as well as Firestore rules
+    if (!isStaff && roomForm.type === 'channel') return;
+
+    if (roomForm.type === 'dm' && !roomForm.dmTargetUid) {
+      showToast('Select someone to message', 'error');
+      return;
+    }
+
+    if (roomForm.type === 'client' && !roomForm.clientId) {
+      showToast('Choose a client account for this room', 'error');
+      return;
+    }
+
+    setCreatingRoom(true);
     try {
-      const members =
-        roomForm.type === 'dm' && roomForm.dmTargetUid
-          ? [profile.uid, roomForm.dmTargetUid]
-          : [profile.uid];
-      const dmName =
-        roomForm.type === 'dm'
-          ? staff.find((s) => s.uid === roomForm.dmTargetUid)?.displayName || roomForm.name || 'Direct Message'
-          : roomForm.name;
+      const targetStaff = staff.find((s) => s.uid === roomForm.dmTargetUid);
+      const selectedClient = clients.find((c) => c.id === roomForm.clientId);
+
+      let roomName = roomForm.name.trim();
+      let memberUids: string[] = [profile.uid];
+      let clientId: string | undefined = undefined;
+
+      if (roomForm.type === 'dm') {
+        memberUids = [profile.uid, roomForm.dmTargetUid];
+        roomName = isStaff
+          ? targetStaff?.displayName || roomName || 'Direct Message'
+          : `${profile.displayName} ↔ ${targetStaff?.displayName || 'Agency Team'}`;
+      } else if (roomForm.type === 'client') {
+        clientId = roomForm.clientId;
+        if (!roomName) {
+          roomName = selectedClient ? `${selectedClient.name} Support` : 'Client Support';
+        }
+      }
+
       const id = await createChatRoom({
-        name: dmName,
+        name: roomName,
         type: roomForm.type,
-        memberUids: members,
+        clientId,
+        memberUids,
         createdBy: profile.uid,
+      });
+      void notifyActivity({
+        eventType: 'chat_message',
+        category: 'chat',
+        title: roomForm.type === 'dm' ? `New direct chat from ${profile.displayName}` : `New room: ${roomName}`,
+        body:
+          roomForm.type === 'dm'
+            ? `${profile.displayName} started a direct conversation with you in iChat.`
+            : `${profile.displayName} opened a new ${roomForm.type} chat room: ${roomName}.`,
+        linkTab: 'ichat',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        recipientUids: memberUids.filter((uid) => uid !== profile.uid),
+        notifyAgencyLeadership: !isStaff && roomForm.type === 'client',
+        clientName: selectedClient?.name,
       });
       setSelectedRoomId(id);
       setMobileShowChat(true);
       setNewRoomModal(false);
-      setRoomForm({ name: '', type: 'channel', dmTargetUid: '' });
-      showToast('Room created', 'success');
+      setRoomForm({
+        name: '',
+        type: isStaff ? 'channel' : hasClientAccounts ? 'client' : 'dm',
+        dmTargetUid: '',
+        clientId: clients[0]?.id || '',
+      });
+      showToast(roomForm.type === 'dm' ? 'Chat started' : 'Room created', 'success');
     } catch (err) {
-      showToast('Could not create room', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Could not start chat', 'error', err instanceof Error ? err.message : undefined);
+    } finally {
+      setCreatingRoom(false);
     }
   };
 
@@ -197,7 +304,7 @@ export const IChatPage: React.FC = () => {
         }}
         className={`w-full text-left px-3 py-2.5 min-h-[44px] rounded-lg flex items-center gap-2.5 transition-colors ${
           active
-            ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+            ? 'bg-accent-soft text-accent'
             : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
         }`}
       >
@@ -220,16 +327,17 @@ export const IChatPage: React.FC = () => {
           mobileShowChat ? 'hidden md:flex' : 'flex'
         } w-full md:w-72 shrink-0 flex-col border-r border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900`}
       >
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">iChat Rooms</h2>
-          {isStaff && (
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">iChat</h2>
+          {canStartChat && (
             <button
               type="button"
-              onClick={() => setNewRoomModal(true)}
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40"
-              aria-label="New room"
+              onClick={openStartChatModal}
+              className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg bg-accent hover:bg-accent-hover text-white text-[11px] font-medium transition-colors"
+              aria-label={isStaff ? 'New room' : 'Start chat'}
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
+              {isStaff ? 'New' : 'Start Chat'}
             </button>
           )}
         </div>
@@ -243,7 +351,9 @@ export const IChatPage: React.FC = () => {
           )}
           {clientRooms.length > 0 && (
             <div>
-              <p className="px-3 mb-1 text-[11px] font-medium text-slate-400">Client Rooms</p>
+              <p className="px-3 mb-1 text-[11px] font-medium text-slate-400">
+                {isStaff ? 'Client Rooms' : 'Support & Project Rooms'}
+              </p>
               <div className="space-y-0.5">{clientRooms.map(renderRoomItem)}</div>
             </div>
           )}
@@ -254,9 +364,21 @@ export const IChatPage: React.FC = () => {
             </div>
           )}
           {rooms.length === 0 && (
-            <p className="text-xs text-slate-500 text-center py-8 px-4">
-              No rooms available yet. Load Starter Data on the Dashboard to create #general, #sales, #finance, and #management.
-            </p>
+            <div className="text-center py-8 px-4 space-y-3">
+              <p className="text-xs text-slate-500">
+                {isStaff
+                  ? 'No rooms available yet. Load Starter Data on the Dashboard or create a new channel.'
+                  : 'No conversations yet. Start a direct chat or support room with our agency team.'}
+              </p>
+              <button
+                type="button"
+                onClick={openStartChatModal}
+                className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Start a Chat
+              </button>
+            </div>
           )}
         </div>
       </aside>
@@ -279,7 +401,7 @@ export const IChatPage: React.FC = () => {
                   {activeRoom.name}
                 </h3>
                 <p className="text-[11px] text-slate-500 capitalize">
-                  {activeRoom.type} · Live sync
+                  {activeRoom.type === 'client' ? 'Client support room' : activeRoom.type === 'dm' ? 'Direct message' : 'Team channel'} · Live sync
                 </p>
               </div>
             </div>
@@ -305,12 +427,12 @@ export const IChatPage: React.FC = () => {
                     <div
                       className={`max-w-[85%] sm:max-w-[70%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed border ${
                         isOwn
-                          ? 'bg-blue-600 text-white border-blue-600'
+                          ? 'bg-accent text-white border-accent'
                           : 'bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border-slate-200 dark:border-slate-700'
                       }`}
                     >
                       {parentMsg && (
-                        <div className={`text-[11px] mb-1.5 pb-1 border-b ${isOwn ? 'border-blue-400/50 text-blue-100' : 'border-slate-200 dark:border-slate-700 text-slate-500'}`}>
+                        <div className={`text-[11px] mb-1.5 pb-1 border-b ${isOwn ? 'border-white/30 text-white/80' : 'border-slate-200 dark:border-slate-700 text-slate-500'}`}>
                           Replying to {parentMsg.senderName}: {parentMsg.text.slice(0, 60)}
                         </div>
                       )}
@@ -320,7 +442,7 @@ export const IChatPage: React.FC = () => {
                           href={msg.attachmentUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className={`mt-2 inline-flex items-center gap-1 text-xs underline ${isOwn ? 'text-blue-100' : 'text-blue-600 dark:text-blue-400'}`}
+                          className={`mt-2 inline-flex items-center gap-1 text-xs underline ${isOwn ? 'text-white/90' : 'text-accent'}`}
                         >
                           <Link2 className="w-3.5 h-3.5" />
                           {msg.attachmentLabel || msg.attachmentUrl}
@@ -340,7 +462,7 @@ export const IChatPage: React.FC = () => {
                             }
                             className={`text-[11px] px-1.5 py-0.5 rounded border ${
                               profile && uids.includes(profile.uid)
-                                ? 'border-blue-400 bg-blue-50 dark:bg-blue-950/60'
+                                ? 'border-accent bg-accent-soft'
                                 : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'
                             }`}
                           >
@@ -466,11 +588,11 @@ export const IChatPage: React.FC = () => {
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder={`Message ${activeRoom.name}...`}
-                  className="flex-1 h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                  className="flex-1 h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent/30"
                 />
                 <button
                   type="submit"
-                  className="min-w-[44px] h-10 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium inline-flex items-center justify-center gap-1.5"
+                  className="min-w-[44px] h-10 px-4 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium inline-flex items-center justify-center gap-1.5"
                 >
                   <Send className="w-4 h-4" />
                   <span className="hidden sm:inline">{editingMsg ? 'Save' : 'Send'}</span>
@@ -479,8 +601,22 @@ export const IChatPage: React.FC = () => {
             </form>
           </>
         ) : (
-          <div className="flex-1 flex items-center justify-center text-xs text-slate-400 p-6">
-            Select a room to start messaging.
+          <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 p-6">
+            <p className="text-xs text-slate-500 max-w-xs">
+              {isStaff
+                ? 'Select a channel or conversation from the left, or start a new room.'
+                : 'Message your account team directly or open a project support room anytime.'}
+            </p>
+            {canStartChat && (
+              <button
+                type="button"
+                onClick={openStartChatModal}
+                className="inline-flex items-center gap-1.5 px-4 h-9 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {isStaff ? 'New Room' : 'Start a Chat'}
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -488,44 +624,123 @@ export const IChatPage: React.FC = () => {
       <Modal
         open={newRoomModal}
         onClose={() => setNewRoomModal(false)}
-        title="Create iChat Room"
+        title={isStaff ? 'Create iChat Room' : 'Start a Chat'}
+        description={
+          isStaff
+            ? 'Launch a team channel, client room, or direct message.'
+            : 'Reach your agency account team via direct message or a dedicated project room.'
+        }
         footer={
           <>
-            <button type="button" onClick={() => setNewRoomModal(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700">Cancel</button>
-            <button type="submit" form="room-form" className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white">Create</button>
+            <button
+              type="button"
+              onClick={() => setNewRoomModal(false)}
+              className="px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="room-form"
+              disabled={creatingRoom}
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-white disabled:opacity-50"
+            >
+              {creatingRoom ? 'Starting...' : isStaff ? 'Create' : 'Start Chat'}
+            </button>
           </>
         }
       >
         <form id="room-form" onSubmit={(e) => void handleCreateRoom(e)} className="space-y-3.5">
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Room Type</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Chat Type
+            </label>
             <select
               value={roomForm.type}
               onChange={(e) => setRoomForm({ ...roomForm, type: e.target.value as ChatRoomType })}
               className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
-              <option value="channel">Team Channel</option>
-              <option value="dm">Direct Message</option>
+              {isStaff && <option value="channel">Team Channel</option>}
+              {(isStaff || hasClientAccounts) && (
+                <option value="client">
+                  {isStaff ? 'Client Room' : 'Project / Support Room'}
+                </option>
+              )}
+              <option value="dm">
+                {isStaff ? 'Direct Message' : 'Direct Message with Agency Team'}
+              </option>
             </select>
           </div>
-          {roomForm.type === 'dm' ? (
+
+          {roomForm.type === 'dm' && (
             <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Team Member</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {isStaff ? 'Team Member' : 'Choose Team Member'}
+              </label>
               <select
                 required
                 value={roomForm.dmTargetUid}
                 onChange={(e) => setRoomForm({ ...roomForm, dmTargetUid: e.target.value })}
                 className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
               >
-                <option value="">Choose colleague...</option>
+                <option value="">Choose person...</option>
                 {staff
                   .filter((s) => s.uid !== profile?.uid)
-                  .map((s) => <option key={s.uid} value={s.uid}>{s.displayName} ({s.role})</option>)}
+                  .map((s) => (
+                    <option key={s.uid} value={s.uid}>
+                      {s.displayName} ({s.role})
+                    </option>
+                  ))}
               </select>
+              {staff.filter((s) => s.uid !== profile?.uid).length === 0 && (
+                <p className="text-[11px] text-amber-600 mt-1">
+                  No team members are listed yet. Ask your agency owner to sign in once so their account appears here.
+                </p>
+              )}
             </div>
-          ) : (
+          )}
+
+          {roomForm.type === 'client' && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Client Account
+                </label>
+                <select
+                  required
+                  value={roomForm.clientId}
+                  onChange={(e) => setRoomForm({ ...roomForm, clientId: e.target.value })}
+                  className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                >
+                  <option value="">Select account...</option>
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Topic / Room Name
+                </label>
+                <input
+                  required
+                  maxLength={120}
+                  value={roomForm.name}
+                  onChange={(e) => setRoomForm({ ...roomForm, name: e.target.value })}
+                  placeholder="e.g. Q1 Campaign Support"
+                  className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+            </>
+          )}
+
+          {roomForm.type === 'channel' && isStaff && (
             <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Channel Name</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Channel Name
+              </label>
               <input
                 required
                 value={roomForm.name}

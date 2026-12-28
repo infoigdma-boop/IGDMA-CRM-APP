@@ -37,9 +37,41 @@ interface AuthContextValue {
   refreshVerificationStatus: () => Promise<boolean>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  ensureClientWorkspace: () => Promise<string | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+async function ensurePersonalClientWorkspace(
+  user: User,
+  opts: { displayName?: string; companyName?: string; country?: string } = {}
+): Promise<string | null> {
+  const emailLower = (user.email || '').trim().toLowerCase();
+  if (!emailLower || !user.emailVerified) return null;
+  const personalId = `cli_${user.uid}`;
+  const clientRef = doc(db, 'crm_clients', personalId);
+  const existingClient = await getDoc(clientRef);
+  if (!existingClient.exists()) {
+    const label =
+      opts.companyName?.trim() ||
+      opts.displayName?.trim() ||
+      user.displayName?.trim() ||
+      emailLower.split('@')[0] ||
+      'Client';
+    const workspaceName = opts.companyName?.trim() ? label : `${label} Workspace`;
+    await setDoc(clientRef, {
+      id: personalId,
+      name: clampStr(workspaceName, 140),
+      primaryEmail: clampStr(emailLower, 200),
+      country: clampStr(opts.country?.trim() || 'Global', 80),
+      currency: 'USD',
+      status: 'Active',
+      totalRetainerUsd: 0,
+      createdAt: serverTimestamp(),
+    });
+  }
+  return personalId;
+}
 
 async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
   const emailLower = (user.email || '').trim().toLowerCase();
@@ -69,13 +101,24 @@ async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
   let finalProfile: CrmUser;
 
   if (!existingSnap.exists()) {
+    let initialClientIds = isBootstrapOwner ? [] : assignedClientIds;
+    if (assignedRole === 'Client' && initialClientIds.length === 0) {
+      try {
+        const personalId = await ensurePersonalClientWorkspace(user, {
+          displayName: user.displayName || undefined,
+        });
+        if (personalId) initialClientIds = [personalId];
+      } catch (err) {
+        console.warn('Auto client workspace creation deferred:', err);
+      }
+    }
     const newProfile = {
       uid: user.uid,
       email: clampStr(emailLower || user.email || '', 200),
       displayName: clampStr(user.displayName || emailLower.split('@')[0] || 'IGDMA User', 120),
       photoURL: user.photoURL ? clampStr(user.photoURL, 500) : undefined,
       role: assignedRole,
-      clientIds: isBootstrapOwner ? [] : assignedClientIds,
+      clientIds: initialClientIds,
       department: assignedRole === 'Client' ? 'Client' : 'Agency',
       active: true,
       createdAt: serverTimestamp(),
@@ -86,12 +129,39 @@ async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
   } else {
     const existingData = existingSnap.data() as CrmUser;
     const effectiveRole: UserRole = isBootstrapOwner ? 'Owner' : existingData.role || assignedRole;
+    let clientIds = Array.isArray(existingData.clientIds) ? existingData.clientIds : [];
+
+    if (effectiveRole === 'Client' && clientIds.length === 0) {
+      try {
+        const personalId = await ensurePersonalClientWorkspace(user, {
+          displayName: existingData.displayName,
+          companyName: existingData.companyName,
+          country: existingData.country,
+        });
+        if (personalId) {
+          await updateDoc(userRef, {
+            clientIds: [personalId],
+            updatedAt: serverTimestamp(),
+          });
+          clientIds = [personalId];
+          void writeAuditLog({
+            action: 'CLIENT_AUTO_WORKSPACE',
+            entityType: 'crm_clients',
+            entityId: personalId,
+            summary: `Auto-created personal workspace for client ${emailLower || user.uid}.`,
+          });
+        }
+      } catch (err) {
+        console.warn('Auto client workspace link deferred:', err);
+      }
+    }
+
     finalProfile = {
       ...existingData,
       uid: user.uid,
       email: existingData.email || emailLower,
       role: effectiveRole,
-      clientIds: Array.isArray(existingData.clientIds) ? existingData.clientIds : [],
+      clientIds,
     };
     if (isBootstrapOwner && existingData.role !== 'Owner') {
       try {
@@ -267,6 +337,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await loadProfileForUser(auth.currentUser);
   };
 
+  const ensureClientWorkspace = useCallback(async (): Promise<string | null> => {
+    const user = auth.currentUser;
+    if (!user || !user.emailVerified || !profile) return null;
+    if (profile.clientIds && profile.clientIds.length > 0) {
+      return profile.clientIds[0];
+    }
+    if (profile.role !== 'Client') return null;
+
+    const personalId = await ensurePersonalClientWorkspace(user, {
+      displayName: profile.displayName,
+      companyName: profile.companyName,
+      country: profile.country,
+    });
+    if (!personalId) return null;
+
+    await updateDoc(doc(db, 'crm_users', user.uid), {
+      clientIds: [personalId],
+      updatedAt: serverTimestamp(),
+    });
+    setProfile((prev) => (prev ? { ...prev, clientIds: [personalId] } : prev));
+    void writeAuditLog({
+      action: 'CLIENT_AUTO_WORKSPACE',
+      entityType: 'crm_clients',
+      entityId: personalId,
+      summary: `Activated personal workspace for client ${profile.email || user.uid}.`,
+    });
+    return personalId;
+  }, [profile]);
+
   const needsVerification = Boolean(firebaseUser && !firebaseUser.emailVerified);
 
   return (
@@ -286,6 +385,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         refreshVerificationStatus,
         signOut,
         refreshProfile,
+        ensureClientWorkspace,
       }}
     >
       {children}

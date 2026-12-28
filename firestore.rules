@@ -153,7 +153,13 @@ service cloud.firestore {
 
     function isValidCrmUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'clientIds', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'clientIds', 'department', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'role', 'clientIds', 'department',
+          'jobTitle', 'phone', 'country', 'timezone', 'bio',
+          'skills', 'availability', 'linkedinUrl',
+          'companyName', 'websiteUrl', 'industry', 'billingAddress', 'preferredContact',
+          'active', 'createdAt', 'updatedAt'
+        ])
         && data.uid is string && data.uid.size() <= 128
         && data.email is string && data.email.size() <= 200
         && data.displayName is string && data.displayName.size() <= 120
@@ -161,6 +167,19 @@ service cloud.firestore {
         && isValidRole(data.role)
         && isBoundedStrList(data.clientIds, 50)
         && isOptStr(data, 'department', 80)
+        && isOptStr(data, 'jobTitle', 100)
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'country', 80)
+        && isOptStr(data, 'timezone', 64)
+        && isOptStr(data, 'bio', 600)
+        && isOptStr(data, 'skills', 240)
+        && isOptStr(data, 'availability', 120)
+        && isOptStr(data, 'linkedinUrl', 300)
+        && isOptStr(data, 'companyName', 140)
+        && isOptStr(data, 'websiteUrl', 300)
+        && isOptStr(data, 'industry', 100)
+        && isOptStr(data, 'billingAddress', 300)
+        && (!('preferredContact' in data) || data.preferredContact in ['Email', 'iChat', 'WhatsApp', 'Phone'])
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -178,14 +197,26 @@ service cloud.firestore {
 
     function isValidService(data) {
       return data.keys().hasAll(['id', 'name', 'category', 'defaultRateUsd', 'billingCycle', 'description', 'active'])
-        && data.keys().hasOnly(['id', 'name', 'category', 'defaultRateUsd', 'billingCycle', 'description', 'active'])
+        && data.keys().hasOnly([
+          'id', 'name', 'category', 'defaultRateUsd', 'billingCycle', 'description', 'active',
+          'tagline', 'coverImageUrl', 'deliveryDays', 'revisions', 'featured',
+          'deliverables', 'tags', 'packages'
+        ])
         && data.id is string && data.id.size() <= 128
         && data.name is string && data.name.size() <= 140
         && data.category is string && data.category.size() <= 80
         && data.defaultRateUsd is number && data.defaultRateUsd >= 0
         && data.billingCycle in ['one-time', 'monthly', 'quarterly']
-        && data.description is string && data.description.size() <= 600
-        && data.active is bool;
+        && data.description is string && data.description.size() <= 1200
+        && data.active is bool
+        && isOptStr(data, 'tagline', 180)
+        && isOptStr(data, 'coverImageUrl', 500)
+        && (!('deliveryDays' in data) || (data.deliveryDays is number && data.deliveryDays >= 0 && data.deliveryDays <= 365))
+        && isOptStr(data, 'revisions', 40)
+        && (!('featured' in data) || data.featured is bool)
+        && (!('deliverables' in data) || isBoundedStrList(data.deliverables, 15))
+        && (!('tags' in data) || isBoundedStrList(data.tags, 10))
+        && (!('packages' in data) || (data.packages is list && data.packages.size() <= 3));
     }
 
     function isValidServiceTemplate(data) {
@@ -210,7 +241,7 @@ service cloud.firestore {
 
     function isValidAdminCms(data) {
       return data.keys().hasAll(['branding', 'announcement', 'hero', 'menuItems', 'dashboard', 'permissions', 'updatedAt', 'updatedBy'])
-        && data.keys().hasOnly(['branding', 'announcement', 'hero', 'menuItems', 'dashboard', 'permissions', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['branding', 'announcement', 'hero', 'menuItems', 'dashboard', 'permissions', 'roleCapabilities', 'updatedAt', 'updatedBy'])
         && data.branding is map
         && data.branding.keys().hasAll(['wordmark', 'agencyName', 'tagline', 'logoUrl', 'footerNote', 'accentPreset'])
         && data.branding.keys().hasOnly(['wordmark', 'agencyName', 'tagline', 'logoUrl', 'footerNote', 'accentPreset'])
@@ -242,6 +273,7 @@ service cloud.firestore {
         && data.dashboard.kpiLabels is map && data.dashboard.kpiLabels.size() <= 10
         && data.dashboard.quickLinks is list && data.dashboard.quickLinks.size() <= 12
         && data.permissions is map && data.permissions.size() <= 20
+        && (!('roleCapabilities' in data) || (data.roleCapabilities is map && data.roleCapabilities.size() <= 30))
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() <= 200;
     }
@@ -250,6 +282,15 @@ service cloud.firestore {
       return data.keys().hasAll(['templates', 'updatedAt', 'updatedBy'])
         && data.keys().hasOnly(['templates', 'updatedAt', 'updatedBy'])
         && data.templates is list && data.templates.size() <= 30
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() <= 200;
+    }
+
+    function isValidNotificationSettings(data) {
+      return data.keys().hasAll(['emailEnabled', 'events', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['emailEnabled', 'events', 'updatedAt', 'updatedBy'])
+        && data.emailEnabled is bool
+        && data.events is map && data.events.size() <= 20
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() <= 200;
     }
@@ -371,7 +412,7 @@ service cloud.firestore {
 
     function isValidTask(data) {
       return data.keys().hasAll(['id', 'projectId', 'clientId', 'title', 'priority', 'status', 'estimatedHours', 'actualHours', 'dueDate', 'clientApprovalStatus', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'projectId', 'clientId', 'title', 'description', 'assigneeUid', 'priority', 'status', 'estimatedHours', 'actualHours', 'dueDate', 'clientApprovalStatus', 'clientFeedback', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'projectId', 'clientId', 'title', 'description', 'assigneeUid', 'priority', 'status', 'estimatedHours', 'actualHours', 'dueDate', 'clientApprovalStatus', 'clientFeedback', 'createdBy', 'updatedAt'])
         && data.id is string && data.id.size() <= 128
         && data.projectId is string && data.projectId.size() <= 128
         && data.clientId is string && data.clientId.size() <= 128
@@ -385,6 +426,7 @@ service cloud.firestore {
         && data.dueDate is string && data.dueDate.size() <= 32
         && data.clientApprovalStatus in ['Pending', 'Approved', 'Changes Requested']
         && isOptStr(data, 'clientFeedback', 2000)
+        && isOptId(data, 'createdBy')
         && data.updatedAt is timestamp;
     }
 
@@ -465,13 +507,16 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['id', 'recipientUid', 'title', 'body', 'read', 'createdAt'])
-        && data.keys().hasOnly(['id', 'recipientUid', 'title', 'body', 'read', 'linkTab', 'createdAt'])
+        && data.keys().hasOnly(['id', 'recipientUid', 'title', 'body', 'read', 'linkTab', 'category', 'actorUid', 'actorName', 'createdAt'])
         && data.id is string && data.id.size() <= 128
         && data.recipientUid is string && data.recipientUid.size() <= 128
         && data.title is string && data.title.size() <= 160
         && data.body is string && data.body.size() <= 600
         && data.read is bool
         && isOptStr(data, 'linkTab', 40)
+        && isOptStr(data, 'category', 40)
+        && isOptId(data, 'actorUid')
+        && isOptStr(data, 'actorName', 120)
         && data.createdAt is timestamp;
     }
 
@@ -564,7 +609,10 @@ service cloud.firestore {
         isOwnerOrAdmin() ||
         (request.auth.uid == uid && incoming().uid == uid && (
           isBootstrapOwner() ||
-          (incoming().role == 'Client' && incoming().clientIds.size() == 0) ||
+          (incoming().role == 'Client' && (
+            incoming().clientIds.size() == 0 ||
+            incoming().clientIds == [('cli_' + request.auth.uid)]
+          )) ||
           (
             exists(/databases/$(database)/documents/email_roles/$(callerEmailLower())) &&
             incoming().role == get(/databases/$(database)/documents/email_roles/$(callerEmailLower())).data.role &&
@@ -577,8 +625,31 @@ service cloud.firestore {
         (
           request.auth.uid == uid &&
           incoming().role == existing().role &&
-          incoming().clientIds == existing().clientIds &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'department', 'updatedAt'])
+          incoming().active == existing().active &&
+          incoming().email == existing().email &&
+          (
+            (
+              incoming().clientIds == existing().clientIds &&
+              (
+                (isStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'photoURL', 'department', 'jobTitle', 'phone',
+                  'country', 'timezone', 'bio', 'skills', 'availability',
+                  'linkedinUrl', 'preferredContact', 'updatedAt'
+                ])) ||
+                (isClient() && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'photoURL', 'jobTitle', 'phone', 'country',
+                  'timezone', 'bio', 'companyName', 'websiteUrl', 'industry',
+                  'billingAddress', 'preferredContact', 'updatedAt'
+                ]))
+              )
+            ) ||
+            (
+              isClient() &&
+              existing().clientIds.size() == 0 &&
+              incoming().clientIds == [('cli_' + request.auth.uid)] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['clientIds', 'updatedAt'])
+            )
+          )
         )
       );
       allow delete: if isValidId(uid) && isOwnerOrAdmin();
@@ -604,8 +675,8 @@ service cloud.firestore {
     // Services, Templates & Settings
     // -------------------------------------------------------------------------
     match /crm_services/{serviceId} {
-      allow get: if isValidId(serviceId) && isVerified();
-      allow list: if isVerified();
+      allow get: if isValidId(serviceId) && (isVerified() || existing().active == true);
+      allow list: if isVerified() || existing().active == true;
       allow create: if isValidId(serviceId) && isOwnerOrAdmin() && isValidService(incoming());
       allow update: if isValidId(serviceId) && isOwnerOrAdmin() && isValidService(incoming());
       allow delete: if isValidId(serviceId) && isOwnerOrAdmin();
@@ -625,12 +696,14 @@ service cloud.firestore {
       allow create: if isValidId(settingKey) && isOwnerOrAdmin() && (
         (settingKey == 'admin_cms' && isValidAdminCms(incoming())) ||
         (settingKey == 'email_templates' && isValidEmailTemplates(incoming())) ||
-        (settingKey != 'admin_cms' && settingKey != 'email_templates' && isValidSettings(incoming()))
+        (settingKey == 'notifications' && isValidNotificationSettings(incoming())) ||
+        (settingKey != 'admin_cms' && settingKey != 'email_templates' && settingKey != 'notifications' && isValidSettings(incoming()))
       );
       allow update: if isValidId(settingKey) && isOwnerOrAdmin() && (
         (settingKey == 'admin_cms' && isValidAdminCms(incoming())) ||
         (settingKey == 'email_templates' && isValidEmailTemplates(incoming())) ||
-        (settingKey != 'admin_cms' && settingKey != 'email_templates' && isValidSettings(incoming()))
+        (settingKey == 'notifications' && isValidNotificationSettings(incoming())) ||
+        (settingKey != 'admin_cms' && settingKey != 'email_templates' && settingKey != 'notifications' && isValidSettings(incoming()))
       );
       allow delete: if isValidId(settingKey) && isOwnerOrAdmin();
     }
@@ -688,9 +761,20 @@ service cloud.firestore {
     // Clients, Onboarding, Projects, Tasks, Time & Files
     // -------------------------------------------------------------------------
     match /crm_clients/{clientId} {
-      allow get: if isValidId(clientId) && canAccessClient(clientId);
+      allow get: if isValidId(clientId) && (
+        canAccessClient(clientId) || (isClient() && clientId == ('cli_' + request.auth.uid))
+      );
       allow list: if isStaff() || (isClient() && existing().id in callerClientIds());
-      allow create: if isValidId(clientId) && isSalesOrManager() && isValidClient(incoming());
+      allow create: if isValidId(clientId) && isValidClient(incoming()) && (
+        isSalesOrManager() || (
+          isClient() &&
+          clientId == ('cli_' + request.auth.uid) &&
+          incoming().id == clientId &&
+          incoming().primaryEmail == callerEmailLower() &&
+          incoming().status in ['Onboarding', 'Active'] &&
+          incoming().totalRetainerUsd == 0
+        )
+      );
       allow update: if isValidId(clientId) && isSalesOrManager() && isValidClient(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(clientId) && isSalesOrManager();
     }
@@ -711,19 +795,50 @@ service cloud.firestore {
     match /crm_projects/{projectId} {
       allow get: if isValidId(projectId) && canAccessClient(existing().clientId);
       allow list: if isStaff() || (isClient() && existing().clientId in callerClientIds());
-      allow create: if isValidId(projectId) && isSalesOrManager() && isValidProject(incoming());
-      allow update: if isValidId(projectId) && isSalesOrManager() && isValidProject(incoming()) && incoming().createdAt == existing().createdAt;
+      allow create: if isValidId(projectId) && isValidProject(incoming()) && (
+        isSalesOrManager() || (
+          isClient() &&
+          incoming().clientId in callerClientIds() &&
+          incoming().status == 'Planning' &&
+          incoming().managerUid == request.auth.uid
+        )
+      );
+      allow update: if isValidId(projectId) && isValidProject(incoming()) && incoming().createdAt == existing().createdAt && (
+        isSalesOrManager() || (
+          isClient() &&
+          existing().clientId in callerClientIds() &&
+          existing().managerUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startDate', 'dueDate', 'budgetUsd', 'serviceId'])
+        )
+      );
       allow delete: if isValidId(projectId) && isSalesOrManager();
     }
 
     match /crm_tasks/{taskId} {
       allow get: if isValidId(taskId) && canAccessClient(existing().clientId);
       allow list: if isStaff() || (isClient() && existing().clientId in callerClientIds());
-      allow create: if isValidId(taskId) && isStaff() && isValidTask(incoming());
+      allow create: if isValidId(taskId) && isValidTask(incoming()) && (
+        isStaff() || (
+          isClient() &&
+          incoming().clientId in callerClientIds() &&
+          exists(/databases/$(database)/documents/crm_projects/$(incoming().projectId)) &&
+          get(/databases/$(database)/documents/crm_projects/$(incoming().projectId)).data.clientId == incoming().clientId &&
+          incoming().status == 'To Do' &&
+          incoming().estimatedHours == 0 &&
+          incoming().actualHours == 0 &&
+          incoming().clientApprovalStatus == 'Pending' &&
+          !('assigneeUid' in incoming()) &&
+          incoming().createdBy == request.auth.uid
+        )
+      );
       allow update: if isValidId(taskId) && isValidTask(incoming()) && (
         isStaff() || (
           isClient() && existing().clientId in callerClientIds() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['clientApprovalStatus', 'clientFeedback', 'status', 'updatedAt'])
+        ) || (
+          isClient() && existing().clientId in callerClientIds() &&
+          ('createdBy' in existing()) && existing().createdBy == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'priority', 'dueDate', 'updatedAt'])
         )
       );
       allow delete: if isValidId(taskId) && isSalesOrManager();
@@ -788,7 +903,16 @@ service cloud.firestore {
     match /crm_notifications/{notifId} {
       allow get: if isValidId(notifId) && isVerified() && existing().recipientUid == request.auth.uid;
       allow list: if isVerified() && existing().recipientUid == request.auth.uid;
-      allow create: if isValidId(notifId) && isStaff() && isValidNotification(incoming());
+      allow create: if isValidId(notifId) && isVerified() && isValidNotification(incoming()) && (
+        isStaff() || (
+          isClient() &&
+          incoming().read == false &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().recipientUid != request.auth.uid &&
+          incoming().category in ['chat', 'task', 'approval', 'file', 'project'] &&
+          exists(/databases/$(database)/documents/crm_staff_public/$(incoming().recipientUid))
+        )
+      );
       allow update: if isValidId(notifId) && isVerified() && existing().recipientUid == request.auth.uid
         && isValidNotification(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
@@ -808,7 +932,16 @@ service cloud.firestore {
     match /ichat_rooms/{roomId} {
       allow get: if isValidId(roomId) && isVerified() && canAccessRoom(existing());
       allow list: if isVerified() && canAccessRoom(existing());
-      allow create: if isValidId(roomId) && isStaff() && isValidChatRoom(incoming()) && incoming().createdBy == request.auth.uid;
+      allow create: if isValidId(roomId) && isValidChatRoom(incoming()) && incoming().createdBy == request.auth.uid && (
+        isStaff() || (
+          isClient() &&
+          request.auth.uid in incoming().memberUids &&
+          (
+            (incoming().type == 'dm' && incoming().memberUids.size() == 2) ||
+            (incoming().type == 'client' && ('clientId' in incoming()) && incoming().clientId in callerClientIds())
+          )
+        )
+      );
       allow update: if isValidId(roomId) && isVerified() && canAccessRoom(existing()) && isValidChatRoom(incoming()) && (
         incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageAt']) ||
         (

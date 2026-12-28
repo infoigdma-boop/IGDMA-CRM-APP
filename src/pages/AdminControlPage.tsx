@@ -47,8 +47,11 @@ import {
   ALL_CURRENCIES,
   DEFAULT_ADMIN_CMS,
   DEFAULT_MENU_ITEMS,
-  NON_ADMIN_ROLES,
+  DEFAULT_PERMISSIONS,
+  DEFAULT_ROLE_CAPABILITIES,
+  EDITABLE_ROLES,
   PRIORITIES,
+  ROLE_CAPABILITY_DEFS,
   type AccentPreset,
   type AdminCmsConfig,
   type AdminCmsTab,
@@ -59,9 +62,11 @@ import {
   type CrmServiceTemplate,
   type CrmSettings,
   type Currency,
+  type EditableRole,
   type IChatRoom,
   type Priority,
   type QuickLinkConfig,
+  type RoleCapabilityKey,
   type ServiceTemplateTask,
   type UserRole,
 } from '../types/crm';
@@ -105,6 +110,7 @@ function cloneConfig(c: AdminCmsConfig): AdminCmsConfig {
     menuItems: c.menuItems,
     dashboard: c.dashboard,
     permissions: c.permissions,
+    roleCapabilities: c.roleCapabilities ?? DEFAULT_ROLE_CAPABILITIES,
   })) as AdminCmsConfig;
 }
 
@@ -156,6 +162,9 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [seedingMissing, setSeedingMissing] = useState(false);
+
+  // Permissions sub-view state
+  const [permView, setPermView] = useState<'pages' | 'capabilities'>('pages');
 
   // Quick link modal/inline editor
   const [newQuickLink, setNewQuickLink] = useState<Omit<QuickLinkConfig, 'id'>>({
@@ -548,18 +557,23 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
     }
   };
 
-  // Permissions toggle
-  const togglePermission = (tab: AppTab, role: UserRole) => {
-    if (tab === 'admin' || tab === 'team' || tab === 'sheets') return;
+  const isOwner = profile?.role === 'Owner';
+
+  // Page access toggle for every non-Owner role (prevents non-Owner Admins from locking themselves out of Admin Control)
+  const togglePermission = (tab: AppTab, role: EditableRole) => {
+    if (tab === 'dashboard') return;
+    if (tab === 'admin' && role === 'Admin' && !isOwner) {
+      showToast('Only the Owner can change Admin access to Admin Control', 'info');
+      return;
+    }
     updateDraft((prev) => {
-      const current = new Set<UserRole>(prev.permissions[tab] ?? ['Owner', 'Admin']);
+      const current = new Set<UserRole>(prev.permissions[tab] ?? DEFAULT_PERMISSIONS[tab] ?? ['Owner', 'Admin']);
       if (current.has(role)) {
         current.delete(role);
       } else {
         current.add(role);
       }
       current.add('Owner');
-      current.add('Admin');
       return {
         ...prev,
         permissions: {
@@ -568,6 +582,76 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
         },
       };
     });
+  };
+
+  // Action capability toggle for every non-Owner role
+  const toggleCapability = (cap: RoleCapabilityKey, role: EditableRole) => {
+    if (cap === 'edit_cms' && role === 'Admin' && !isOwner) {
+      showToast('Only the Owner can change Admin CMS access', 'info');
+      return;
+    }
+    updateDraft((prev) => {
+      const caps = prev.roleCapabilities ?? DEFAULT_ROLE_CAPABILITIES;
+      const current = new Set<UserRole>(caps[cap] ?? DEFAULT_ROLE_CAPABILITIES[cap] ?? ['Owner', 'Admin']);
+      if (current.has(role)) {
+        current.delete(role);
+      } else {
+        current.add(role);
+      }
+      current.add('Owner');
+      return {
+        ...prev,
+        roleCapabilities: {
+          ...caps,
+          [cap]: Array.from(current),
+        },
+      };
+    });
+  };
+
+  const setAllForRole = (role: EditableRole, enable: boolean) => {
+    if (permView === 'pages') {
+      updateDraft((prev) => {
+        const nextPerms: Partial<Record<AppTab, UserRole[]>> = { ...prev.permissions };
+        for (const item of DEFAULT_MENU_ITEMS) {
+          if (item.id === 'dashboard') {
+            nextPerms[item.id] = Array.from(new Set<UserRole>([...(nextPerms[item.id] ?? []), 'Owner', role]));
+            continue;
+          }
+          if (item.id === 'admin' && role === 'Admin' && !isOwner) continue;
+          const set = new Set<UserRole>(nextPerms[item.id] ?? DEFAULT_PERMISSIONS[item.id] ?? ['Owner']);
+          if (enable) set.add(role);
+          else set.delete(role);
+          set.add('Owner');
+          nextPerms[item.id] = Array.from(set);
+        }
+        return { ...prev, permissions: nextPerms };
+      });
+    } else {
+      updateDraft((prev) => {
+        const nextCaps: Partial<Record<RoleCapabilityKey, UserRole[]>> = {
+          ...(prev.roleCapabilities ?? DEFAULT_ROLE_CAPABILITIES),
+        };
+        for (const def of ROLE_CAPABILITY_DEFS) {
+          if (def.key === 'edit_cms' && role === 'Admin' && !isOwner) continue;
+          const set = new Set<UserRole>(nextCaps[def.key] ?? DEFAULT_ROLE_CAPABILITIES[def.key] ?? ['Owner']);
+          if (enable) set.add(role);
+          else set.delete(role);
+          set.add('Owner');
+          nextCaps[def.key] = Array.from(set);
+        }
+        return { ...prev, roleCapabilities: nextCaps };
+      });
+    }
+  };
+
+  const handleResetRoleMatrix = () => {
+    updateDraft((prev) => ({
+      ...prev,
+      permissions: JSON.parse(JSON.stringify(DEFAULT_PERMISSIONS)) as Partial<Record<AppTab, UserRole[]>>,
+      roleCapabilities: JSON.parse(JSON.stringify(DEFAULT_ROLE_CAPABILITIES)) as Partial<Record<RoleCapabilityKey, UserRole[]>>,
+    }));
+    showToast('Role matrix reset in editor', 'info', 'Click "Publish Live" to save.');
   };
 
   // Backup Export / Import / Reset / Seed
@@ -1716,76 +1800,251 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
           {/* SECTION 7: Roles & Permissions Matrix */}
           {section === 'permissions' && (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Role Access Matrix
+                    Role Access &amp; Capabilities
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Choose which pages each role can open in the navigation. Owner and Admin always keep full control.
+                    Edit page access and actions for every role. Owner stays locked with full control so you can never lock yourself out.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('team')}
-                  className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
-                >
-                  Manage Users
-                  <ExternalLink className="w-3 h-3" />
-                </button>
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleResetRoleMatrix}
+                    className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset Defaults
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('team')}
+                    className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    Assign User Roles
+                    <ExternalLink className="w-3 h-3" />
+                  </button>
+                </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[640px]">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
-                      <th className="px-4 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                        Module
-                      </th>
-                      <th className="px-3 py-2.5 text-center text-xs font-semibold text-slate-600 dark:text-slate-300">
-                        Owner / Admin
-                      </th>
-                      {NON_ADMIN_ROLES.map((r) => (
-                        <th key={r} className="px-3 py-2.5 text-center text-xs font-semibold text-slate-600 dark:text-slate-300">
-                          {r}
+              {/* Sub-view Switcher */}
+              <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-950/40">
+                <div className="inline-flex p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 self-start">
+                  <button
+                    type="button"
+                    onClick={() => setPermView('pages')}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      permView === 'pages'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    Pages &amp; Modules ({DEFAULT_MENU_ITEMS.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPermView('capabilities')}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      permView === 'capabilities'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    Actions &amp; Features ({ROLE_CAPABILITY_DEFS.length})
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {isOwner
+                    ? 'Signed in as Owner — you can customize every role including Admin.'
+                    : 'Signed in as Admin — Admin Control lock is managed by the Owner.'}
+                </p>
+              </div>
+
+              {permView === 'pages' ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[760px]">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
+                        <th className="px-4 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300 w-52">
+                          Module
                         </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {DEFAULT_MENU_ITEMS.map((item) => {
-                      const lockedAdminOnly = item.id === 'admin' || item.id === 'team' || item.id === 'sheets';
-                      const allowed = draft.permissions[item.id] ?? ['Owner', 'Admin'];
-                      return (
-                        <tr key={item.id}>
-                          <td className="px-4 py-2.5 text-xs font-medium text-slate-900 dark:text-slate-100">
-                            {draft.menuItems.find((m) => m.id === item.id)?.label || item.label}
-                          </td>
-                          <td className="px-3 py-2.5 text-center">
-                            <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-accent-soft text-accent">
-                              <Lock className="w-3 h-3" />
-                            </span>
-                          </td>
-                          {NON_ADMIN_ROLES.map((role) => (
-                            <td key={role} className="px-3 py-2.5 text-center">
-                              {lockedAdminOnly ? (
-                                <span className="text-[11px] text-slate-400">—</span>
-                              ) : (
-                                <input
-                                  type="checkbox"
-                                  checked={allowed.includes(role)}
-                                  onChange={() => togglePermission(item.id, role)}
-                                  aria-label={`${role} access to ${item.label}`}
-                                  className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-blue-600 cursor-pointer"
-                                />
-                              )}
+                        <th className="px-2.5 py-2.5 text-center text-xs font-semibold text-slate-600 dark:text-slate-300">
+                          Owner
+                        </th>
+                        {EDITABLE_ROLES.map((r) => (
+                          <th key={r} className="px-2.5 py-2.5 text-center text-xs font-semibold text-slate-600 dark:text-slate-300">
+                            <div>{r}</div>
+                            <div className="mt-1 flex items-center justify-center gap-1.5 text-[10px] font-normal text-slate-400">
+                              <button
+                                type="button"
+                                onClick={() => setAllForRole(r, true)}
+                                className="hover:text-accent underline-offset-2 hover:underline"
+                              >
+                                All
+                              </button>
+                              <span>·</span>
+                              <button
+                                type="button"
+                                onClick={() => setAllForRole(r, false)}
+                                className="hover:text-rose-600 underline-offset-2 hover:underline"
+                              >
+                                Min
+                              </button>
+                            </div>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {DEFAULT_MENU_ITEMS.map((item) => {
+                        const allowed = draft.permissions[item.id] ?? DEFAULT_PERMISSIONS[item.id] ?? ['Owner', 'Admin'];
+                        const isDashboard = item.id === 'dashboard';
+                        const isSensitiveRoute = item.id === 'admin' || item.id === 'team' || item.id === 'sheets';
+                        return (
+                          <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                            <td className="px-4 py-2.5">
+                              <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                                {draft.menuItems.find((m) => m.id === item.id)?.label || item.label}
+                              </p>
+                              <p className="text-[10px] text-slate-400">
+                                {item.section}
+                                {isDashboard ? ' · Always visible' : ''}
+                                {isSensitiveRoute ? ' · Admin-protected data' : ''}
+                              </p>
                             </td>
-                          ))}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                            <td className="px-2.5 py-2.5 text-center">
+                              <span
+                                title="Owner always retains full access"
+                                className="inline-flex items-center justify-center w-5 h-5 rounded bg-accent-soft text-accent"
+                              >
+                                <Lock className="w-3 h-3" />
+                              </span>
+                            </td>
+                            {EDITABLE_ROLES.map((role) => {
+                              const locked = isDashboard || (item.id === 'admin' && role === 'Admin' && !isOwner);
+                              const checked = isDashboard || allowed.includes(role);
+                              return (
+                                <td key={role} className="px-2.5 py-2.5 text-center">
+                                  {locked ? (
+                                    <span
+                                      title={isDashboard ? 'Dashboard is always accessible' : 'Only Owner can edit Admin access to Admin Control'}
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded bg-slate-100 dark:bg-slate-800 text-slate-400"
+                                    >
+                                      <Lock className="w-3 h-3" />
+                                    </span>
+                                  ) : (
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => togglePermission(item.id, role)}
+                                      aria-label={`${role} access to ${item.label}`}
+                                      className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-blue-600 cursor-pointer"
+                                    />
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[760px]">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
+                        <th className="px-4 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300 w-64">
+                          Action / Feature
+                        </th>
+                        <th className="px-2.5 py-2.5 text-center text-xs font-semibold text-slate-600 dark:text-slate-300">
+                          Owner
+                        </th>
+                        {EDITABLE_ROLES.map((r) => (
+                          <th key={r} className="px-2.5 py-2.5 text-center text-xs font-semibold text-slate-600 dark:text-slate-300">
+                            <div>{r}</div>
+                            <div className="mt-1 flex items-center justify-center gap-1.5 text-[10px] font-normal text-slate-400">
+                              <button
+                                type="button"
+                                onClick={() => setAllForRole(r, true)}
+                                className="hover:text-accent underline-offset-2 hover:underline"
+                              >
+                                All
+                              </button>
+                              <span>·</span>
+                              <button
+                                type="button"
+                                onClick={() => setAllForRole(r, false)}
+                                className="hover:text-rose-600 underline-offset-2 hover:underline"
+                              >
+                                Off
+                              </button>
+                            </div>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {ROLE_CAPABILITY_DEFS.map((cap) => {
+                        const allowed =
+                          draft.roleCapabilities?.[cap.key] ?? DEFAULT_ROLE_CAPABILITIES[cap.key] ?? ['Owner', 'Admin'];
+                        return (
+                          <tr key={cap.key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                            <td className="px-4 py-2.5">
+                              <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                                {cap.label}
+                              </p>
+                              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                                {cap.description}
+                              </p>
+                            </td>
+                            <td className="px-2.5 py-2.5 text-center">
+                              <span
+                                title="Owner always retains every capability"
+                                className="inline-flex items-center justify-center w-5 h-5 rounded bg-accent-soft text-accent"
+                              >
+                                <Lock className="w-3 h-3" />
+                              </span>
+                            </td>
+                            {EDITABLE_ROLES.map((role) => {
+                              const locked = cap.key === 'edit_cms' && role === 'Admin' && !isOwner;
+                              const checked = allowed.includes(role);
+                              return (
+                                <td key={role} className="px-2.5 py-2.5 text-center">
+                                  {locked ? (
+                                    <span
+                                      title="Only Owner can change Admin CMS publishing access"
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded bg-slate-100 dark:bg-slate-800 text-slate-400"
+                                    >
+                                      <Lock className="w-3 h-3" />
+                                    </span>
+                                  ) : (
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleCapability(cap.key, role)}
+                                      aria-label={`${role} capability ${cap.label}`}
+                                      className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-blue-600 cursor-pointer"
+                                    />
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="px-5 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Changes apply immediately across navigation and action buttons when you click <strong className="text-slate-700 dark:text-slate-200">Publish Live</strong>. Server-side database security rules continue protecting sensitive records (expenses, user roles, and audit logs).
+                </p>
               </div>
             </div>
           )}

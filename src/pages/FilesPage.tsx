@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useSiteConfig } from '../context/SiteConfigContext';
 import {
   clampStr,
   createDocumentWithId,
@@ -11,6 +12,7 @@ import {
   serverTimestamp,
   where,
 } from '../services/firestoreService';
+import { notifyActivity } from '../services/notificationService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { useToast } from '../components/ui/Toast';
@@ -28,7 +30,9 @@ function isSafeUrl(url: string): boolean {
 export const FilesPage: React.FC = () => {
   const { profile } = useAuth();
   const { formatDate } = useTheme();
+  const { hasCapability } = useSiteConfig();
   const { showToast } = useToast();
+  const canShareFiles = profile ? hasCapability('share_files', profile.role) : false;
 
   const [files, setFiles] = useState<CrmFile[]>([]);
   const [clients, setClients] = useState<CrmClient[]>([]);
@@ -83,7 +87,7 @@ export const FilesPage: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!profile || !form.clientId) return;
+    if (!profile || !form.clientId || !canShareFiles) return;
     if (!isSafeUrl(form.fileUrl.trim())) {
       showToast('Invalid URL', 'error', 'Enter a valid https:// link.');
       return;
@@ -99,6 +103,22 @@ export const FilesPage: React.FC = () => {
         mimeType: clampStr(form.mimeType, 120),
         uploadedBy: profile.uid,
         createdAt: serverTimestamp(),
+      });
+      const targetClient = clients.find((c) => c.id === form.clientId);
+      const targetProject = projects.find((p) => p.id === form.projectId);
+      const staffSender = isStaffRole(profile.role);
+      void notifyActivity({
+        eventType: 'file_shared',
+        category: 'file',
+        title: `New shared file: ${clampStr(form.name, 90)}`,
+        body: `${profile.displayName} shared "${form.name}" (${form.mimeType || 'Link'})${targetProject ? ` under ${targetProject.name}` : ''}.`,
+        linkTab: 'files',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        notifyAgencyLeadership: !staffSender,
+        recipientEmails: staffSender && targetClient?.primaryEmail ? [targetClient.primaryEmail] : undefined,
+        clientName: targetClient?.name,
+        projectName: targetProject?.name,
       });
       setModalOpen(false);
       showToast('File link saved', 'success');
@@ -165,23 +185,25 @@ export const FilesPage: React.FC = () => {
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Share Google Drive, Figma, Loom, or Dropbox asset links scoped per client.
         </p>
-        <button
-          type="button"
-          onClick={() => {
-            setForm({
-              clientId: clients[0]?.id || '',
-              projectId: '',
-              name: '',
-              fileUrl: '',
-              mimeType: 'Google Drive Link',
-            });
-            setModalOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          Add File Link
-        </button>
+        {canShareFiles && (
+          <button
+            type="button"
+            onClick={() => {
+              setForm({
+                clientId: clients[0]?.id || '',
+                projectId: '',
+                name: '',
+                fileUrl: '',
+                mimeType: 'Google Drive Link',
+              });
+              setModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            Add File Link
+          </button>
+        )}
       </div>
 
       <DataTable

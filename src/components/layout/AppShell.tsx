@@ -14,6 +14,7 @@ import {
   Receipt,
   Settings,
   SlidersHorizontal,
+  Store,
   Target,
   UserPlus,
   Users,
@@ -65,6 +66,13 @@ export const NAV_ITEMS: NavItem[] = [
     section: 'Sales',
     icon: Target,
     roles: ['Owner', 'Admin', 'Manager', 'Sales'],
+  },
+  {
+    id: 'services',
+    label: 'Services',
+    section: 'Sales',
+    icon: Store,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   },
   {
     id: 'clients',

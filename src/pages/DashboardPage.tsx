@@ -667,17 +667,38 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
       {/* Client Portal Notice */}
       {!isStaff && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            {!profile.clientIds || profile.clientIds.length === 0
-              ? 'Account awaiting client assignment'
-              : 'Client Portal Update'}
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-            {!profile.clientIds || profile.clientIds.length === 0
-              ? `Your verified account (${profile.email}) is active with Client portal permissions. Ask your account manager to link your email to view projects, approvals, and invoices.`
-              : config.hero.clientNotice}
-          </p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Client Portal
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+              {config.hero.clientNotice || 'Browse services, launch projects, add tasks, and chat with your agency team anytime.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={() => onNavigate('services')}
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium"
+            >
+              Browse Services
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('projects')}
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              New Project
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('ichat')}
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              Start Chat
+            </button>
+          </div>
         </div>
       )}
 

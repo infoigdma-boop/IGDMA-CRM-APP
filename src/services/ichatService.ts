@@ -11,35 +11,107 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
+  type Query,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../config/firebase';
 import { clampStr, makeId, stripUndefined } from './firestoreService';
-import type { ChatRoomType, IChatMessage, IChatRoom } from '../types/crm';
+import type { ChatRoomType, IChatMessage, IChatRoom, UserRole } from '../types/crm';
+
+export interface ChatRoomSubscriptionUser {
+  uid: string;
+  role: UserRole;
+  clientIds: string[];
+}
 
 export function subscribeChatRooms(
+  user: ChatRoomSubscriptionUser,
   onRooms: (rooms: IChatRoom[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
-  const q = query(collection(db, 'ichat_rooms'), limit(50));
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const rooms = snapshot.docs.map(
-        (d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as IChatRoom
+  const col = collection(db, 'ichat_rooms');
+  const queries: Query[] = [];
+
+  if (user.role === 'Owner' || user.role === 'Admin') {
+    queries.push(query(col, limit(50)));
+  } else if (user.role === 'Client') {
+    queries.push(
+      query(col, where('type', '==', 'dm'), where('memberUids', 'array-contains', user.uid), limit(30))
+    );
+    const ids = (user.clientIds || []).slice(0, 10);
+    if (ids.length > 0) {
+      queries.push(
+        query(col, where('type', '==', 'client'), where('clientId', 'in', ids), limit(30))
       );
-      rooms.sort((a, b) => {
-        const order = { channel: 0, client: 1, dm: 2 };
-        if (order[a.type] !== order[b.type]) return order[a.type] - order[b.type];
-        return a.name.localeCompare(b.name);
-      });
-      onRooms(rooms);
-    },
-    (error) => {
-      if (onError) onError(error);
-      else handleFirestoreError(error, OperationType.LIST, 'ichat_rooms');
     }
+  } else if (user.role === 'Manager') {
+    queries.push(query(col, where('type', '==', 'channel'), limit(25)));
+    queries.push(query(col, where('type', '==', 'client'), limit(40)));
+    queries.push(
+      query(col, where('type', '==', 'dm'), where('memberUids', 'array-contains', user.uid), limit(30))
+    );
+  } else if (user.role === 'Finance') {
+    queries.push(query(col, where('type', '==', 'channel'), limit(25)));
+    queries.push(
+      query(col, where('type', '==', 'client'), where('memberUids', 'array-contains', user.uid), limit(30))
+    );
+    queries.push(
+      query(col, where('type', '==', 'dm'), where('memberUids', 'array-contains', user.uid), limit(30))
+    );
+  } else if (user.role === 'Sales') {
+    queries.push(query(col, where('type', '==', 'channel'), where('name', '!=', '#finance'), limit(25)));
+    queries.push(query(col, where('type', '==', 'client'), limit(40)));
+    queries.push(
+      query(col, where('type', '==', 'dm'), where('memberUids', 'array-contains', user.uid), limit(30))
+    );
+  } else {
+    // Team Member
+    queries.push(query(col, where('type', '==', 'channel'), where('name', '!=', '#finance'), limit(25)));
+    queries.push(
+      query(col, where('type', '==', 'client'), where('memberUids', 'array-contains', user.uid), limit(30))
+    );
+    queries.push(
+      query(col, where('type', '==', 'dm'), where('memberUids', 'array-contains', user.uid), limit(30))
+    );
+  }
+
+  const buckets = new Map<number, IChatRoom[]>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, IChatRoom>();
+    for (const list of buckets.values()) {
+      for (const room of list) merged.set(room.id, room);
+    }
+    const rooms = Array.from(merged.values());
+    rooms.sort((a, b) => {
+      const order = { channel: 0, client: 1, dm: 2 };
+      if (order[a.type] !== order[b.type]) return order[a.type] - order[b.type];
+      return a.name.localeCompare(b.name);
+    });
+    onRooms(rooms);
+  };
+
+  const unsubs = queries.map((q, idx) =>
+    onSnapshot(
+      q,
+      (snapshot) => {
+        const list = snapshot.docs.map(
+          (d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as IChatRoom
+        );
+        buckets.set(idx, list);
+        emitMerged();
+      },
+      (error) => {
+        if (onError) onError(error);
+        else handleFirestoreError(error, OperationType.LIST, 'ichat_rooms');
+      }
+    )
   );
+
+  return () => {
+    for (const unsub of unsubs) unsub();
+  };
 }
 
 export function subscribeRoomMessages(

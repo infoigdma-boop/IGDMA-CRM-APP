@@ -1,19 +1,34 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
-  Check,
+  Briefcase,
+  CheckCheck,
+  CheckCircle2,
+  CheckSquare,
+  FolderOpen,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
+  Receipt,
   Search,
   Sun,
+  Trash2,
 } from 'lucide-react';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../../config/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
-import { updateDocumentFields } from '../../services/firestoreService';
-import type { AppTab, CrmNotification } from '../../types/crm';
+import { useToast } from '../ui/Toast';
+import { deleteDocumentById, updateDocumentFields } from '../../services/firestoreService';
+import {
+  getBrowserNotificationPermission,
+  getLocalAlertPrefs,
+  playNotificationChime,
+  requestBrowserNotificationPermission,
+  showBrowserNotification,
+} from '../../services/notificationService';
+import type { AppTab, CrmNotification, NotificationCategory } from '../../types/crm';
 
 interface TopBarProps {
   pageTitle: string;
@@ -22,6 +37,35 @@ interface TopBarProps {
   onSearchChange: (q: string) => void;
   onNavigate: (tab: AppTab) => void;
   onOpenMobileMenu: () => void;
+}
+
+function formatRelativeTime(val: unknown, fallbackDate: (v: unknown) => string): string {
+  if (!val || typeof val !== 'object' || !('toMillis' in val)) return 'Just now';
+  const diffSec = Math.max(0, Math.floor((Date.now() - (val as { toMillis: () => number }).toMillis()) / 1000));
+  if (diffSec < 45) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  if (diffSec < 86400 * 6) return `${Math.floor(diffSec / 86400)}d ago`;
+  return fallbackDate(val);
+}
+
+function categoryMeta(category?: NotificationCategory) {
+  switch (category) {
+    case 'chat':
+      return { Icon: MessageSquare, cls: 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400' };
+    case 'task':
+      return { Icon: CheckSquare, cls: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400' };
+    case 'approval':
+      return { Icon: CheckCircle2, cls: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400' };
+    case 'project':
+      return { Icon: Briefcase, cls: 'bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400' };
+    case 'finance':
+      return { Icon: Receipt, cls: 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400' };
+    case 'file':
+      return { Icon: FolderOpen, cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300' };
+    default:
+      return { Icon: Bell, cls: 'bg-accent-soft text-accent' };
+  }
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -34,19 +78,31 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const { profile, authReady, signOut } = useAuth();
   const { theme, toggleTheme, formatDate } = useTheme();
+  const { showToast } = useToast();
+
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
   const [userOpen, setUserOpen] = useState(false);
   const [notifications, setNotifications] = useState<CrmNotification[]>([]);
+  const [browserPerm, setBrowserPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    getBrowserNotificationPermission(),
+  );
+
   const notifRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
+  const initializedIdsRef = useRef<boolean>(false);
+  const knownIdsRef = useRef<Set<string>>(new Set());
 
   const uid = profile?.uid;
   useEffect(() => {
+    initializedIdsRef.current = false;
+    knownIdsRef.current = new Set();
     if (!authReady || !uid) return;
+
     const q = query(
       collection(db, 'crm_notifications'),
       where('recipientUid', '==', uid),
-      limit(20)
+      limit(30)
     );
     const unsub = onSnapshot(
       q,
@@ -58,6 +114,31 @@ export const TopBar: React.FC<TopBarProps> = ({
             const bt = b.createdAt?.toMillis?.() ?? 0;
             return bt - at;
           });
+
+        if (!initializedIdsRef.current) {
+          knownIdsRef.current = new Set(list.map((n) => n.id));
+          initializedIdsRef.current = true;
+        } else {
+          const prefs = getLocalAlertPrefs();
+          const fresh = list.filter((n) => !n.read && !knownIdsRef.current.has(n.id));
+          for (const n of list) knownIdsRef.current.add(n.id);
+
+          if (fresh.length > 0) {
+            const latest = fresh[0];
+            if (prefs.toastEnabled) {
+              showToast(latest.title, 'info', latest.body);
+            }
+            if (prefs.soundEnabled) {
+              playNotificationChime();
+            }
+            if (prefs.browserPushEnabled) {
+              showBrowserNotification(latest.title, latest.body, () => {
+                if (latest.linkTab) onNavigate(latest.linkTab);
+              });
+            }
+          }
+        }
+
         setNotifications(list);
       },
       (err) => {
@@ -65,7 +146,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       }
     );
     return unsub;
-  }, [authReady, uid]);
+  }, [authReady, uid, showToast, onNavigate]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -76,14 +157,42 @@ export const TopBar: React.FC<TopBarProps> = ({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications],
+  );
+
+  const visibleNotifications = useMemo(
+    () => (notifFilter === 'unread' ? notifications.filter((n) => !n.read) : notifications),
+    [notifications, notifFilter],
+  );
 
   const markRead = async (n: CrmNotification) => {
     if (!n.read) {
-      await updateDocumentFields('crm_notifications', n.id, { read: true });
+      await updateDocumentFields('crm_notifications', n.id, { read: true }).catch(() => {});
     }
     if (n.linkTab) onNavigate(n.linkTab);
     setNotifOpen(false);
+  };
+
+  const markAllRead = async () => {
+    const unread = notifications.filter((n) => !n.read);
+    await Promise.allSettled(
+      unread.map((n) => updateDocumentFields('crm_notifications', n.id, { read: true })),
+    );
+  };
+
+  const dismissNotif = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    await deleteDocumentById('crm_notifications', id).catch(() => {});
+  };
+
+  const enableBrowserAlerts = async () => {
+    const res = await requestBrowserNotificationPermission();
+    setBrowserPerm(res);
+    if (res === 'granted') {
+      showToast('Browser alerts enabled', 'success', 'You will receive real-time activity notifications.');
+    }
   };
 
   return (
@@ -116,7 +225,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Filter current view..."
-            className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+            className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent"
           />
         </div>
 
@@ -138,50 +247,135 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             <Bell className="w-4 h-4" />
             {unreadCount > 0 && (
-              <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[10px] font-mono tabular-nums font-semibold flex items-center justify-center">
+              <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-accent text-white text-[10px] font-mono tabular-nums font-semibold flex items-center justify-center">
                 {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
           </button>
           {notifOpen && (
-            <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden z-50">
-              <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Notifications
-                </span>
-                <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                  {unreadCount} unread
-                </span>
-              </div>
-              <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                {notifications.length === 0 ? (
-                  <p className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                    No notifications yet.
-                  </p>
-                ) : (
-                  notifications.map((n) => (
+            <div className="absolute right-0 mt-2 w-[360px] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden z-50">
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Notifications
+                  </span>
+                  {unreadCount > 0 && (
                     <button
-                      key={n.id}
                       type="button"
-                      onClick={() => void markRead(n)}
-                      className={`w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors ${
-                        !n.read ? 'bg-blue-50/40 dark:bg-blue-950/20' : ''
+                      onClick={() => void markAllRead()}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setNotifFilter('all')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium ${
+                        notifFilter === 'all'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-500'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                          {n.title}
-                        </p>
-                        {!n.read && <Check className="w-3 h-3 text-blue-600 shrink-0 mt-0.5" />}
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
-                        {n.body}
-                      </p>
-                      <p className="text-[11px] font-mono text-slate-400 mt-1">
-                        {formatDate(n.createdAt)}
-                      </p>
+                      All ({notifications.length})
                     </button>
-                  ))
+                    <button
+                      type="button"
+                      onClick={() => setNotifFilter('unread')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium ${
+                        notifFilter === 'unread'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      Unread ({unreadCount})
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifOpen(false);
+                      onNavigate('settings');
+                    }}
+                    className="text-[11px] text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                  >
+                    Preferences
+                  </button>
+                </div>
+              </div>
+
+              {browserPerm === 'default' && (
+                <div className="px-4 py-2.5 bg-accent-soft border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-700 dark:text-slate-200">
+                    Enable instant browser alerts?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void enableBrowserAlerts()}
+                    className="px-2.5 py-1 rounded-md bg-accent text-white text-[11px] font-medium shrink-0"
+                  >
+                    Enable
+                  </button>
+                </div>
+              )}
+
+              <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                {visibleNotifications.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                    {notifFilter === 'unread' ? 'You are all caught up!' : 'No notifications yet.'}
+                  </p>
+                ) : (
+                  visibleNotifications.map((n) => {
+                    const { Icon, cls } = categoryMeta(n.category);
+                    return (
+                      <div
+                        key={n.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => void markRead(n)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') void markRead(n);
+                        }}
+                        className={`group w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer flex items-start gap-3 ${
+                          !n.read ? 'bg-accent-soft/45' : ''
+                        }`}
+                      >
+                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${cls}`}>
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                              {n.title}
+                            </p>
+                            {!n.read && (
+                              <span className="w-2 h-2 rounded-full bg-accent shrink-0 mt-1" aria-label="Unread" />
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2 leading-relaxed">
+                            {n.body}
+                          </p>
+                          <div className="flex items-center justify-between gap-2 mt-1.5">
+                            <span className="text-[11px] font-mono text-slate-400">
+                              {formatRelativeTime(n.createdAt, formatDate)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => void dismissNotif(e, n.id)}
+                              className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-600 rounded transition-opacity"
+                              aria-label="Remove notification"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -203,7 +397,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 className="w-7 h-7 rounded-full object-cover border border-slate-200 dark:border-slate-700"
               />
             ) : (
-              <div className="w-7 h-7 rounded-full bg-slate-900 dark:bg-blue-600 text-white text-xs font-semibold flex items-center justify-center">
+              <div className="w-7 h-7 rounded-full bg-slate-900 dark:bg-accent text-white text-xs font-semibold flex items-center justify-center">
                 {(profile?.displayName || 'U').slice(0, 1).toUpperCase()}
               </div>
             )}
@@ -211,8 +405,8 @@ export const TopBar: React.FC<TopBarProps> = ({
               <span className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate w-full text-left">
                 {profile?.displayName}
               </span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {profile?.role}
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate w-full text-left">
+                {profile?.jobTitle || profile?.role}
               </span>
             </span>
           </button>
@@ -225,10 +419,20 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   {profile?.email}
                 </p>
-                <p className="text-[11px] text-blue-600 dark:text-blue-400 font-medium mt-0.5">
+                <p className="text-[11px] text-accent font-medium mt-0.5">
                   Role: {profile?.role}
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setUserOpen(false);
+                  onNavigate('settings');
+                }}
+                className="w-full text-left px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                My Profile
+              </button>
               <button
                 type="button"
                 onClick={() => {

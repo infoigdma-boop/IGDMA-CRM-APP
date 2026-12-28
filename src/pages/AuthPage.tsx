@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
-import { ArrowRight, CheckCircle2, Lock, Mail, User } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, CheckCircle2, Clock, Lock, Mail, Store, User } from 'lucide-react';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { db } from '../config/firebase';
 import { useAuth } from '../context/AuthContext';
+import type { CrmService } from '../types/crm';
 
 export const AuthPage: React.FC = () => {
   const { signInWithGoogle, signInWithEmail, signUpWithEmail, error, clearError } = useAuth();
@@ -10,6 +13,32 @@ export const AuthPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showEmailForm, setShowEmailForm] = useState(false);
+  const [publicServices, setPublicServices] = useState<CrmService[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const loadPublicServices = async () => {
+      try {
+        const q = query(
+          collection(db, 'crm_services'),
+          where('active', '==', true),
+          limit(6)
+        );
+        const snap = await getDocs(q);
+        if (!active) return;
+        const rows = snap.docs
+          .map((d) => d.data() as CrmService)
+          .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
+        setPublicServices(rows);
+      } catch {
+        // Non-blocking public catalog preview
+      }
+    };
+    void loadPublicServices();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleGoogle = async () => {
     setSubmitting(true);
@@ -41,24 +70,24 @@ export const AuthPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-stretch">
       {/* Left Brand Column */}
-      <div className="hidden lg:flex lg:w-[46%] bg-slate-900 text-slate-100 p-12 flex-col justify-between border-r border-slate-800">
+      <div className="hidden lg:flex lg:w-[46%] bg-slate-900 text-slate-100 p-10 xl:p-12 flex-col justify-between gap-8 border-r border-slate-800">
         <div>
           <span className="font-display text-lg font-bold tracking-tight text-white">
             IGDMA CRM
           </span>
         </div>
 
-        <div className="max-w-md space-y-6">
+        <div className="max-w-lg space-y-6">
           <h1 className="font-display text-3xl xl:text-4xl font-bold tracking-tight leading-tight text-white text-balance">
             Agency operations, client delivery, and real-time iChat in one workspace.
           </h1>
           <p className="text-sm text-slate-300 leading-relaxed">
-            Built for International Growth &amp; Digital Marketing Agency teams to manage sales pipelines, retainers, multi-currency invoices, and client approvals with role-based access control.
+            Browse packaged growth services, launch projects directly into your personal client workspace, track tasks, and chat with our team in real time.
           </p>
-          <ul className="space-y-3 pt-2 text-sm text-slate-200">
+          <ul className="space-y-2.5 pt-1 text-sm text-slate-200">
             {[
-              '7-role RBAC isolation across staff and client portals',
-              '25 structured Firestore collections with Spark-quota pagination',
+              'Browse & order packaged SEO, Ads, Web & Growth services',
+              'Instant personal client workspace to create projects & tasks',
               'Real-time iChat channels, direct messages, and client rooms',
               'Multi-currency invoicing across USD, EUR, GBP, BDT, AUD, and CAD',
             ].map((item) => (
@@ -68,6 +97,37 @@ export const AuthPage: React.FC = () => {
               </li>
             ))}
           </ul>
+
+          {publicServices.length > 0 && (
+            <div className="pt-4 border-t border-slate-800 space-y-2.5">
+              <p className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                <Store className="w-3.5 h-3.5 text-blue-400" />
+                Available Services
+              </p>
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                {publicServices.slice(0, 4).map((svc) => (
+                  <div
+                    key={svc.id}
+                    className="rounded-lg border border-slate-800 bg-slate-800/50 p-3 flex flex-col justify-between gap-1.5"
+                  >
+                    <p className="text-xs font-semibold text-white line-clamp-1">{svc.name}</p>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                      <span className="inline-flex items-center gap-1 truncate">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        {svc.deliveryDays && svc.deliveryDays > 0 ? `${svc.deliveryDays}d` : svc.category}
+                      </span>
+                      <span className="font-mono font-semibold text-blue-300 shrink-0">
+                        ${svc.defaultRateUsd.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Sign in to view all packages, pricing tiers, and place an order.
+              </p>
+            </div>
+          )}
         </div>
 
         <p className="text-xs text-slate-400">
@@ -76,7 +136,7 @@ export const AuthPage: React.FC = () => {
       </div>
 
       {/* Right Sign-In Column */}
-      <div className="flex-1 flex items-center justify-center p-6 md:p-12 safe-top safe-bottom">
+      <div className="flex-1 flex flex-col items-center justify-center p-6 md:p-12 gap-6 safe-top safe-bottom">
         <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 shadow-sm">
           <div className="lg:hidden mb-6">
             <span className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -88,7 +148,7 @@ export const AuthPage: React.FC = () => {
             Sign in to workspace
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Verified email access is required to enter the CRM and iChat suite.
+            Verified email access is required to order services, create projects, and use iChat.
           </p>
 
           {error && (
@@ -228,6 +288,34 @@ export const AuthPage: React.FC = () => {
             </form>
           )}
         </div>
+
+        {/* Mobile public services preview */}
+        {publicServices.length > 0 && (
+          <div className="lg:hidden w-full max-w-md space-y-2.5">
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <Store className="w-3.5 h-3.5 text-blue-600" />
+              Available Services
+            </p>
+            <div className="grid grid-cols-1 gap-2">
+              {publicServices.slice(0, 3).map((svc) => (
+                <div
+                  key={svc.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {svc.name}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">{svc.category}</p>
+                  </div>
+                  <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100 shrink-0">
+                    ${svc.defaultRateUsd.toLocaleString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

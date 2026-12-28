@@ -28,6 +28,7 @@ export type AppTab =
   | 'leads'
   | 'deals'
   | 'clients'
+  | 'services'
   | 'projects'
   | 'tasks'
   | 'finance'
@@ -68,6 +69,8 @@ export interface EmailRole {
   updatedAt: Timestamp | null;
 }
 
+export type PreferredContact = 'Email' | 'iChat' | 'WhatsApp' | 'Phone';
+
 export interface CrmUser {
   uid: string;
   email: string;
@@ -76,6 +79,19 @@ export interface CrmUser {
   role: UserRole;
   clientIds: string[];
   department?: string;
+  jobTitle?: string;
+  phone?: string;
+  country?: string;
+  timezone?: string;
+  bio?: string;
+  skills?: string;
+  availability?: string;
+  linkedinUrl?: string;
+  companyName?: string;
+  websiteUrl?: string;
+  industry?: string;
+  billingAddress?: string;
+  preferredContact?: PreferredContact;
   active: boolean;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
@@ -89,6 +105,18 @@ export interface CrmStaffPublic {
   avatarUrl?: string;
 }
 
+export type PackageTierName = 'Basic' | 'Standard' | 'Pro';
+
+export interface ServicePackageTier {
+  tier: PackageTierName;
+  name: string;
+  priceUsd: number;
+  deliveryDays: number;
+  revisions: string;
+  summary: string;
+  features: string[];
+}
+
 export interface CrmService {
   id: string;
   name: string;
@@ -97,6 +125,14 @@ export interface CrmService {
   billingCycle: BillingCycle;
   description: string;
   active: boolean;
+  tagline?: string;
+  coverImageUrl?: string;
+  deliveryDays?: number;
+  revisions?: string;
+  featured?: boolean;
+  deliverables?: string[];
+  tags?: string[];
+  packages?: ServicePackageTier[];
 }
 
 export interface ServiceTemplateTask {
@@ -235,6 +271,7 @@ export interface CrmTask {
   dueDate: string;
   clientApprovalStatus: ApprovalStatus;
   clientFeedback?: string;
+  createdBy?: string;
   updatedAt: Timestamp | null;
 }
 
@@ -303,6 +340,44 @@ export interface CrmFile {
   createdAt: Timestamp | null;
 }
 
+export type NotificationCategory =
+  | 'chat'
+  | 'task'
+  | 'approval'
+  | 'project'
+  | 'finance'
+  | 'file'
+  | 'system';
+
+export type NotificationEventKey =
+  | 'chat_message'
+  | 'task_created'
+  | 'task_approval'
+  | 'project_created'
+  | 'invoice_sent'
+  | 'payment_recorded'
+  | 'file_shared';
+
+export interface NotificationSettings {
+  emailEnabled: boolean;
+  events: Record<NotificationEventKey, boolean>;
+  updatedAt?: Timestamp | null;
+  updatedBy?: string;
+}
+
+export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
+  emailEnabled: true,
+  events: {
+    chat_message: true,
+    task_created: true,
+    task_approval: true,
+    project_created: true,
+    invoice_sent: true,
+    payment_recorded: true,
+    file_shared: true,
+  },
+};
+
 export interface CrmNotification {
   id: string;
   recipientUid: string;
@@ -310,6 +385,9 @@ export interface CrmNotification {
   body: string;
   read: boolean;
   linkTab?: AppTab;
+  category?: NotificationCategory;
+  actorUid?: string;
+  actorName?: string;
   createdAt: Timestamp | null;
 }
 
@@ -499,6 +577,29 @@ export interface DashboardConfig {
 }
 
 export type NonAdminRole = Exclude<UserRole, 'Owner' | 'Admin'>;
+export type EditableRole = Exclude<UserRole, 'Owner'>;
+
+export type RoleCapabilityKey =
+  | 'manage_clients'
+  | 'manage_projects'
+  | 'create_tasks'
+  | 'delete_tasks'
+  | 'manage_invoices'
+  | 'record_expenses'
+  | 'start_chat'
+  | 'share_files'
+  | 'manage_services'
+  | 'edit_cms'
+  | 'manage_team'
+  | 'manage_smtp';
+
+export interface RoleCapabilityDef {
+  key: RoleCapabilityKey;
+  label: string;
+  description: string;
+  group: 'CRM & Delivery' | 'Finance' | 'Collaboration' | 'Administration';
+  dbNote?: string;
+}
 
 export interface AdminCmsConfig {
   branding: BrandingConfig;
@@ -507,6 +608,7 @@ export interface AdminCmsConfig {
   menuItems: MenuItemConfig[];
   dashboard: DashboardConfig;
   permissions: Partial<Record<AppTab, UserRole[]>>;
+  roleCapabilities?: Partial<Record<RoleCapabilityKey, UserRole[]>>;
   updatedAt?: Timestamp | null;
   updatedBy?: string;
 }
@@ -518,6 +620,114 @@ export const NON_ADMIN_ROLES: NonAdminRole[] = [
   'Finance',
   'Client',
 ];
+
+export const EDITABLE_ROLES: EditableRole[] = [
+  'Admin',
+  'Manager',
+  'Sales',
+  'Team Member',
+  'Finance',
+  'Client',
+];
+
+export const ROLE_CAPABILITY_DEFS: RoleCapabilityDef[] = [
+  {
+    key: 'manage_clients',
+    label: 'Create & Edit Clients',
+    description: 'Add new client accounts, update retainers, and manage onboarding checklists.',
+    group: 'CRM & Delivery',
+    dbNote: 'Database write access: Owner, Admin, Manager, Sales',
+  },
+  {
+    key: 'manage_projects',
+    label: 'Create & Edit Projects',
+    description: 'Launch new projects (clients scoped to their own account), edit timelines, and budgets.',
+    group: 'CRM & Delivery',
+    dbNote: 'Database create access: Staff & Client (own account)',
+  },
+  {
+    key: 'create_tasks',
+    label: 'Add Tasks',
+    description: 'Create new tasks or submit task requests under assigned projects.',
+    group: 'CRM & Delivery',
+  },
+  {
+    key: 'delete_tasks',
+    label: 'Delete Tasks',
+    description: 'Permanently remove tasks from projects.',
+    group: 'CRM & Delivery',
+    dbNote: 'Database delete access: Owner, Admin, Manager, Sales',
+  },
+  {
+    key: 'manage_invoices',
+    label: 'Create Invoices & Payments',
+    description: 'Issue client invoices, edit line items, and record received payments.',
+    group: 'Finance',
+    dbNote: 'Database write access: Owner, Admin, Finance',
+  },
+  {
+    key: 'record_expenses',
+    label: 'View & Log Expenses',
+    description: 'View agency operating expenses and record vendor costs.',
+    group: 'Finance',
+    dbNote: 'Database access: Owner, Admin, Finance',
+  },
+  {
+    key: 'start_chat',
+    label: 'Start iChat Conversations',
+    description: 'Open new direct messages, channels, or project support rooms.',
+    group: 'Collaboration',
+  },
+  {
+    key: 'share_files',
+    label: 'Share Files & Links',
+    description: 'Add deliverable links and creative assets to client workspaces.',
+    group: 'Collaboration',
+  },
+  {
+    key: 'manage_services',
+    label: 'Manage Services & Templates',
+    description: 'Create or edit agency catalog services and task blueprints.',
+    group: 'Administration',
+    dbNote: 'Database write access: Owner, Admin',
+  },
+  {
+    key: 'edit_cms',
+    label: 'Edit Branding & Site CMS',
+    description: 'Publish logo, colors, announcement banner, menus, and dashboard layout.',
+    group: 'Administration',
+    dbNote: 'Database write access: Owner, Admin',
+  },
+  {
+    key: 'manage_team',
+    label: 'Manage Team Roles',
+    description: 'Pre-assign workspace roles and link client accounts in Team & Audit.',
+    group: 'Administration',
+    dbNote: 'Database write access: Owner, Admin',
+  },
+  {
+    key: 'manage_smtp',
+    label: 'Manage Email & Templates',
+    description: 'Configure SMTP notifications and edit company email templates.',
+    group: 'Administration',
+    dbNote: 'Database write access: Owner, Admin',
+  },
+];
+
+export const DEFAULT_ROLE_CAPABILITIES: Record<RoleCapabilityKey, UserRole[]> = {
+  manage_clients: ['Owner', 'Admin', 'Manager', 'Sales'],
+  manage_projects: ['Owner', 'Admin', 'Manager', 'Sales', 'Client'],
+  create_tasks: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  delete_tasks: ['Owner', 'Admin', 'Manager', 'Sales'],
+  manage_invoices: ['Owner', 'Admin', 'Finance'],
+  record_expenses: ['Owner', 'Admin', 'Finance'],
+  start_chat: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  share_files: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  manage_services: ['Owner', 'Admin'],
+  edit_cms: ['Owner', 'Admin'],
+  manage_team: ['Owner', 'Admin'],
+  manage_smtp: ['Owner', 'Admin'],
+};
 
 export const ACCENT_PRESETS: Record<
   AccentPreset,
@@ -572,16 +782,17 @@ export const DEFAULT_MENU_ITEMS: MenuItemConfig[] = [
   { id: 'ichat', label: 'iChat', section: 'Core', order: 1, visible: true, mobilePinned: true },
   { id: 'leads', label: 'Leads', section: 'Sales', order: 2, visible: true, mobilePinned: false },
   { id: 'deals', label: 'Deals & Proposals', section: 'Sales', order: 3, visible: true, mobilePinned: false },
-  { id: 'clients', label: 'Clients', section: 'Delivery', order: 4, visible: true, mobilePinned: false },
-  { id: 'projects', label: 'Projects', section: 'Delivery', order: 5, visible: true, mobilePinned: true },
-  { id: 'tasks', label: 'Tasks', section: 'Delivery', order: 6, visible: true, mobilePinned: true },
-  { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 7, visible: true, mobilePinned: false },
-  { id: 'files', label: 'Files', section: 'Delivery', order: 8, visible: true, mobilePinned: false },
-  { id: 'finance', label: 'Finance', section: 'Operations', order: 9, visible: true, mobilePinned: false },
-  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 10, visible: true, mobilePinned: false },
-  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 11, visible: true, mobilePinned: false },
-  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 12, visible: true, mobilePinned: false },
-  { id: 'settings', label: 'Settings', section: 'Administration', order: 13, visible: true, mobilePinned: false },
+  { id: 'services', label: 'Services', section: 'Sales', order: 4, visible: true, mobilePinned: false },
+  { id: 'clients', label: 'Clients', section: 'Delivery', order: 5, visible: true, mobilePinned: false },
+  { id: 'projects', label: 'Projects', section: 'Delivery', order: 6, visible: true, mobilePinned: true },
+  { id: 'tasks', label: 'Tasks', section: 'Delivery', order: 7, visible: true, mobilePinned: true },
+  { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 8, visible: true, mobilePinned: false },
+  { id: 'files', label: 'Files', section: 'Delivery', order: 9, visible: true, mobilePinned: false },
+  { id: 'finance', label: 'Finance', section: 'Operations', order: 10, visible: true, mobilePinned: false },
+  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 11, visible: true, mobilePinned: false },
+  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 12, visible: true, mobilePinned: false },
+  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 13, visible: true, mobilePinned: false },
+  { id: 'settings', label: 'Settings', section: 'Administration', order: 14, visible: true, mobilePinned: false },
 ];
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
@@ -598,6 +809,7 @@ export const DEFAULT_PERMISSIONS: Partial<Record<AppTab, UserRole[]>> = {
   ichat: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   leads: ['Owner', 'Admin', 'Manager', 'Sales'],
   deals: ['Owner', 'Admin', 'Manager', 'Sales'],
+  services: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   clients: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   projects: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   tasks: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
@@ -649,4 +861,5 @@ export const DEFAULT_ADMIN_CMS: AdminCmsConfig = {
     ],
   },
   permissions: DEFAULT_PERMISSIONS,
+  roleCapabilities: DEFAULT_ROLE_CAPABILITIES,
 };

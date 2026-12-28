@@ -5,13 +5,13 @@ import { SiteConfigProvider, useSiteConfig } from './context/SiteConfigContext';
 import { ToastProvider } from './components/ui/Toast';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { AppShell, NAV_ITEMS } from './components/layout/AppShell';
-import { ProtectedRoute } from './components/layout/ProtectedRoute';
 import { AuthPage } from './pages/AuthPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { LeadsPage } from './pages/LeadsPage';
 import { DealsPage } from './pages/DealsPage';
 import { ClientsPage } from './pages/ClientsPage';
+import { ServicesPage } from './pages/ServicesPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { TasksPage } from './pages/TasksPage';
 import { FinancePage } from './pages/FinancePage';
@@ -38,6 +38,7 @@ const WorkspaceRouter: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AppTab>(() => parseHashTab());
   const [adminSection, setAdminSection] = useState<AdminCmsTab>('branding');
   const [searchQuery, setSearchQuery] = useState('');
+  const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
 
   useEffect(() => {
     const onHash = () => setActiveTab(parseHashTab());
@@ -104,60 +105,55 @@ const WorkspaceRouter: React.FC = () => {
       case 'dashboard':
         return <DashboardPage onNavigate={handleNavigate} />;
       case 'leads':
-        return guardByCms(
-          'leads',
-          <ProtectedRoute allowedRoles={['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance']}>
-            <LeadsPage searchQuery={searchQuery} />
-          </ProtectedRoute>,
-        );
+        return guardByCms('leads', <LeadsPage searchQuery={searchQuery} />);
       case 'deals':
+        return guardByCms('deals', <DealsPage searchQuery={searchQuery} />);
+      case 'services':
         return guardByCms(
-          'deals',
-          <ProtectedRoute allowedRoles={['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance']}>
-            <DealsPage searchQuery={searchQuery} />
-          </ProtectedRoute>,
+          'services',
+          <ServicesPage
+            searchQuery={searchQuery}
+            onNavigateToProjects={() => handleNavigate('projects')}
+          />,
         );
       case 'clients':
         return guardByCms('clients', <ClientsPage searchQuery={searchQuery} />);
       case 'projects':
-        return guardByCms('projects', <ProjectsPage searchQuery={searchQuery} />);
-      case 'tasks':
-        return guardByCms('tasks', <TasksPage searchQuery={searchQuery} />);
-      case 'timelogs':
         return guardByCms(
-          'timelogs',
-          <ProtectedRoute allowedRoles={['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance']}>
-            <TimeLogsPage />
-          </ProtectedRoute>,
+          'projects',
+          <ProjectsPage
+            searchQuery={searchQuery}
+            onAddTaskForProject={(projectId) => {
+              setPendingProjectId(projectId);
+              handleNavigate('tasks');
+            }}
+          />,
         );
+      case 'tasks':
+        return guardByCms(
+          'tasks',
+          <TasksPage
+            searchQuery={searchQuery}
+            initialProjectId={pendingProjectId}
+            onConsumeInitialProject={() => setPendingProjectId(null)}
+          />,
+        );
+      case 'timelogs':
+        return guardByCms('timelogs', <TimeLogsPage />);
       case 'files':
         return guardByCms('files', <FilesPage />);
       case 'finance':
-        return guardByCms(
-          'finance',
-          <ProtectedRoute allowedRoles={['Owner', 'Admin', 'Manager', 'Finance', 'Client']}>
-            <FinancePage />
-          </ProtectedRoute>,
-        );
+        return guardByCms('finance', <FinancePage />);
       case 'ichat':
         return guardByCms('ichat', <IChatPage />);
       case 'team':
-        return (
-          <ProtectedRoute allowedRoles={['Owner', 'Admin']}>
-            <TeamPage />
-          </ProtectedRoute>
-        );
+        return guardByCms('team', <TeamPage />);
       case 'sheets':
-        return (
-          <ProtectedRoute allowedRoles={['Owner', 'Admin']}>
-            <SheetsStudioPage />
-          </ProtectedRoute>
-        );
+        return guardByCms('sheets', <SheetsStudioPage />);
       case 'admin':
-        return (
-          <ProtectedRoute allowedRoles={['Owner', 'Admin']}>
-            <AdminControlPage initialSection={adminSection} onNavigate={handleNavigate} />
-          </ProtectedRoute>
+        return guardByCms(
+          'admin',
+          <AdminControlPage initialSection={adminSection} onNavigate={handleNavigate} />,
         );
       case 'settings':
         return guardByCms('settings', <SettingsPage />);
