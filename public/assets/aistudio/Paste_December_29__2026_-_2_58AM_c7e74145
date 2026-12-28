@@ -1,0 +1,590 @@
+IGDMA Agency CRM, iChat & Android Platform — Production Engineering Specification & Deployment Plan (v2.0)
+Instructions to AI Builder / Engineering Team: Build this entire application as a complete, production-ready, zero-placeholder React + Vite + TypeScript + Tailwind CSS + Firebase web app configured for Firebase Hosting (Free Spark Plan + custom subdomain) and Android packaging via Capacitor. Do not leave stub functions, mock-only dead ends, or permissive allow read, write: if isVerifiedUser(); rules. Implement all collections, real-time listeners, RBAC guards, starter data seeding, responsive mobile/desktop UI, and deployment config files below.
+1. Executive Summary & Target Environments
+App Name: IGDMA Agency CRM & iChat Platform
+Organization: International Growth & Digital Marketing Agency (IGDMA)
+Web Deployment: Firebase Hosting (Free Spark Plan) mapped to a custom subdomain (e.g., crm.yourdomain.com) with automatic SSL.
+Mobile Deployment: Native Android APK / AAB using Capacitor (@capacitor/core, @capacitor/android, @capacitor/app) wrapping the compiled dist/ bundle.
+Database & Auth: Firebase Authentication (Google Sign-In + Email/Password with mandatory email_verified gate) + Cloud Firestore (Real-time NoSQL, tuned for Spark free quotas with pagination and caching).
+Optional External Sync: Google Sheets API / Google Apps Script Web App (/exec) bridge for 2-way mirroring to a 21-tab master spreadsheet.
+2. Tech Stack & Project Configuration
+Frontend: React 18+, Vite 5+, TypeScript (strict: true), Tailwind CSS v4, lucide-react, recharts (ResponsiveContainer), tabular-nums on all KPI/currency numbers.
+Routing: State-based or HashRouter (recommended so deep links work identically on both Firebase Hosting and Android Capacitor WebView).
+Asset Paths: Configure vite.config.ts with base: './' for Android WebView compatibility.
+Environment Variables (.env.example):
+
+VITE_FIREBASE_API_KEY=your_api_key
+VITE_FIREBASE_AUTH_DOMAIN=your_project.firebaseapp.com
+VITE_FIREBASE_PROJECT_ID=your_project_id
+VITE_FIREBASE_STORAGE_BUCKET=your_project.appspot.com
+VITE_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
+VITE_FIREBASE_APP_ID=your_app_id
+VITE_BOOTSTRAP_ADMIN_EMAIL=owner@yourdomain.com
+3. Recommended Folder Structure
+Organize the repository cleanly under src/ and root configuration files:
+
+├── src/
+│   ├── config/
+│   │   ├── firebase.ts              # Firebase init from import.meta.env
+│   │   └── seedData.ts              # 19 starter agency services, task templates, default iChat rooms
+│   ├── types/
+│   │   └── crm.ts                   # Strict TypeScript interfaces for all 25 collections & roles
+│   ├── context/
+│   │   ├── AuthContext.tsx          # Auth state, email_verified gate, role resolution, clientIds
+│   │   └── ThemeContext.tsx         # Optional light/dark mode + currency formatting helpers
+│   ├── services/
+│   │   ├── firestoreService.ts      # Paginated CRUD helpers, audit logging wrapper, error handling
+│   │   ├── ichatService.ts          # Real-time room/message listeners, reactions, read receipts
+│   │   └── sheetsBridgeService.ts   # Optional Google Apps Script /exec POST/GET sync client
+│   ├── components/
+│   │   ├── layout/
+│   │   │   ├── AppShell.tsx         # Desktop collapsible sidebar + Mobile bottom nav + safe-area insets
+│   │   │   ├── TopBar.tsx           # Global search, notifications bell, active user & role pill
+│   │   │   └── ProtectedRoute.tsx   # Role-based route & action guard
+│   │   └── ui/
+│   │       ├── Modal.tsx
+│   │       ├── DataTable.tsx
+│   │       ├── StatusBadge.tsx
+│   │       ├── KpiCard.tsx
+│   │       ├── EmptyState.tsx
+│   │       └── Toast.tsx
+│   └── pages/
+│       ├── AuthPage.tsx
+│       ├── VerifyEmailPage.tsx
+│       ├── DashboardPage.tsx
+│       ├── LeadsPage.tsx
+│       ├── DealsPage.tsx
+│       ├── ClientsPage.tsx
+│       ├── ProjectsPage.tsx
+│       ├── TasksPage.tsx
+│       ├── FinancePage.tsx
+│       ├── TimeLogsPage.tsx
+│       ├── FilesPage.tsx
+│       ├── TeamPage.tsx
+│       ├── IChatPage.tsx
+│       ├── SheetsStudioPage.tsx
+│       └── SettingsPage.tsx
+├── firestore.rules
+├── firebase.json
+├── capacitor.config.ts
+└── vite.config.ts
+4. Roles & RBAC Matrix
+The 7 authenticated roles stored in crm_users/{uid} and pre-assigned in email_roles/{emailLower} enforce strict data isolation across modules:
+
+Role
+Dashboard
+Leads / Deals
+Clients / Projects
+Tasks
+Finance
+iChat
+Team / Audit / Roles
+Owner
+ Full
+ Full
+ Full
+ Full
+ Full
+ All Rooms
+ Full
+Admin
+ Full
+ Full
+ Full
+ Full
+ Full
+ All Rooms
+ Full
+Manager
+ Staff KPIs
+ Full
+ Full
+ Full
+ Read-Only (No Exp)
+ Staff + Assigned Client
+ View Staff
+Sales
+ Sales KPIs
+ Full
+ Read
+ Read / Create
+ None
+ Staff + Assigned Client
+ View Staff
+Team Member
+ Task KPIs
+ Read
+ Assigned Read
+ Own / Assigned
+ None
+ Staff + Assigned Client
+ View Staff
+Finance
+ Finance KPIs
+ Read
+ Read
+ Read
+ Full
+ Staff (#finance, #general)
+ View Staff
+Client
+ Client Portal
+ None
+ Own clientIds only
+ Approve / Feedback own
+ Read own Inv / Pay only
+ Own Client Rooms only
+ None
+
+5. Exact Firestore Collections & Core Schemas (25 Collections)
+#
+Collection Path
+Document Schema
+1
+crm_meta/{metaId}
+{ initialized: boolean, ownerUid: string, seededAt: Timestamp, version: string }
+2
+auth_links/{uid}
+{ email: string, lastLoginAt: Timestamp, role: UserRole }
+3
+email_roles/{emailLower}
+{ email: string, role: UserRole, clientIds: string[], assignedBy: string, updatedAt: Timestamp }
+4
+crm_users/{uid}
+{ uid: string, email: string, displayName: string, photoURL?: string, role: UserRole, clientIds: string[], department?: string, active: boolean, createdAt: Timestamp, updatedAt: Timestamp }
+5
+crm_staff_public/{uid}
+{ uid: string, displayName: string, role: UserRole, department?: string, avatarUrl?: string }
+6
+crm_services/{serviceId}
+{ id: string, name: string, category: string, defaultRateUsd: number, billingCycle: 'one-time' | 'monthly' | 'quarterly', description: string, active: boolean }
+7
+crm_service_templates/{templateId}
+{ id: string, serviceId: string, tasks: Array<{ title: string, estimatedHours: number, priority: Priority, dayOffset: number }> }
+8
+crm_settings/{settingKey}
+{ agencyName: string, defaultCurrency: Currency, defaultTaxRate: number, invoicePrefix: string, sheetsWebhookUrl?: string, sheetsSecretToken?: string }
+9
+crm_companies/{companyId}
+{ id: string, name: string, website?: string, industry?: string, country?: string, ownerUid: string, createdAt: Timestamp }
+10
+crm_contacts/{contactId}
+{ id: string, companyId: string, name: string, email: string, phone?: string, role?: string, ownerUid: string, createdAt: Timestamp }
+11
+crm_leads/{leadId}
+{ id: string, name: string, companyName: string, email: string, phone?: string, source: string, estMonthlyBudgetUsd: number, estTraffic?: number, status: 'New' | 'Qualified' | 'Contacted' | 'Converted' | 'Disqualified', ownerUid: string, notes?: string, createdAt: Timestamp }
+12
+crm_deals/{dealId}
+{ id: string, title: string, companyId?: string, contactId?: string, leadId?: string, valueUsd: number, currency: Currency, stage: 'New' | 'Contacted' | 'Meeting' | 'Proposal' | 'Negotiation' | 'Won' | 'Lost', probability: number, expectedCloseDate: string, ownerUid: string, createdAt: Timestamp }
+13
+crm_proposals/{proposalId}
+{ id: string, dealId: string, clientId?: string, version: number, title: string, lineItems: LineItem[], totalUsd: number, status: 'Draft' | 'Sent' | 'Accepted' | 'Revision Requested' | 'Declined', clientFeedback?: string, updatedAt: Timestamp }
+14
+crm_clients/{clientId}
+{ id: string, name: string, companyId?: string, primaryEmail: string, country: string, currency: Currency, status: 'Onboarding' | 'Active' | 'Paused' | 'Churned', totalRetainerUsd: number, createdAt: Timestamp }
+15
+crm_onboarding/{onboardingId}
+{ id: string, clientId: string, title: string, completed: boolean, dueDate?: string, ownerUid?: string, updatedAt: Timestamp }
+16
+crm_projects/{projectId}
+{ id: string, clientId: string, name: string, serviceId?: string, status: 'Planning' | 'In Progress' | 'Review' | 'Completed' | 'On Hold', startDate: string, dueDate: string, budgetUsd: number, managerUid: string, createdAt: Timestamp }
+17
+crm_tasks/{taskId}
+{ id: string, projectId: string, clientId: string, title: string, description?: string, assigneeUid?: string, priority: 'Low' | 'Medium' | 'High' | 'Urgent', status: 'To Do' | 'In Progress' | 'Client Review' | 'Done', estimatedHours: number, actualHours: number, dueDate: string, clientApprovalStatus: 'Pending' | 'Approved' | 'Changes Requested', clientFeedback?: string, updatedAt: Timestamp }
+18
+crm_time_logs/{logId}
+{ id: string, taskId: string, projectId: string, clientId: string, userUid: string, hours: number, date: string, billable: boolean, note: string, createdAt: Timestamp }
+19
+crm_invoices/{invoiceId}
+{ id: string, invoiceNumber: string, clientId: string, projectId?: string, currency: Currency, lineItems: LineItem[], subtotal: number, taxRate: number, taxAmount: number, total: number, status: 'Draft' | 'Sent' | 'Paid' | 'Overdue' | 'Cancelled', issueDate: string, dueDate: string, createdAt: Timestamp }
+20
+crm_payments/{paymentId}
+{ id: string, invoiceId: string, clientId: string, amount: number, currency: Currency, method: 'Bank Transfer' | 'PayPal' | 'Stripe' | 'Payoneer' | 'bKash' | 'Cash', reference?: string, paidAt: string, createdAt: Timestamp }
+21
+crm_expenses/{expenseId}
+{ id: string, category: string, vendor: string, amount: number, currency: Currency, date: string, description: string, recordedBy: string, createdAt: Timestamp }
+22
+crm_files/{fileId}
+{ id: string, clientId: string, projectId?: string, name: string, fileUrl: string, mimeType?: string, uploadedBy: string, createdAt: Timestamp }
+23
+crm_notifications/{notifId}
+{ id: string, recipientUid: string, title: string, body: string, read: boolean, linkTab?: string, createdAt: Timestamp }
+24
+crm_audit_log/{logId}
+{ id: string, actorUid: string, actorEmail: string, action: string, entityType: string, entityId: string, summary: string, createdAt: Timestamp } (Append-only)
+25
+ichat_rooms/{roomId}
+{ id: string, name: string, type: 'channel' | 'dm' | 'client', clientId?: string, memberUids: string[], lastMessageText?: string, lastMessageAt?: Timestamp, createdBy: string } and subcollection messages/{messageId}: { id: string, senderUid: string, senderName: string, text: string, replyToId?: string, attachmentLabel?: string, attachmentUrl?: string, reactions: Record<string, string[]>, readBy: string[], edited: boolean, createdAt: Timestamp }
+
+6. Starter Data Seeder (19 Agency Services)
+Include an idempotent Owner/Admin button on the Dashboard ("Load Starter Data") that writes these 19 services into crm_services, sample task templates into crm_service_templates, and default iChat channels (#general, #sales, #finance, #management):
+
+Technical SEO Audit & Fixes
+On-Page & Content SEO Retainer
+Link Building & Digital PR
+Local SEO & Google Business Profile
+Google Ads (Search / Shopping / PMax)
+Meta Ads (Facebook & Instagram)
+LinkedIn B2B Lead Generation
+TikTok & Short-Form Paid Social
+Conversion Rate Optimization (CRO)
+Custom Website Design & Development
+Shopify & E-Commerce Optimization
+Landing Page Design & Copywriting
+Content Marketing & Blog Writing
+Social Media Management (Organic)
+Email & SMS Automation (Klaviyo)
+Graphic Design & Brand Identity
+Short-Form Video Editing & Reels
+GA4, GTM & Analytics Implementation
+Full-Funnel Growth Strategy Consulting
+7. Detailed Feature Requirements
+Authentication & Verification Gate: Google Sign-In (signInWithPopup on Web, graceful redirect fallback on mobile WebView) + Email/Password. Block workspace entry until user.emailVerified === true. On login, check email_roles/{emailLower}; otherwise default to 'Client' (unless email matches VITE_BOOTSTRAP_ADMIN_EMAIL, which resolves as 'Owner').
+Dashboard & Spark-Quota Efficiency: KPI cards with tabular-nums, Recharts bar/pipeline charts, and limit(25) pagination to stay well under Spark's 50,000 reads/day free limit.
+Real-Time iChat Suite: Left pane with Channels (#general, #sales, #finance, #management), Direct Messages, and Client Rooms filtered by role & clientIds. Right pane with paginated real-time messages (limit(50)), replies, emoji reactions, edit/delete own message, read receipts, and attachment links.
+Finance & Multi-Currency Engine: Supported currencies: USD, EUR, GBP, BDT, AUD, CAD. Invoice builder with dynamic line items, live subtotal, tax %, automatic total, and printable PDF view via window.print().
+Android & Mobile UX: Bottom navigation bar on < 768px, CSS safe-area inset padding (env(safe-area-inset-top) / env(safe-area-inset-bottom)), minimum 44x44px touch targets, and @capacitor/app hardware back-button handling.
+8. Production-Ready Firestore Security Rules (firestore.rules)
+Replace REPLACE_WITH_ADMIN_EMAIL@gmail.com with your bootstrap Owner email address before deploying:
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------------------
+    // Core Auth & Identity Helpers
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapOwner() {
+      return isVerified()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == 'REPLACE_WITH_ADMIN_EMAIL@gmail.com'.lower();
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/crm_users/$(request.auth.uid));
+    }
+
+    function callerData() {
+      return get(/databases/$(database)/documents/crm_users/$(request.auth.uid)).data;
+    }
+
+    function callerRole() {
+      return isBootstrapOwner()
+        ? 'Owner'
+        : (userDocExists() ? callerData().role : 'Client');
+    }
+
+    function isOwnerOrAdmin() {
+      return isVerified() && (isBootstrapOwner() || callerRole() in ['Owner', 'Admin']);
+    }
+
+    function isStaff() {
+      return isVerified() && (
+        isBootstrapOwner() ||
+        callerRole() in ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance']
+      );
+    }
+
+    function isFinanceOrAdmin() {
+      return isVerified() && (
+        isBootstrapOwner() ||
+        callerRole() in ['Owner', 'Admin', 'Finance']
+      );
+    }
+
+    function isSalesOrManager() {
+      return isVerified() && (
+        isBootstrapOwner() ||
+        callerRole() in ['Owner', 'Admin', 'Manager', 'Sales']
+      );
+    }
+
+    function isClient() {
+      return isVerified() && callerRole() == 'Client';
+    }
+
+    function callerClientIds() {
+      return (userDocExists() && callerData().clientIds is list)
+        ? callerData().clientIds
+        : [];
+    }
+
+    function canAccessClient(clientId) {
+      return isStaff() || (isClient() && clientId in callerClientIds());
+    }
+
+    // -------------------------------------------------------------------------
+    // System Metadata, Roles & Users
+    // -------------------------------------------------------------------------
+    match /crm_meta/{metaId} {
+      allow read: if isVerified();
+      allow write: if isOwnerOrAdmin();
+    }
+
+    match /auth_links/{uid} {
+      allow read: if isVerified() && (request.auth.uid == uid || isOwnerOrAdmin());
+      allow create, update: if isVerified() && request.auth.uid == uid;
+      allow delete: if isOwnerOrAdmin();
+    }
+
+    match /email_roles/{emailLower} {
+      allow read: if isVerified() && (
+        request.auth.token.email.lower() == emailLower || isOwnerOrAdmin()
+      );
+      allow write: if isOwnerOrAdmin();
+    }
+
+    match /crm_users/{uid} {
+      allow read: if isVerified() && (request.auth.uid == uid || isStaff());
+      allow create: if isVerified() && (
+        isOwnerOrAdmin() ||
+        (request.auth.uid == uid && (
+          isBootstrapOwner() ||
+          request.resource.data.role == 'Client' ||
+          (
+            exists(/databases/$(database)/documents/email_roles/$(request.auth.token.email.lower())) &&
+            request.resource.data.role == get(/databases/$(database)/documents/email_roles/$(request.auth.token.email.lower())).data.role
+          )
+        ))
+      );
+      allow update: if isOwnerOrAdmin() || (
+        isVerified() &&
+        request.auth.uid == uid &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.clientIds == resource.data.clientIds
+      );
+      allow delete: if isOwnerOrAdmin();
+    }
+
+    match /crm_staff_public/{uid} {
+      allow read: if isVerified();
+      allow write: if isOwnerOrAdmin() || (isStaff() && request.auth.uid == uid);
+    }
+
+    // -------------------------------------------------------------------------
+    // Services, Templates & Settings
+    // -------------------------------------------------------------------------
+    match /crm_services/{serviceId} {
+      allow read: if isVerified();
+      allow write: if isOwnerOrAdmin();
+    }
+
+    match /crm_service_templates/{templateId} {
+      allow read: if isStaff();
+      allow write: if isOwnerOrAdmin();
+    }
+
+    match /crm_settings/{settingKey} {
+      allow read: if isVerified();
+      allow write: if isOwnerOrAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Sales & Pipeline (Staff-Only)
+    // -------------------------------------------------------------------------
+    match /crm_companies/{companyId} {
+      allow read: if isStaff();
+      allow write: if isSalesOrManager();
+    }
+
+    match /crm_contacts/{contactId} {
+      allow read: if isStaff();
+      allow write: if isSalesOrManager();
+    }
+
+    match /crm_leads/{leadId} {
+      allow read: if isStaff();
+      allow write: if isSalesOrManager();
+    }
+
+    match /crm_deals/{dealId} {
+      allow read: if isStaff();
+      allow write: if isSalesOrManager();
+    }
+
+    match /crm_proposals/{proposalId} {
+      allow read: if isStaff() || (
+        isClient() && resource.data.clientId in callerClientIds()
+      );
+      allow create, delete: if isSalesOrManager();
+      allow update: if isSalesOrManager() || (
+        isClient() &&
+        resource.data.clientId in callerClientIds() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'clientFeedback', 'updatedAt'])
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Clients, Onboarding, Projects, Tasks, Time & Files
+    // -------------------------------------------------------------------------
+    match /crm_clients/{clientId} {
+      allow read: if canAccessClient(clientId);
+      allow write: if isSalesOrManager();
+    }
+
+    match /crm_onboarding/{onboardingId} {
+      allow read: if canAccessClient(resource.data.clientId);
+      allow create, delete: if isSalesOrManager();
+      allow update: if isStaff() || (
+        isClient() && resource.data.clientId in callerClientIds()
+      );
+    }
+
+    match /crm_projects/{projectId} {
+      allow read: if canAccessClient(resource.data.clientId);
+      allow write: if isSalesOrManager();
+    }
+
+    match /crm_tasks/{taskId} {
+      allow read: if canAccessClient(resource.data.clientId);
+      allow create: if isStaff();
+      allow update: if isStaff() || (
+        isClient() &&
+        resource.data.clientId in callerClientIds() &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['clientApprovalStatus', 'clientFeedback', 'status', 'updatedAt'])
+      );
+      allow delete: if isSalesOrManager();
+    }
+
+    match /crm_time_logs/{logId} {
+      allow read: if isStaff();
+      allow create: if isStaff() && request.resource.data.userUid == request.auth.uid;
+      allow update, delete: if isOwnerOrAdmin() || (
+        isStaff() && resource.data.userUid == request.auth.uid
+      );
+    }
+
+    match /crm_files/{fileId} {
+      allow read: if canAccessClient(resource.data.clientId);
+      allow create: if isStaff() || (
+        isClient() && request.resource.data.clientId in callerClientIds()
+      );
+      allow update, delete: if isOwnerOrAdmin() || (
+        isVerified() && resource.data.uploadedBy == request.auth.uid
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Finance (Invoices, Payments, Expenses)
+    // -------------------------------------------------------------------------
+    match /crm_invoices/{invoiceId} {
+      allow read: if isFinanceOrAdmin()
+        || callerRole() == 'Manager'
+        || (isClient() && resource.data.clientId in callerClientIds());
+      allow write: if isFinanceOrAdmin();
+    }
+
+    match /crm_payments/{paymentId} {
+      allow read: if isFinanceOrAdmin()
+        || callerRole() == 'Manager'
+        || (isClient() && resource.data.clientId in callerClientIds());
+      allow write: if isFinanceOrAdmin();
+    }
+
+    match /crm_expenses/{expenseId} {
+      allow read, write: if isFinanceOrAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Notifications & Append-Only Audit Log
+    // -------------------------------------------------------------------------
+    match /crm_notifications/{notifId} {
+      allow read, update, delete: if isVerified() && resource.data.recipientUid == request.auth.uid;
+      allow create: if isStaff();
+    }
+
+    match /crm_audit_log/{logId} {
+      allow read: if isOwnerOrAdmin();
+      allow create: if isVerified() && request.resource.data.actorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Real-Time iChat Rooms & Messages
+    // -------------------------------------------------------------------------
+    match /ichat_rooms/{roomId} {
+      function canAccessRoom(roomData) {
+        return isOwnerOrAdmin()
+          || (roomData.type == 'channel' && isStaff() && (
+               roomData.name != '#finance' || isFinanceOrAdmin() || callerRole() == 'Manager'
+             ))
+          || (roomData.type == 'dm' && request.auth.uid in roomData.memberUids)
+          || (roomData.type == 'client' && (
+               (isStaff() && (request.auth.uid in roomData.memberUids || callerRole() in ['Manager', 'Sales'])) ||
+               (isClient() && roomData.clientId in callerClientIds())
+             ));
+      }
+
+      allow read: if isVerified() && canAccessRoom(resource.data);
+      allow create: if isStaff();
+      allow update: if isVerified() && canAccessRoom(resource.data);
+      allow delete: if isOwnerOrAdmin();
+
+      match /messages/{messageId} {
+        function parentRoom() {
+          return get(/databases/$(database)/documents/ichat_rooms/$(roomId)).data;
+        }
+
+        allow read: if isVerified() && canAccessRoom(parentRoom());
+        allow create: if isVerified()
+          && canAccessRoom(parentRoom())
+          && request.resource.data.senderUid == request.auth.uid;
+        allow update: if isVerified() && canAccessRoom(parentRoom()) && (
+          resource.data.senderUid == request.auth.uid ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions', 'readBy'])
+        );
+        allow delete: if isOwnerOrAdmin() || (
+          isVerified() && resource.data.senderUid == request.auth.uid
+        );
+      }
+    }
+  }
+}
+9. Deployment Runbook
+Part A: Firebase Free Hosting (Spark Plan) + Custom Subdomain
+Scaffold React + Vite + TypeScript + Tailwind CSS and set base: './' inside vite.config.ts.
+Create a Firebase project on the Spark (no-cost) plan, enable Authentication (Google + Email/Password), add your custom subdomain (e.g., crm.yourdomain.com) to Authorized domains, and create Cloud Firestore in Production mode.
+Configure .env.production with VITE_FIREBASE_* keys.
+Run the Firebase CLI initialization and deployment commands:
+h
+npm install -g firebase-tools
+firebase login
+firebase init hosting firestore
+Select public dir: dist | Configure as single-page app (SPA rewrite): Yes
+npm run build
+firebase deploy --only firestore:rules,hosting
+
+
+5. In **Firebase Console > Hosting > Add custom domain**, enter your subdomain and add the provided **TXT** and **A/CNAME** DNS records at your registrar. SSL provisions automatically for free.
+
+### Part B: Android App Build (Capacitor)
+1. Install Capacitor core, CLI, Android platform, and App lifecycle plugin:
+
+```bash
+npm install @capacitor/core @capacitor/android @capacitor/app
+npm install -D @capacitor/cli
+
+Initialize Capacitor and add the Android native project:
+
+npx cap init "IGDMA CRM" "com.igdma.crm" --web-dir dist
+npx cap add android
+
+Build the production web bundle and sync assets to Android:
+
+npm run build
+npx cap sync android
+
+Register Android package com.igdma.crm in Firebase Console and add debug/release SHA-1 & SHA-256 fingerprints for native Google Sign-In.
+Open Android Studio to compile a debug APK (testing/sideloading) or a signed release AAB (Google Play Store):
+
+npx cap open android
+

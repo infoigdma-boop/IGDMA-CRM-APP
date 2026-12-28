@@ -1,0 +1,468 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Briefcase,
+  Building2,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  FileSpreadsheet,
+  FolderOpen,
+  LayoutDashboard,
+  Megaphone,
+  MessageSquare,
+  Receipt,
+  Settings,
+  SlidersHorizontal,
+  Target,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { useSiteConfig } from '../../context/SiteConfigContext';
+import { TopBar } from './TopBar';
+import {
+  DEFAULT_MENU_ITEMS,
+  type AnnouncementTone,
+  type AppTab,
+  type UserRole,
+} from '../../types/crm';
+
+interface NavItem {
+  id: AppTab;
+  label: string;
+  section: string;
+  icon: React.ComponentType<{ className?: string }>;
+  roles: UserRole[];
+}
+
+export const NAV_ITEMS: NavItem[] = [
+  {
+    id: 'dashboard',
+    label: 'Dashboard',
+    section: 'Core',
+    icon: LayoutDashboard,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  },
+  {
+    id: 'ichat',
+    label: 'iChat',
+    section: 'Core',
+    icon: MessageSquare,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  },
+  {
+    id: 'leads',
+    label: 'Leads',
+    section: 'Sales',
+    icon: UserPlus,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales'],
+  },
+  {
+    id: 'deals',
+    label: 'Deals & Proposals',
+    section: 'Sales',
+    icon: Target,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales'],
+  },
+  {
+    id: 'clients',
+    label: 'Clients',
+    section: 'Delivery',
+    icon: Building2,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  },
+  {
+    id: 'projects',
+    label: 'Projects',
+    section: 'Delivery',
+    icon: Briefcase,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  },
+  {
+    id: 'tasks',
+    label: 'Tasks',
+    section: 'Delivery',
+    icon: CheckSquare,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  },
+  {
+    id: 'timelogs',
+    label: 'Time Logs',
+    section: 'Delivery',
+    icon: Clock,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance'],
+  },
+  {
+    id: 'files',
+    label: 'Files',
+    section: 'Delivery',
+    icon: FolderOpen,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  },
+  {
+    id: 'finance',
+    label: 'Finance',
+    section: 'Operations',
+    icon: Receipt,
+    roles: ['Owner', 'Admin', 'Manager', 'Finance', 'Client'],
+  },
+  {
+    id: 'team',
+    label: 'Team & Audit',
+    section: 'Operations',
+    icon: Users,
+    roles: ['Owner', 'Admin'],
+  },
+  {
+    id: 'sheets',
+    label: 'Sheets Studio',
+    section: 'Operations',
+    icon: FileSpreadsheet,
+    roles: ['Owner', 'Admin'],
+  },
+  {
+    id: 'admin',
+    label: 'Admin Control',
+    section: 'Administration',
+    icon: SlidersHorizontal,
+    roles: ['Owner', 'Admin'],
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    section: 'Administration',
+    icon: Settings,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  },
+];
+
+const NAV_ICON_MAP = new Map<AppTab, React.ComponentType<{ className?: string }>>(
+  NAV_ITEMS.map((item) => [item.id, item.icon]),
+);
+
+const KNOWN_TABS = new Set<AppTab>(DEFAULT_MENU_ITEMS.map((m) => m.id));
+
+const BANNER_STYLES: Record<AnnouncementTone, string> = {
+  info: 'bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200',
+  success: 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200',
+  warning: 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200',
+};
+
+interface AppShellProps {
+  activeTab: AppTab;
+  onNavigate: (tab: AppTab) => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  children: React.ReactNode;
+}
+
+export const AppShell: React.FC<AppShellProps> = ({
+  activeTab,
+  onNavigate,
+  searchQuery,
+  onSearchChange,
+  children,
+}) => {
+  const { profile } = useAuth();
+  const { config, getMenuItemsForRole, getMobileTabsForRole } = useSiteConfig();
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [logoBroken, setLogoBroken] = useState(false);
+
+  useEffect(() => {
+    setLogoBroken(false);
+  }, [config.branding.logoUrl]);
+
+  const visibleItems = useMemo(() => {
+    if (!profile) return [];
+    return getMenuItemsForRole(profile.role).map((m) => ({
+      ...m,
+      icon: NAV_ICON_MAP.get(m.id) ?? LayoutDashboard,
+    }));
+  }, [profile, getMenuItemsForRole]);
+
+  const activeItem =
+    visibleItems.find((i) => i.id === activeTab) ||
+    NAV_ITEMS.find((i) => i.id === activeTab) ||
+    NAV_ITEMS[0];
+
+  const groups = Array.from(new Set(visibleItems.map((i) => i.section)));
+
+  const mobileBottomTabs = useMemo(() => {
+    if (!profile) return [];
+    return getMobileTabsForRole(profile.role).map((m) => ({
+      id: m.id,
+      label: m.label.split(' ')[0],
+      icon: NAV_ICON_MAP.get(m.id) ?? LayoutDashboard,
+    }));
+  }, [profile, getMobileTabsForRole]);
+
+  const handleBannerAction = () => {
+    const target = (config.announcement.ctaTarget || '').trim();
+    if (!target) return;
+    if (KNOWN_TABS.has(target as AppTab)) {
+      onNavigate(target as AppTab);
+      return;
+    }
+    try {
+      const parsed = new URL(target);
+      if (parsed.protocol === 'https:') {
+        window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+      }
+    } catch {
+      // Ignore invalid target
+    }
+  };
+
+  const wordmark = config.branding.wordmark || 'IGDMA';
+  const showLogoImg = Boolean(config.branding.logoUrl) && !logoBroken;
+
+  return (
+    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* Desktop Sidebar */}
+      <aside
+        className={`no-print hidden md:flex flex-col shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-all duration-200 sticky top-0 h-screen ${
+          collapsed ? 'w-[72px]' : 'w-[244px]'
+        }`}
+      >
+        <div className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          {!collapsed && (
+            <button
+              type="button"
+              onClick={() => onNavigate('dashboard')}
+              className="flex items-center gap-2 min-w-0 text-left"
+            >
+              {showLogoImg ? (
+                <img
+                  src={config.branding.logoUrl}
+                  alt={wordmark}
+                  onError={() => setLogoBroken(true)}
+                  className="w-7 h-7 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                />
+              ) : (
+                <span className="w-7 h-7 rounded-lg bg-accent text-white font-display font-bold text-[11px] flex items-center justify-center shrink-0">
+                  {wordmark.slice(0, 2).toUpperCase()}
+                </span>
+              )}
+              <span className="font-display font-bold text-base tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                {wordmark}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${
+              collapsed ? 'mx-auto' : ''
+            }`}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto py-3 px-2.5 space-y-4">
+          {groups.map((section) => {
+            const items = visibleItems.filter((i) => i.section === section);
+            return (
+              <div key={section}>
+                {!collapsed && (
+                  <p className="px-2.5 mb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                    {section}
+                  </p>
+                )}
+                <div className="space-y-0.5">
+                  {items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onNavigate(item.id)}
+                        title={collapsed ? item.label : undefined}
+                        className={`w-full flex items-center gap-2.5 h-9 rounded-lg text-sm transition-colors whitespace-nowrap ${
+                          collapsed ? 'justify-center px-0' : 'px-2.5'
+                        } ${
+                          isActive
+                            ? 'bg-accent-soft text-accent font-medium'
+                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        {!collapsed && <span className="truncate">{item.label}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </nav>
+
+        {!collapsed && config.branding.footerNote && (
+          <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800">
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+              {config.branding.footerNote}
+            </p>
+          </div>
+        )}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 md:hidden bg-slate-950/50 backdrop-blur-[2px]"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <aside
+            className="w-[272px] max-w-[82vw] h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col safe-top safe-bottom"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                {showLogoImg ? (
+                  <img
+                    src={config.branding.logoUrl}
+                    alt={wordmark}
+                    onError={() => setLogoBroken(true)}
+                    className="w-7 h-7 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                  />
+                ) : (
+                  <span className="w-7 h-7 rounded-lg bg-accent text-white font-display font-bold text-[11px] flex items-center justify-center shrink-0">
+                    {wordmark.slice(0, 2).toUpperCase()}
+                  </span>
+                )}
+                <span className="font-display font-bold text-base text-slate-900 dark:text-slate-100 truncate">
+                  {wordmark}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Close navigation menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <nav className="flex-1 overflow-y-auto py-3 px-3 space-y-4">
+              {groups.map((section) => (
+                <div key={section}>
+                  <p className="px-2.5 mb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                    {section}
+                  </p>
+                  <div className="space-y-0.5">
+                    {visibleItems
+                      .filter((i) => i.section === section)
+                      .map((item) => {
+                        const Icon = item.icon;
+                        const isActive = activeTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              onNavigate(item.id);
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center gap-3 min-h-[44px] px-3 rounded-lg text-sm transition-colors ${
+                              isActive
+                                ? 'bg-accent-soft text-accent font-medium'
+                                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4 shrink-0" />
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              ))}
+            </nav>
+            {config.branding.footerNote && (
+              <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800">
+                <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                  {config.branding.footerNote}
+                </p>
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <TopBar
+          pageTitle={activeItem.label}
+          sectionLabel={activeItem.section}
+          searchQuery={searchQuery}
+          onSearchChange={onSearchChange}
+          onNavigate={onNavigate}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
+        <main className="flex-1 px-4 md:px-6 py-5 pb-24 md:pb-8 min-w-0 max-w-[1440px] w-full mx-auto space-y-5">
+          {config.announcement.enabled && config.announcement.message.trim() && (
+            <div
+              className={`no-print rounded-xl border px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                BANNER_STYLES[config.announcement.tone]
+              }`}
+            >
+              <div className="flex items-start sm:items-center gap-2 min-w-0">
+                <Megaphone className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
+                <p className="leading-relaxed">{config.announcement.message}</p>
+              </div>
+              {config.announcement.ctaLabel.trim() && (
+                <button
+                  type="button"
+                  onClick={handleBannerAction}
+                  className="font-semibold underline underline-offset-2 shrink-0 text-left sm:text-right hover:opacity-80"
+                >
+                  {config.announcement.ctaLabel}
+                </button>
+              )}
+            </div>
+          )}
+          {children}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      {mobileBottomTabs.length > 0 && (
+        <nav
+          aria-label="Primary mobile navigation"
+          className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 safe-bottom"
+        >
+          <div
+            className="grid h-14"
+            style={{ gridTemplateColumns: `repeat(${mobileBottomTabs.length}, minmax(0, 1fr))` }}
+          >
+            {mobileBottomTabs.map((t) => {
+              const Icon = t.icon;
+              const isActive = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onNavigate(t.id)}
+                  className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                    isActive ? 'text-accent' : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  <span className="text-[10px] font-medium whitespace-nowrap truncate max-w-[68px]">
+                    {t.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+    </div>
+  );
+};
+

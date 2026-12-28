@@ -1,0 +1,473 @@
+{
+  "entities": {
+    "CrmMeta": {
+      "title": "CrmMeta",
+      "description": "Initialization and version metadata for the CRM workspace.",
+      "type": "object",
+      "properties": {
+        "initialized": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "seededAt": { "type": "string", "format": "date-time" },
+        "version": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["initialized", "ownerUid", "seededAt", "version"]
+    },
+    "AuthLink": {
+      "title": "AuthLink",
+      "description": "Maps authenticated user IDs to email and login timestamps.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "role": { "type": "string", "enum": ["Owner", "Admin", "Manager", "Sales", "Team Member", "Finance", "Client"] }
+      },
+      "required": ["email", "lastLoginAt", "role"]
+    },
+    "EmailRole": {
+      "title": "EmailRole",
+      "description": "Pre-assigned RBAC role and client scoping keyed by lowercased email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["Owner", "Admin", "Manager", "Sales", "Team Member", "Finance", "Client"] },
+        "clientIds": { "type": "array" },
+        "assignedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "clientIds", "assignedBy", "updatedAt"]
+    },
+    "CrmUser": {
+      "title": "CrmUser",
+      "description": "Authenticated user profile with RBAC role and assigned client IDs.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["Owner", "Admin", "Manager", "Sales", "Team Member", "Finance", "Client"] },
+        "clientIds": { "type": "array" },
+        "department": { "type": "string", "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "clientIds", "active", "createdAt", "updatedAt"]
+    },
+    "CrmStaffPublic": {
+      "title": "CrmStaffPublic",
+      "description": "Public staff directory record without PII email or phone.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["Owner", "Admin", "Manager", "Sales", "Team Member", "Finance", "Client"] },
+        "department": { "type": "string", "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["uid", "displayName", "role"]
+    },
+    "CrmService": {
+      "title": "CrmService",
+      "description": "Agency service catalog item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 80 },
+        "defaultRateUsd": { "type": "number" },
+        "billingCycle": { "type": "string", "enum": ["one-time", "monthly", "quarterly"] },
+        "description": { "type": "string", "maxLength": 600 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "name", "category", "defaultRateUsd", "billingCycle", "description", "active"]
+    },
+    "CrmServiceTemplate": {
+      "title": "CrmServiceTemplate",
+      "description": "Reusable task template linked to a service.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "serviceId": { "type": "string", "maxLength": 128 },
+        "tasks": { "type": "array" }
+      },
+      "required": ["id", "serviceId", "tasks"]
+    },
+    "CrmSettings": {
+      "title": "CrmSettings",
+      "description": "Workspace settings including currency, tax, invoice prefix, and optional Sheets bridge URL.",
+      "type": "object",
+      "properties": {
+        "agencyName": { "type": "string", "maxLength": 140 },
+        "defaultCurrency": { "type": "string", "enum": ["USD", "EUR", "GBP", "BDT", "AUD", "CAD"] },
+        "defaultTaxRate": { "type": "number" },
+        "invoicePrefix": { "type": "string", "maxLength": 20 },
+        "sheetsWebhookUrl": { "type": "string", "maxLength": 500 },
+        "sheetsSecretToken": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["agencyName", "defaultCurrency", "defaultTaxRate", "invoicePrefix"]
+    },
+    "AdminCmsSettings": {
+      "title": "AdminCmsSettings",
+      "description": "WordPress-style Admin Control CMS configuration stored at crm_settings/admin_cms.",
+      "type": "object",
+      "properties": {
+        "branding": { "type": "object" },
+        "announcement": { "type": "object" },
+        "hero": { "type": "object" },
+        "menuItems": { "type": "array" },
+        "dashboard": { "type": "object" },
+        "permissions": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["branding", "announcement", "hero", "menuItems", "dashboard", "permissions", "updatedAt", "updatedBy"]
+    },
+    "CrmCompany": {
+      "title": "CrmCompany",
+      "description": "Prospective or client company entity.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 140 },
+        "website": { "type": "string", "maxLength": 300 },
+        "industry": { "type": "string", "maxLength": 100 },
+        "country": { "type": "string", "maxLength": 80 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerUid", "createdAt"]
+    },
+    "CrmContact": {
+      "title": "CrmContact",
+      "description": "Individual contact belonging to a company.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "maxLength": 80 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "companyId", "name", "email", "ownerUid", "createdAt"]
+    },
+    "CrmLead": {
+      "title": "CrmLead",
+      "description": "Inbound or outbound sales lead.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "companyName": { "type": "string", "maxLength": 140 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "source": { "type": "string", "maxLength": 80 },
+        "estMonthlyBudgetUsd": { "type": "number" },
+        "estTraffic": { "type": "number" },
+        "status": { "type": "string", "enum": ["New", "Qualified", "Contacted", "Converted", "Disqualified"] },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "companyName", "email", "source", "estMonthlyBudgetUsd", "status", "ownerUid", "createdAt"]
+    },
+    "CrmDeal": {
+      "title": "CrmDeal",
+      "description": "Sales pipeline deal opportunity.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "contactId": { "type": "string", "maxLength": 128 },
+        "leadId": { "type": "string", "maxLength": 128 },
+        "valueUsd": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "BDT", "AUD", "CAD"] },
+        "stage": { "type": "string", "enum": ["New", "Contacted", "Meeting", "Proposal", "Negotiation", "Won", "Lost"] },
+        "probability": { "type": "number" },
+        "expectedCloseDate": { "type": "string", "maxLength": 32 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "valueUsd", "currency", "stage", "probability", "expectedCloseDate", "ownerUid", "createdAt"]
+    },
+    "CrmProposal": {
+      "title": "CrmProposal",
+      "description": "Versioned proposal linked to a deal and optionally a client.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "dealId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" },
+        "title": { "type": "string", "maxLength": 160 },
+        "lineItems": { "type": "array" },
+        "totalUsd": { "type": "number" },
+        "status": { "type": "string", "enum": ["Draft", "Sent", "Accepted", "Revision Requested", "Declined"] },
+        "clientFeedback": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dealId", "version", "title", "lineItems", "totalUsd", "status", "updatedAt"]
+    },
+    "CrmClient": {
+      "title": "CrmClient",
+      "description": "Active, onboarding, paused, or churned agency client account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 140 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "primaryEmail": { "type": "string", "maxLength": 200 },
+        "country": { "type": "string", "maxLength": 80 },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "BDT", "AUD", "CAD"] },
+        "status": { "type": "string", "enum": ["Onboarding", "Active", "Paused", "Churned"] },
+        "totalRetainerUsd": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "primaryEmail", "country", "currency", "status", "totalRetainerUsd", "createdAt"]
+    },
+    "CrmOnboarding": {
+      "title": "CrmOnboarding",
+      "description": "Client onboarding checklist item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "completed": { "type": "boolean" },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clientId", "title", "completed", "updatedAt"]
+    },
+    "CrmProject": {
+      "title": "CrmProject",
+      "description": "Client delivery project.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "serviceId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Planning", "In Progress", "Review", "Completed", "On Hold"] },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "budgetUsd": { "type": "number" },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clientId", "name", "status", "startDate", "dueDate", "budgetUsd", "managerUid", "createdAt"]
+    },
+    "CrmTask": {
+      "title": "CrmTask",
+      "description": "Deliverable task within a project with client approval state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "assigneeUid": { "type": "string", "maxLength": 128 },
+        "priority": { "type": "string", "enum": ["Low", "Medium", "High", "Urgent"] },
+        "status": { "type": "string", "enum": ["To Do", "In Progress", "Client Review", "Done"] },
+        "estimatedHours": { "type": "number" },
+        "actualHours": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "clientApprovalStatus": { "type": "string", "enum": ["Pending", "Approved", "Changes Requested"] },
+        "clientFeedback": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "projectId", "clientId", "title", "priority", "status", "estimatedHours", "actualHours", "dueDate", "clientApprovalStatus", "updatedAt"]
+    },
+    "CrmTimeLog": {
+      "title": "CrmTimeLog",
+      "description": "Billable or non-billable hours logged against a task.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "taskId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "hours": { "type": "number" },
+        "date": { "type": "string", "maxLength": 32 },
+        "billable": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "taskId", "projectId", "clientId", "userUid", "hours", "date", "billable", "note", "createdAt"]
+    },
+    "CrmInvoice": {
+      "title": "CrmInvoice",
+      "description": "Multi-currency client invoice with dynamic line items.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 40 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "BDT", "AUD", "CAD"] },
+        "lineItems": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "total": { "type": "number" },
+        "status": { "type": "string", "enum": ["Draft", "Sent", "Paid", "Overdue", "Cancelled"] },
+        "issueDate": { "type": "string", "maxLength": 32 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "invoiceNumber", "clientId", "currency", "lineItems", "subtotal", "taxRate", "taxAmount", "total", "status", "issueDate", "dueDate", "createdAt"]
+    },
+    "CrmPayment": {
+      "title": "CrmPayment",
+      "description": "Payment recorded against an invoice.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "BDT", "AUD", "CAD"] },
+        "method": { "type": "string", "enum": ["Bank Transfer", "PayPal", "Stripe", "Payoneer", "bKash", "Cash"] },
+        "reference": { "type": "string", "maxLength": 140 },
+        "paidAt": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "invoiceId", "clientId", "amount", "currency", "method", "paidAt", "createdAt"]
+    },
+    "CrmExpense": {
+      "title": "CrmExpense",
+      "description": "Agency operating expense record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 80 },
+        "vendor": { "type": "string", "maxLength": 140 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "BDT", "AUD", "CAD"] },
+        "date": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "recordedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "category", "vendor", "amount", "currency", "date", "description", "recordedBy", "createdAt"]
+    },
+    "CrmFile": {
+      "title": "CrmFile",
+      "description": "Shared deliverable link or asset metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "fileUrl": { "type": "string", "maxLength": 1000 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clientId", "name", "fileUrl", "uploadedBy", "createdAt"]
+    },
+    "CrmNotification": {
+      "title": "CrmNotification",
+      "description": "User-scoped in-app notification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 600 },
+        "read": { "type": "boolean" },
+        "linkTab": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "title", "body", "read", "createdAt"]
+    },
+    "CrmAuditLog": {
+      "title": "CrmAuditLog",
+      "description": "Append-only security and operations audit event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 80 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "action", "entityType", "entityId", "summary", "createdAt"]
+    },
+    "IChatRoom": {
+      "title": "IChatRoom",
+      "description": "Real-time team channel, direct message, or client room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "enum": ["channel", "dm", "client"] },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "memberUids": { "type": "array" },
+        "lastMessageText": { "type": "string", "maxLength": 400 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "name", "type", "memberUids", "createdBy"]
+    },
+    "IChatMessage": {
+      "title": "IChatMessage",
+      "description": "Message inside an iChat room subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "text": { "type": "string", "maxLength": 4000 },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "attachmentLabel": { "type": "string", "maxLength": 160 },
+        "attachmentUrl": { "type": "string", "maxLength": 1000 },
+        "reactions": { "type": "object" },
+        "readBy": { "type": "array" },
+        "edited": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderUid", "senderName", "text", "reactions", "readBy", "edited", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/crm_meta/{metaId}": { "schema": { "$ref": "#/entities/CrmMeta" }, "description": "Workspace initialization metadata." },
+    "/auth_links/{uid}": { "schema": { "$ref": "#/entities/AuthLink" }, "description": "Auth login links." },
+    "/email_roles/{emailLower}": { "schema": { "$ref": "#/entities/EmailRole" }, "description": "Pre-assigned role mapping by email." },
+    "/crm_users/{uid}": { "schema": { "$ref": "#/entities/CrmUser" }, "description": "User profiles and RBAC assignments." },
+    "/crm_staff_public/{uid}": { "schema": { "$ref": "#/entities/CrmStaffPublic" }, "description": "Non-PII staff directory." },
+    "/crm_services/{serviceId}": { "schema": { "$ref": "#/entities/CrmService" }, "description": "Agency service catalog." },
+    "/crm_service_templates/{templateId}": { "schema": { "$ref": "#/entities/CrmServiceTemplate" }, "description": "Task templates per service." },
+    "/crm_settings/{settingKey}": { "schema": { "$ref": "#/entities/CrmSettings" }, "description": "Agency configuration settings." },
+    "/crm_companies/{companyId}": { "schema": { "$ref": "#/entities/CrmCompany" }, "description": "Companies registry." },
+    "/crm_contacts/{contactId}": { "schema": { "$ref": "#/entities/CrmContact" }, "description": "Contacts registry." },
+    "/crm_leads/{leadId}": { "schema": { "$ref": "#/entities/CrmLead" }, "description": "Sales leads." },
+    "/crm_deals/{dealId}": { "schema": { "$ref": "#/entities/CrmDeal" }, "description": "Sales pipeline deals." },
+    "/crm_proposals/{proposalId}": { "schema": { "$ref": "#/entities/CrmProposal" }, "description": "Proposals linked to deals/clients." },
+    "/crm_clients/{clientId}": { "schema": { "$ref": "#/entities/CrmClient" }, "description": "Client accounts." },
+    "/crm_onboarding/{onboardingId}": { "schema": { "$ref": "#/entities/CrmOnboarding" }, "description": "Client onboarding items." },
+    "/crm_projects/{projectId}": { "schema": { "$ref": "#/entities/CrmProject" }, "description": "Delivery projects." },
+    "/crm_tasks/{taskId}": { "schema": { "$ref": "#/entities/CrmTask" }, "description": "Project tasks and client approvals." },
+    "/crm_time_logs/{logId}": { "schema": { "$ref": "#/entities/CrmTimeLog" }, "description": "Staff time logs." },
+    "/crm_invoices/{invoiceId}": { "schema": { "$ref": "#/entities/CrmInvoice" }, "description": "Multi-currency invoices." },
+    "/crm_payments/{paymentId}": { "schema": { "$ref": "#/entities/CrmPayment" }, "description": "Recorded invoice payments." },
+    "/crm_expenses/{expenseId}": { "schema": { "$ref": "#/entities/CrmExpense" }, "description": "Agency operating expenses." },
+    "/crm_files/{fileId}": { "schema": { "$ref": "#/entities/CrmFile" }, "description": "Shared client file links." },
+    "/crm_notifications/{notifId}": { "schema": { "$ref": "#/entities/CrmNotification" }, "description": "Per-user notifications." },
+    "/crm_audit_log/{logId}": { "schema": { "$ref": "#/entities/CrmAuditLog" }, "description": "Append-only audit trail." },
+    "/ichat_rooms/{roomId}": { "schema": { "$ref": "#/entities/IChatRoom" }, "description": "iChat rooms." },
+    "/ichat_rooms/{roomId}/messages/{messageId}": { "schema": { "$ref": "#/entities/IChatMessage" }, "description": "iChat messages subcollection." }
+  }
+}

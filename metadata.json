@@ -1,0 +1,6 @@
+{
+  "name": "IGDMA Agency CRM & iChat",
+  "description": "International Growth & Digital Marketing Agency CRM, project delivery, multi-currency invoicing, and real-time iChat platform ready for web and Android Capacitor deployment.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
