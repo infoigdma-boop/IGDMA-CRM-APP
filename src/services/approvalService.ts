@@ -16,6 +16,7 @@ import {
   type ApprovalEntityType,
   type ApprovalRequestType,
   type CrmApprovalRequest,
+  type CrmOrder,
   type CrmProject,
   type CrmServiceTemplate,
   type CrmUser,
@@ -190,6 +191,27 @@ export async function approveRequest(
     }
     await updateDocumentFields('crm_projects', req.entityId, updatePatch);
 
+    // Sync matching service order when a service_order approval is approved
+    if (req.type === 'service_order') {
+      try {
+        const orderRes = await listCollectionPage<CrmOrder>(
+          'crm_orders',
+          [where('projectId', '==', req.entityId)],
+          5
+        );
+        for (const ord of orderRes.items) {
+          if (ord.status === 'Pending Approval') {
+            await updateDocumentFields('crm_orders', ord.id, {
+              status: 'Accepted',
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } catch {
+        // Non-blocking sync
+      }
+    }
+
     // Auto-spawn starter tasks from service blueprint upon Owner/Admin approval
     if (project?.serviceId) {
       const tplRes = await listCollectionPage<CrmServiceTemplate>(
@@ -311,6 +333,25 @@ export async function rejectRequest(
       status: 'On Hold',
       approvalNote: cleanNote,
     });
+    if (req.type === 'service_order') {
+      try {
+        const orderRes = await listCollectionPage<CrmOrder>(
+          'crm_orders',
+          [where('projectId', '==', req.entityId)],
+          5
+        );
+        for (const ord of orderRes.items) {
+          if (ord.status === 'Pending Approval') {
+            await updateDocumentFields('crm_orders', ord.id, {
+              status: 'Cancelled',
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } catch {
+        // Non-blocking sync
+      }
+    }
   }
 
   await updateDocumentFields('crm_approvals', req.id, {

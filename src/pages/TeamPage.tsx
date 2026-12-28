@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, Shield, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Eye, Plus, Search, Shield, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import {
@@ -12,11 +12,15 @@ import {
   writeAuditLog,
 } from '../services/firestoreService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
+import { KpiCard } from '../components/ui/KpiCard';
 import { Modal } from '../components/ui/Modal';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import { UserDetailDrawer } from '../components/team/UserDetailDrawer';
 import { useToast } from '../components/ui/Toast';
 import {
   ALL_ROLES,
   isOwnerOrAdminRole,
+  isStaffRole,
   type CrmAuditLog,
   type CrmClient,
   type CrmStaffPublic,
@@ -25,13 +29,27 @@ import {
   type UserRole,
 } from '../types/crm';
 
-export const TeamPage: React.FC = () => {
+interface TeamPageProps {
+  searchQuery?: string;
+  initialUserUid?: string | null;
+  onConsumeInitialUser?: () => void;
+  onOpenClient?: (clientId: string) => void;
+}
+
+export const TeamPage: React.FC<TeamPageProps> = ({
+  searchQuery = '',
+  initialUserUid,
+  onConsumeInitialUser,
+  onOpenClient,
+}) => {
   const { profile } = useAuth();
   const { formatDate } = useTheme();
   const { showToast } = useToast();
 
   const isAdmin = profile ? isOwnerOrAdminRole(profile.role) : false;
-  const [tab, setTab] = useState<'directory' | 'roles' | 'audit'>('directory');
+  const [tab, setTab] = useState<'roles' | 'directory' | 'audit'>(isAdmin ? 'roles' : 'directory');
+  const [roleFilter, setRoleFilter] = useState<'All' | UserRole>('All');
+  const [localSearch, setLocalSearch] = useState('');
 
   const [staffPublic, setStaffPublic] = useState<CrmStaffPublic[]>([]);
   const [users, setUsers] = useState<CrmUser[]>([]);
@@ -39,6 +57,8 @@ export const TeamPage: React.FC = () => {
   const [auditLogs, setAuditLogs] = useState<CrmAuditLog[]>([]);
   const [clients, setClients] = useState<CrmClient[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const [selectedUserUid, setSelectedUserUid] = useState<string | null>(null);
 
   const [inviteModal, setInviteModal] = useState(false);
   const [inviteForm, setInviteForm] = useState({
@@ -50,15 +70,15 @@ export const TeamPage: React.FC = () => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const staffRes = await listCollectionPage<CrmStaffPublic>('crm_staff_public', [], 50);
+      const staffRes = await listCollectionPage<CrmStaffPublic>('crm_staff_public', [], 100);
       setStaffPublic(staffRes.items);
 
       if (isAdmin) {
         const [uRes, eRes, aRes, cRes] = await Promise.all([
-          listCollectionPage<CrmUser>('crm_users', [], 50),
-          listCollectionPage<EmailRole>('email_roles', [], 50).catch(() => ({ items: [] as EmailRole[] })),
-          listCollectionPage<CrmAuditLog>('crm_audit_log', [], 50),
-          listCollectionPage<CrmClient>('crm_clients', [], 50),
+          listCollectionPage<CrmUser>('crm_users', [], 150),
+          listCollectionPage<EmailRole>('email_roles', [], 100).catch(() => ({ items: [] as EmailRole[] })),
+          listCollectionPage<CrmAuditLog>('crm_audit_log', [], 150),
+          listCollectionPage<CrmClient>('crm_clients', [], 120),
         ]);
         setUsers(uRes.items);
         setEmailRoles(eRes.items);
@@ -77,6 +97,15 @@ export const TeamPage: React.FC = () => {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!initialUserUid || loading || users.length === 0) return;
+    if (users.some((u) => u.uid === initialUserUid)) {
+      setTab('roles');
+      setSelectedUserUid(initialUserUid);
+      onConsumeInitialUser?.();
+    }
+  }, [initialUserUid, loading, users, onConsumeInitialUser]);
 
   const handleAssignEmailRole = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,24 +162,76 @@ export const TeamPage: React.FC = () => {
     await loadData();
   };
 
+  const effectiveQuery = (localSearch || searchQuery).trim().toLowerCase();
+
+  const auditCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const log of auditLogs) {
+      map.set(log.actorUid, (map.get(log.actorUid) || 0) + 1);
+    }
+    return map;
+  }, [auditLogs]);
+
+  const filteredUsers = useMemo(() => {
+    return users
+      .filter((u) => {
+        if (roleFilter !== 'All' && u.role !== roleFilter) return false;
+        if (!effectiveQuery) return true;
+        return (
+          u.displayName.toLowerCase().includes(effectiveQuery) ||
+          u.email.toLowerCase().includes(effectiveQuery) ||
+          u.role.toLowerCase().includes(effectiveQuery) ||
+          (u.companyName || '').toLowerCase().includes(effectiveQuery) ||
+          (u.department || '').toLowerCase().includes(effectiveQuery)
+        );
+      })
+      .map((u) => ({ ...u, id: u.uid }));
+  }, [users, roleFilter, effectiveQuery]);
+
+  const selectedUser = useMemo(
+    () => users.find((u) => u.uid === selectedUserUid) || null,
+    [users, selectedUserUid]
+  );
+
+  const rosterSummary = useMemo(() => {
+    const staffCount = users.filter((u) => isStaffRole(u.role)).length;
+    const clientCount = users.filter((u) => u.role === 'Client').length;
+    const activeCount = users.filter((u) => u.active !== false).length;
+    return { staffCount, clientCount, activeCount };
+  }, [users]);
+
   const dirColumns: ColumnDef<CrmStaffPublic & { id: string }>[] = [
     {
       key: 'name',
       header: 'Team Member',
       render: (r) => <span className="font-medium text-slate-900 dark:text-slate-100">{r.displayName}</span>,
     },
-    { key: 'role', header: 'Role', render: (r) => <span className="text-xs font-medium text-blue-700 dark:text-blue-400">{r.role}</span> },
-    { key: 'dept', header: 'Department', render: (r) => <span className="text-xs text-slate-500">{r.department || 'Agency'}</span> },
+    {
+      key: 'role',
+      header: 'Role',
+      render: (r) => <span className="text-xs font-medium text-blue-700 dark:text-blue-400">{r.role}</span>,
+    },
+    {
+      key: 'dept',
+      header: 'Department',
+      render: (r) => <span className="text-xs text-slate-500">{r.department || 'Agency'}</span>,
+    },
   ];
 
   const userColumns: ColumnDef<CrmUser & { id: string }>[] = [
     {
       key: 'email',
-      header: 'User',
+      header: 'User & Profile',
       render: (r) => (
-        <div>
-          <p className="font-medium text-slate-900 dark:text-slate-100">{r.displayName}</p>
-          <p className="text-xs text-slate-500">{r.email}</p>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{r.displayName}</p>
+            <StatusBadge status={r.active ? 'Active' : 'Paused'} />
+          </div>
+          <p className="text-xs text-slate-500 truncate">
+            {r.email}
+            {r.jobTitle ? ` · ${r.jobTitle}` : r.companyName ? ` · ${r.companyName}` : ''}
+          </p>
         </div>
       ),
     },
@@ -158,22 +239,29 @@ export const TeamPage: React.FC = () => {
       key: 'role',
       header: 'Role',
       render: (r) => (
-        <select
-          value={r.role}
-          onChange={(e) => void changeUserRole(r, e.target.value as UserRole)}
-          className="h-8 px-2 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-        >
-          {ALL_ROLES.map((role) => <option key={role} value={role}>{role}</option>)}
-        </select>
+        <div onClick={(e) => e.stopPropagation()}>
+          <select
+            value={r.role}
+            disabled={r.email.toLowerCase() === 'info.igdma@gmail.com'}
+            onChange={(e) => void changeUserRole(r, e.target.value as UserRole)}
+            className="h-8 px-2 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+          >
+            {ALL_ROLES.map((role) => (
+              <option key={role} value={role}>
+                {role}
+              </option>
+            ))}
+          </select>
+        </div>
       ),
     },
     {
       key: 'clients',
-      header: 'Client Scope',
+      header: 'Workspace Scope',
       render: (r) =>
         r.role === 'Client' ? (
-          <div className="flex flex-wrap gap-1.5">
-            {clients.slice(0, 4).map((c) => {
+          <div className="flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
+            {clients.slice(0, 3).map((c) => {
               const linked = r.clientIds.includes(c.id);
               return (
                 <button
@@ -190,49 +278,144 @@ export const TeamPage: React.FC = () => {
                 </button>
               );
             })}
+            {r.clientIds.length > 3 && (
+              <span className="text-[11px] text-slate-400">+{r.clientIds.length - 3}</span>
+            )}
             {clients.length === 0 && <span className="text-xs text-slate-400">No clients yet</span>}
           </div>
         ) : (
-          <span className="text-xs text-slate-400">All staff access</span>
+          <span className="text-xs text-slate-500">{r.department || 'Agency staff'}</span>
         ),
+    },
+    {
+      key: 'actionsCount',
+      header: 'Activity',
+      align: 'right',
+      render: (r) => (
+        <span className="font-mono tabular-nums text-xs text-slate-600 dark:text-slate-300">
+          {auditCountMap.get(r.uid) || 0} actions
+        </span>
+      ),
+    },
+    {
+      key: 'inspect',
+      header: '',
+      align: 'right',
+      render: (r) => (
+        <div onClick={(e) => e.stopPropagation()} className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setSelectedUserUid(r.uid)}
+            className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-accent hover:bg-accent-soft whitespace-nowrap"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            360° Activity
+          </button>
+        </div>
+      ),
     },
   ];
 
   const auditColumns: ColumnDef<CrmAuditLog>[] = [
-    { key: 'action', header: 'Action', render: (r) => <span className="font-mono text-xs font-semibold">{r.action}</span> },
-    { key: 'actor', header: 'Actor', render: (r) => <span className="text-xs text-slate-600 dark:text-slate-300">{r.actorEmail}</span> },
-    { key: 'summary', header: 'Summary', render: (r) => <span className="text-xs text-slate-700 dark:text-slate-300">{r.summary}</span> },
-    { key: 'time', header: 'Date', render: (r) => <span className="font-mono text-xs text-slate-500">{formatDate(r.createdAt)}</span> },
+    {
+      key: 'action',
+      header: 'Action',
+      render: (r) => <span className="font-mono text-xs font-semibold">{r.action}</span>,
+    },
+    {
+      key: 'actor',
+      header: 'Actor',
+      render: (r) => (
+        <button
+          type="button"
+          onClick={() => {
+            if (users.some((u) => u.uid === r.actorUid)) setSelectedUserUid(r.actorUid);
+          }}
+          className="text-xs text-accent hover:underline text-left"
+        >
+          {r.actorEmail}
+        </button>
+      ),
+    },
+    {
+      key: 'summary',
+      header: 'Summary',
+      render: (r) => <span className="text-xs text-slate-700 dark:text-slate-300">{r.summary}</span>,
+    },
+    {
+      key: 'time',
+      header: 'Date',
+      render: (r) => <span className="font-mono text-xs text-slate-500">{formatDate(r.createdAt)}</span>,
+    },
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      {/* Executive KPI Strip for Owner / Admin */}
+      {isAdmin && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <KpiCard
+            label="Registered Users"
+            value={loading ? '—' : users.length}
+            helper={`${rosterSummary.activeCount} active accounts`}
+          />
+          <KpiCard
+            label="Agency Staff"
+            value={loading ? '—' : rosterSummary.staffCount}
+            helper="Owner, Admin, Manager, Sales, Team & Finance"
+          />
+          <KpiCard
+            label="Client Portal Users"
+            value={loading ? '—' : rosterSummary.clientCount}
+            helper={`${clients.length} client workspaces`}
+          />
+          <KpiCard
+            label="Recorded User Actions"
+            value={loading ? '—' : auditLogs.length}
+            helper="Click any user for individual 360° log"
+          />
+        </div>
+      )}
+
+      {/* Navigation & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-lg">
+        <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-lg overflow-x-auto max-w-full">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setTab('roles')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                tab === 'roles'
+                  ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              All Users &amp; Roles ({users.length})
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setTab('directory')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md ${tab === 'directory' ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-400'}`}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+              tab === 'directory'
+                ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
           >
             Staff Directory ({staffPublic.length})
           </button>
           {isAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={() => setTab('roles')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md ${tab === 'roles' ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-400'}`}
-              >
-                Roles &amp; Access
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('audit')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md ${tab === 'audit' ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-400'}`}
-              >
-                Audit Log ({auditLogs.length})
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => setTab('audit')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                tab === 'audit'
+                  ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Audit Log ({auditLogs.length})
+            </button>
           )}
         </div>
 
@@ -240,7 +423,7 @@ export const TeamPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setInviteModal(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium"
+            className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium whitespace-nowrap self-start sm:self-auto"
           >
             <Plus className="w-4 h-4" />
             Pre-Assign Email Role
@@ -253,24 +436,64 @@ export const TeamPage: React.FC = () => {
           columns={dirColumns}
           data={staffPublic.map((s) => ({ ...s, id: s.uid }))}
           loading={loading}
+          onRowClick={
+            isAdmin
+              ? (r) => {
+                  if (users.some((u) => u.uid === r.uid)) setSelectedUserUid(r.uid);
+                }
+              : undefined
+          }
           emptyTitle="No staff profiles yet"
           emptyDescription="Staff members appear automatically after signing in with a verified email."
         />
       )}
 
       {tab === 'roles' && isAdmin && (
-        <div className="space-y-5">
+        <div className="space-y-4">
+          {/* Role Filter & Search */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 overflow-x-auto max-w-full">
+              {(['All', ...ALL_ROLES] as const).map((r) => {
+                const count = r === 'All' ? users.length : users.filter((u) => u.role === r).length;
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRoleFilter(r)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                      roleFilter === r
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {r} ({count})
+                  </button>
+                );
+              })}
+            </div>
+            <div className="relative w-full md:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                value={localSearch}
+                onChange={(e) => setLocalSearch(e.target.value)}
+                placeholder="Search user name, email, role..."
+                className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+            </div>
+          </div>
+
           <DataTable
             columns={userColumns}
-            data={users.map((u) => ({ ...u, id: u.uid }))}
+            data={filteredUsers}
             loading={loading}
-            emptyTitle="No registered users"
-            emptyDescription="Verified users appear here once they sign in."
+            onRowClick={(r) => setSelectedUserUid(r.uid)}
+            emptyTitle="No matching registered users"
+            emptyDescription="Verified users appear here once they sign in, or switch the role filter."
           />
 
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2 mb-3">
-              <Shield className="w-4 h-4 text-blue-600" />
+              <Shield className="w-4 h-4 text-accent" />
               Pre-Assigned Email Roles
             </h3>
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -311,20 +534,51 @@ export const TeamPage: React.FC = () => {
         />
       )}
 
+      {/* Owner Individual User 360° Inspector Drawer */}
+      {profile && isAdmin && (
+        <UserDetailDrawer
+          open={Boolean(selectedUser)}
+          user={selectedUser}
+          clients={clients}
+          auditLogs={auditLogs}
+          currentUser={profile}
+          onClose={() => setSelectedUserUid(null)}
+          onRefreshTeam={loadData}
+          onOpenClient={(cid) => {
+            setSelectedUserUid(null);
+            onOpenClient?.(cid);
+          }}
+        />
+      )}
+
       <Modal
         open={inviteModal}
         onClose={() => setInviteModal(false)}
         title="Pre-Assign Email Role"
         footer={
           <>
-            <button type="button" onClick={() => setInviteModal(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700">Cancel</button>
-            <button type="submit" form="invite-form" className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white">Save Role</button>
+            <button
+              type="button"
+              onClick={() => setInviteModal(false)}
+              className="px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="invite-form"
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-accent text-white"
+            >
+              Save Role
+            </button>
           </>
         }
       >
         <form id="invite-form" onSubmit={(e) => void handleAssignEmailRole(e)} className="space-y-3.5">
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Email Address</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Email Address
+            </label>
             <input
               type="email"
               required
@@ -335,18 +589,26 @@ export const TeamPage: React.FC = () => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Role</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Role
+            </label>
             <select
               value={inviteForm.role}
               onChange={(e) => setInviteForm({ ...inviteForm, role: e.target.value as UserRole })}
               className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
-              {ALL_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+              {ALL_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
             </select>
           </div>
           {inviteForm.role === 'Client' && clients.length > 0 && (
             <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Assign Client Accounts</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Assign Client Accounts
+              </label>
               <div className="space-y-1.5 max-h-40 overflow-y-auto">
                 {clients.map((c) => (
                   <label key={c.id} className="flex items-center gap-2 text-xs">

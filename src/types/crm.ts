@@ -19,6 +19,14 @@ export type ClientStatus = 'Onboarding' | 'Active' | 'Paused' | 'Churned';
 export type ProjectStatus = 'Planning' | 'In Progress' | 'Review' | 'Completed' | 'On Hold';
 export type ProjectApprovalStatus = 'Pending Approval' | 'Approved' | 'Rejected';
 export type TaskStatus = 'To Do' | 'In Progress' | 'Client Review' | 'Done';
+export type OrderStatus =
+  | 'Pending Approval'
+  | 'Accepted'
+  | 'In Progress'
+  | 'Delivered'
+  | 'Revision Requested'
+  | 'Completed'
+  | 'Cancelled';
 export type ApprovalStatus = 'Pending' | 'Approved' | 'Changes Requested';
 export type ApprovalRequestStatus = 'Pending' | 'Approved' | 'Rejected' | 'Cancelled';
 export type ApprovalRequestType =
@@ -46,6 +54,7 @@ export type AppTab =
   | 'deals'
   | 'clients'
   | 'services'
+  | 'orders'
   | 'projects'
   | 'tasks'
   | 'finance'
@@ -164,6 +173,33 @@ export interface CrmServiceTemplate {
   id: string;
   serviceId: string;
   tasks: ServiceTemplateTask[];
+}
+
+export interface CrmOrder {
+  id: string;
+  orderNumber: string;
+  serviceId: string;
+  serviceName: string;
+  packageTier?: PackageTierName;
+  billingCycle: BillingCycle;
+  clientId: string;
+  projectId?: string;
+  invoiceId?: string;
+  orderedByUid: string;
+  orderedByName: string;
+  orderedByEmail: string;
+  assignedManagerUid?: string;
+  priceUsd: number;
+  deliveryDays: number;
+  dueDate: string;
+  requirements?: string;
+  deliveryNote?: string;
+  deliveryUrl?: string;
+  revisionNotes?: string;
+  revisionsUsed: number;
+  status: OrderStatus;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
 }
 
 export interface CrmSettings {
@@ -511,6 +547,15 @@ export const LEAD_STATUSES: LeadStatus[] = [
 ];
 
 export const TASK_STATUSES: TaskStatus[] = ['To Do', 'In Progress', 'Client Review', 'Done'];
+export const ORDER_STATUSES: OrderStatus[] = [
+  'Pending Approval',
+  'Accepted',
+  'In Progress',
+  'Delivered',
+  'Revision Requested',
+  'Completed',
+  'Cancelled',
+];
 export const PRIORITIES: Priority[] = ['Low', 'Medium', 'High', 'Urgent'];
 export const PROJECT_STATUSES: ProjectStatus[] = [
   'Planning',
@@ -827,17 +872,18 @@ export const DEFAULT_MENU_ITEMS: MenuItemConfig[] = [
   { id: 'leads', label: 'Leads', section: 'Sales', order: 2, visible: true, mobilePinned: false },
   { id: 'deals', label: 'Deals & Proposals', section: 'Sales', order: 3, visible: true, mobilePinned: false },
   { id: 'services', label: 'Services', section: 'Sales', order: 4, visible: true, mobilePinned: false },
-  { id: 'clients', label: 'Clients', section: 'Delivery', order: 5, visible: true, mobilePinned: false },
-  { id: 'projects', label: 'Projects', section: 'Delivery', order: 6, visible: true, mobilePinned: true },
-  { id: 'tasks', label: 'Tasks', section: 'Delivery', order: 7, visible: true, mobilePinned: true },
-  { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 8, visible: true, mobilePinned: false },
-  { id: 'files', label: 'Files', section: 'Delivery', order: 9, visible: true, mobilePinned: false },
-  { id: 'finance', label: 'Finance', section: 'Operations', order: 10, visible: true, mobilePinned: false },
-  { id: 'approvals', label: 'Approvals', section: 'Operations', order: 11, visible: true, mobilePinned: false },
-  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 12, visible: true, mobilePinned: false },
-  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 13, visible: true, mobilePinned: false },
-  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 14, visible: true, mobilePinned: false },
-  { id: 'settings', label: 'Settings', section: 'Administration', order: 15, visible: true, mobilePinned: false },
+  { id: 'orders', label: 'Orders', section: 'Sales', order: 5, visible: true, mobilePinned: false },
+  { id: 'clients', label: 'Clients', section: 'Delivery', order: 6, visible: true, mobilePinned: false },
+  { id: 'projects', label: 'Projects', section: 'Delivery', order: 7, visible: true, mobilePinned: true },
+  { id: 'tasks', label: 'Tasks', section: 'Delivery', order: 8, visible: true, mobilePinned: true },
+  { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 9, visible: true, mobilePinned: false },
+  { id: 'files', label: 'Files', section: 'Delivery', order: 10, visible: true, mobilePinned: false },
+  { id: 'finance', label: 'Finance', section: 'Operations', order: 11, visible: true, mobilePinned: false },
+  { id: 'approvals', label: 'Approvals', section: 'Operations', order: 12, visible: true, mobilePinned: false },
+  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 13, visible: true, mobilePinned: false },
+  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 14, visible: true, mobilePinned: false },
+  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 15, visible: true, mobilePinned: false },
+  { id: 'settings', label: 'Settings', section: 'Administration', order: 16, visible: true, mobilePinned: false },
 ];
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
@@ -855,6 +901,7 @@ export const DEFAULT_PERMISSIONS: Partial<Record<AppTab, UserRole[]>> = {
   leads: ['Owner', 'Admin', 'Manager', 'Sales'],
   deals: ['Owner', 'Admin', 'Manager', 'Sales'],
   services: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  orders: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   clients: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   projects: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   tasks: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],

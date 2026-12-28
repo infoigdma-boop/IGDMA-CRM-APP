@@ -1,5 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { CheckSquare, MessageSquarePlus, Plus, Square, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CheckSquare,
+  Eye,
+  MessageSquarePlus,
+  Pencil,
+  Plus,
+  Square,
+  Trash2,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useSiteConfig } from '../context/SiteConfigContext';
@@ -16,35 +24,66 @@ import {
 } from '../services/firestoreService';
 import { createChatRoom } from '../services/ichatService';
 import { submitApprovalRequest } from '../services/approvalService';
+import { ClientDetailDrawer } from '../components/clients/ClientDetailDrawer';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
+import { KpiCard } from '../components/ui/KpiCard';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
 import {
   ALL_CURRENCIES,
+  canViewFinanceRole,
   isOwnerOrAdminRole,
   isSalesOrManagerRole,
   isStaffRole,
   type ClientStatus,
+  type CrmApprovalRequest,
+  type CrmAuditLog,
   type CrmClient,
+  type CrmInvoice,
   type CrmOnboarding,
+  type CrmOrder,
+  type CrmPayment,
+  type CrmProject,
+  type CrmTask,
+  type CrmUser,
   type Currency,
 } from '../types/crm';
 
 interface ClientsPageProps {
   searchQuery: string;
+  initialClientId?: string | null;
+  onConsumeInitialClient?: () => void;
+  onOpenUser?: (uid: string) => void;
 }
 
 const CLIENT_STATUSES: ClientStatus[] = ['Onboarding', 'Active', 'Paused', 'Churned'];
 
-export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
+export const ClientsPage: React.FC<ClientsPageProps> = ({
+  searchQuery,
+  initialClientId,
+  onConsumeInitialClient,
+  onOpenUser,
+}) => {
   const { profile } = useAuth();
   const { formatMoney } = useTheme();
   const { hasCapability } = useSiteConfig();
   const { showToast } = useToast();
 
   const [clients, setClients] = useState<CrmClient[]>([]);
+  const [projects, setProjects] = useState<CrmProject[]>([]);
+  const [tasks, setTasks] = useState<CrmTask[]>([]);
+  const [orders, setOrders] = useState<CrmOrder[]>([]);
+  const [invoices, setInvoices] = useState<CrmInvoice[]>([]);
+  const [payments, setPayments] = useState<CrmPayment[]>([]);
+  const [users, setUsers] = useState<CrmUser[]>([]);
+  const [approvals, setApprovals] = useState<CrmApprovalRequest[]>([]);
+  const [auditLogs, setAuditLogs] = useState<CrmAuditLog[]>([]);
+
   const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<'All' | ClientStatus>('All');
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CrmClient | null>(null);
   const [form, setForm] = useState({
@@ -61,7 +100,9 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
   const [checklist, setChecklist] = useState<CrmOnboarding[]>([]);
   const [newStep, setNewStep] = useState('');
 
+  const isStaff = profile ? isStaffRole(profile.role) : false;
   const isOwnerOrAdmin = profile ? isOwnerOrAdminRole(profile.role) : false;
+  const canViewFinance = profile ? canViewFinanceRole(profile.role) : false;
   const canWrite = profile
     ? isSalesOrManagerRole(profile.role) && hasCapability('manage_clients', profile.role)
     : false;
@@ -70,19 +111,78 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
     if (!profile) return;
     setLoading(true);
     try {
-      const isStaff = isStaffRole(profile.role);
-      if (isStaff) {
-        const res = await listCollectionPage<CrmClient>('crm_clients', [], 50);
-        setClients(res.items);
+      const staff = isStaffRole(profile.role);
+      const ownerOrAdmin = isOwnerOrAdminRole(profile.role);
+      const financeVisible = canViewFinanceRole(profile.role);
+
+      if (staff) {
+        const jobs: Promise<unknown>[] = [
+          listCollectionPage<CrmClient>('crm_clients', [], 100).then((r) => setClients(r.items)),
+          listCollectionPage<CrmProject>('crm_projects', [], 150).then((r) => setProjects(r.items)),
+          listCollectionPage<CrmTask>('crm_tasks', [], 250).then((r) => setTasks(r.items)),
+          listCollectionPage<CrmOrder>('crm_orders', [], 150)
+            .then((r) => setOrders(r.items))
+            .catch(() => setOrders([])),
+          listCollectionPage<CrmUser>('crm_users', [], 150).then((r) => setUsers(r.items)),
+        ];
+        if (financeVisible) {
+          jobs.push(
+            listCollectionPage<CrmInvoice>('crm_invoices', [], 150).then((r) => setInvoices(r.items)),
+            listCollectionPage<CrmPayment>('crm_payments', [], 150).then((r) => setPayments(r.items)),
+          );
+        } else {
+          setInvoices([]);
+          setPayments([]);
+        }
+        if (ownerOrAdmin) {
+          jobs.push(
+            listCollectionPage<CrmApprovalRequest>(
+              'crm_approvals',
+              [where('status', '==', 'Pending')],
+              100,
+            ).then((r) => setApprovals(r.items)),
+            listCollectionPage<CrmAuditLog>('crm_audit_log', [], 150)
+              .then((r) => setAuditLogs(r.items))
+              .catch(() => setAuditLogs([])),
+          );
+        } else {
+          setApprovals([]);
+          setAuditLogs([]);
+        }
+        await Promise.all(jobs);
       } else if (profile.clientIds.length > 0) {
-        const res = await listCollectionPage<CrmClient>(
-          'crm_clients',
-          [where('id', 'in', profile.clientIds.slice(0, 10))],
-          25
-        );
-        setClients(res.items);
+        const sliceIds = profile.clientIds.slice(0, 10);
+        await Promise.all([
+          listCollectionPage<CrmClient>('crm_clients', [where('id', 'in', sliceIds)], 25).then((r) =>
+            setClients(r.items),
+          ),
+          listCollectionPage<CrmProject>('crm_projects', [where('clientId', 'in', sliceIds)], 50).then((r) =>
+            setProjects(r.items),
+          ),
+          listCollectionPage<CrmTask>('crm_tasks', [where('clientId', 'in', sliceIds)], 100).then((r) =>
+            setTasks(r.items),
+          ),
+          listCollectionPage<CrmInvoice>('crm_invoices', [where('clientId', 'in', sliceIds)], 50).then((r) =>
+            setInvoices(r.items),
+          ),
+          listCollectionPage<CrmPayment>('crm_payments', [where('clientId', 'in', sliceIds)], 50).then((r) =>
+            setPayments(r.items),
+          ),
+        ]);
+        setOrders([]);
+        setUsers([profile]);
+        setApprovals([]);
+        setAuditLogs([]);
       } else {
         setClients([]);
+        setProjects([]);
+        setTasks([]);
+        setOrders([]);
+        setInvoices([]);
+        setPayments([]);
+        setUsers([profile]);
+        setApprovals([]);
+        setAuditLogs([]);
       }
     } catch (err) {
       showToast('Failed to load clients', 'error', err instanceof Error ? err.message : undefined);
@@ -95,13 +195,35 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
     void loadClients();
   }, [loadClients]);
 
+  useEffect(() => {
+    if (!initialClientId || loading || !isStaff || clients.length === 0) return;
+    if (clients.some((c) => c.id === initialClientId)) {
+      setSelectedClientId(initialClientId);
+      onConsumeInitialClient?.();
+    }
+  }, [initialClientId, loading, isStaff, clients, onConsumeInitialClient]);
+
+  const openEditModal = (row: CrmClient) => {
+    setEditing(row);
+    setForm({
+      name: row.name,
+      primaryEmail: row.primaryEmail,
+      country: row.country,
+      currency: row.currency,
+      status: row.status,
+      totalRetainerUsd: String(row.totalRetainerUsd),
+      createRoom: false,
+    });
+    setModalOpen(true);
+  };
+
   const openOnboarding = async (client: CrmClient) => {
     setOnboardingClient(client);
     try {
       const res = await listCollectionPage<CrmOnboarding>(
         'crm_onboarding',
         [where('clientId', '==', client.id)],
-        50
+        50,
       );
       setChecklist(res.items);
     } catch {
@@ -116,7 +238,7 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
         updatedAt: serverTimestamp(),
       });
       setChecklist((prev) =>
-        prev.map((s) => (s.id === step.id ? { ...s, completed: !s.completed } : s))
+        prev.map((s) => (s.id === step.id ? { ...s, completed: !s.completed } : s)),
       );
     } catch (err) {
       showToast('Update failed', 'error', err instanceof Error ? err.message : undefined);
@@ -140,6 +262,58 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
       await openOnboarding(onboardingClient);
     } catch (err) {
       showToast('Could not add step', 'error', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleStatusChange = async (client: CrmClient, nextStatus: ClientStatus) => {
+    if (!profile || !canWrite || client.status === nextStatus) return;
+    try {
+      const isMajorStatus = !isOwnerOrAdmin && (nextStatus === 'Paused' || nextStatus === 'Churned');
+      if (isMajorStatus) {
+        await submitApprovalRequest({
+          type: 'client_major_change',
+          action: 'update',
+          entityType: 'crm_clients',
+          entityId: client.id,
+          clientId: client.id,
+          title: `Client status ${nextStatus}: ${client.name}`,
+          summary: `${profile.displayName} requested changing "${client.name}" from ${client.status} to ${nextStatus}.`,
+          previousValues: { status: client.status, totalRetainerUsd: client.totalRetainerUsd },
+          proposedValues: { status: nextStatus, totalRetainerUsd: client.totalRetainerUsd },
+          requester: profile,
+          clientName: client.name,
+        });
+        showToast('Status change submitted for Owner/Admin approval', 'info');
+        return;
+      }
+
+      await updateDocumentFields('crm_clients', client.id, { status: nextStatus });
+      await writeAuditLog({
+        action: 'UPDATE_CLIENT_STATUS',
+        entityType: 'crm_clients',
+        entityId: client.id,
+        summary: `Changed client "${client.name}" status from ${client.status} to ${nextStatus}.`,
+      });
+      showToast(`${client.name} marked ${nextStatus}`, 'success');
+      await loadClients();
+    } catch (err) {
+      showToast('Status update failed', 'error', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleOpenChatRoom = async (client: CrmClient) => {
+    if (!profile) return;
+    try {
+      await createChatRoom({
+        name: `${client.name} (Client)`,
+        type: 'client',
+        clientId: client.id,
+        memberUids: [profile.uid],
+        createdBy: profile.uid,
+      });
+      showToast('Client room ready in iChat', 'success');
+    } catch (err) {
+      showToast('Could not open chat room', 'error', err instanceof Error ? err.message : undefined);
     }
   };
 
@@ -182,7 +356,7 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
           showToast(
             'Submitted for Owner/Admin approval',
             'info',
-            'Retainer changes and Paused/Churned statuses require Owner/Admin sign-off.'
+            'Retainer changes and Paused/Churned statuses require Owner/Admin sign-off.',
           );
         } else {
           await updateDocumentFields('crm_clients', editing.id, nextPayload);
@@ -206,7 +380,6 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
           totalRetainerUsd: Math.max(0, Number(form.totalRetainerUsd) || 0),
           createdAt: serverTimestamp(),
         });
-        // Starter onboarding steps
         const defaults = [
           'Sign MSA / Service Agreement',
           'Grant GA4, GTM & Ad Account Access',
@@ -238,7 +411,11 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
           entityId: id,
           summary: `Onboarded client ${form.name}`,
         });
-        showToast('Client created', 'success', form.createRoom ? 'Private client iChat room created.' : undefined);
+        showToast(
+          'Client created',
+          'success',
+          form.createRoom ? 'Private client iChat room created.' : undefined,
+        );
       }
       setModalOpen(false);
       await loadClients();
@@ -247,7 +424,55 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
     }
   };
 
+  const clientStats = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        totalProjects: number;
+        activeProjects: number;
+        openTasks: number;
+        reviewTasks: number;
+        paidTotal: number;
+        balanceDue: number;
+        pendingApprovalCount: number;
+      }
+    >();
+
+    for (const c of clients) {
+      const cProjects = projects.filter((p) => p.clientId === c.id);
+      const cTasks = tasks.filter((t) => t.clientId === c.id);
+      const cInvoices = invoices.filter((i) => i.clientId === c.id);
+      const cPayments = payments.filter((p) => p.clientId === c.id);
+      const cApprovals = approvals.filter((a) => a.clientId === c.id && a.status === 'Pending');
+
+      map.set(c.id, {
+        totalProjects: cProjects.length,
+        activeProjects: cProjects.filter((p) => p.status !== 'Completed' && p.status !== 'On Hold').length,
+        openTasks: cTasks.filter((t) => t.status !== 'Done').length,
+        reviewTasks: cTasks.filter((t) => t.status === 'Client Review').length,
+        paidTotal: cPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0),
+        balanceDue: cInvoices
+          .filter((i) => i.status === 'Sent' || i.status === 'Overdue')
+          .reduce((s, i) => s + (Number(i.total) || 0), 0),
+        pendingApprovalCount: cApprovals.length,
+      });
+    }
+    return map;
+  }, [clients, projects, tasks, invoices, payments, approvals]);
+
+  const portfolioSummary = useMemo(() => {
+    const activeAccounts = clients.filter((c) => c.status === 'Active').length;
+    const onboardingAccounts = clients.filter((c) => c.status === 'Onboarding').length;
+    const pausedOrChurned = clients.filter((c) => c.status === 'Paused' || c.status === 'Churned').length;
+    const activeMrr = clients
+      .filter((c) => c.status === 'Active' || c.status === 'Onboarding')
+      .reduce((sum, c) => sum + (Number(c.totalRetainerUsd) || 0), 0);
+    const totalCollected = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    return { activeAccounts, onboardingAccounts, pausedOrChurned, activeMrr, totalCollected };
+  }, [clients, payments]);
+
   const filtered = clients.filter((c) => {
+    if (statusFilter !== 'All' && c.status !== statusFilter) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     return (
@@ -257,56 +482,198 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
     );
   });
 
+  const selectedClient = useMemo(
+    () => clients.find((c) => c.id === selectedClientId) || null,
+    [clients, selectedClientId],
+  );
+
+  const selectedClientData = useMemo(() => {
+    if (!selectedClient) {
+      return {
+        projects: [] as CrmProject[],
+        tasks: [] as CrmTask[],
+        orders: [] as CrmOrder[],
+        invoices: [] as CrmInvoice[],
+        payments: [] as CrmPayment[],
+        linkedUsers: [] as CrmUser[],
+        approvals: [] as CrmApprovalRequest[],
+        activityLogs: [] as CrmAuditLog[],
+      };
+    }
+    const emailLower = selectedClient.primaryEmail.toLowerCase();
+    const clientProjects = projects.filter((p) => p.clientId === selectedClient.id);
+    const clientOrders = orders
+      .filter((o) => o.clientId === selectedClient.id)
+      .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+    const clientUsers = users.filter(
+      (u) =>
+        (Array.isArray(u.clientIds) && u.clientIds.includes(selectedClient.id)) ||
+        u.email.toLowerCase() === emailLower,
+    );
+    const userUids = new Set(clientUsers.map((u) => u.uid));
+    const userEmails = new Set(clientUsers.map((u) => u.email.toLowerCase()));
+    const entityIds = new Set<string>([
+      selectedClient.id,
+      ...clientProjects.map((p) => p.id),
+      ...clientOrders.map((o) => o.id),
+    ]);
+    const activityLogs = auditLogs
+      .filter(
+        (l) =>
+          entityIds.has(l.entityId) ||
+          userUids.has(l.actorUid) ||
+          userEmails.has(l.actorEmail.toLowerCase()),
+      )
+      .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+
+    return {
+      projects: clientProjects,
+      tasks: tasks.filter((t) => t.clientId === selectedClient.id),
+      orders: clientOrders,
+      invoices: invoices.filter((i) => i.clientId === selectedClient.id),
+      payments: payments.filter((p) => p.clientId === selectedClient.id),
+      linkedUsers: clientUsers,
+      approvals: approvals.filter((a) => a.clientId === selectedClient.id),
+      activityLogs,
+    };
+  }, [selectedClient, projects, tasks, orders, invoices, payments, users, approvals, auditLogs]);
+
   const columns: ColumnDef<CrmClient>[] = [
     {
       key: 'name',
       header: 'Client Account',
-      render: (r) => (
-        <div>
-          <p className="font-medium text-slate-900 dark:text-slate-100">{r.name}</p>
-          <p className="text-xs text-slate-500">{r.primaryEmail} · {r.country}</p>
-        </div>
-      ),
+      render: (r) => {
+        const stats = clientStats.get(r.id);
+        return (
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className="font-medium text-slate-900 dark:text-slate-100">{r.name}</p>
+              {stats && stats.pendingApprovalCount > 0 && (
+                <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                  · {stats.pendingApprovalCount} approval pending
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 truncate">
+              {r.primaryEmail} · {r.country}
+            </p>
+          </div>
+        );
+      },
     },
     {
       key: 'retainer',
       header: 'Monthly Retainer',
       align: 'right',
       render: (r) => (
-        <span className="font-mono tabular-nums text-xs font-medium">
+        <span className="font-mono tabular-nums text-xs font-medium text-slate-900 dark:text-slate-100">
           {formatMoney(r.totalRetainerUsd, r.currency)}
         </span>
       ),
     },
-    { key: 'currency', header: 'Currency', render: (r) => <span className="font-mono text-xs">{r.currency}</span> },
-    { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+    {
+      key: 'delivery',
+      header: 'Projects & Tasks',
+      render: (r) => {
+        const stats = clientStats.get(r.id);
+        if (!stats) return <span className="text-xs text-slate-400">—</span>;
+        return (
+          <div className="text-xs tabular-nums">
+            <p className="text-slate-800 dark:text-slate-200 font-medium">
+              {stats.activeProjects} active / {stats.totalProjects} projects
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {stats.openTasks} open tasks
+              {stats.reviewTasks > 0 ? ` · ${stats.reviewTasks} in review` : ''}
+            </p>
+          </div>
+        );
+      },
+    },
+    canViewFinance
+      ? {
+          key: 'billing',
+          header: 'Paid / Balance',
+          align: 'right',
+          render: (r) => {
+            const stats = clientStats.get(r.id);
+            return (
+              <div className="font-mono tabular-nums text-xs">
+                <p className="text-emerald-700 dark:text-emerald-400 font-medium">
+                  {formatMoney(stats?.paidTotal || 0, r.currency)}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Due: {formatMoney(stats?.balanceDue || 0, r.currency)}
+                </p>
+              </div>
+            );
+          },
+        }
+      : {
+          key: 'currency',
+          header: 'Currency',
+          render: (r) => <span className="font-mono text-xs">{r.currency}</span>,
+        },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (r) =>
+        canWrite ? (
+          <div onClick={(e) => e.stopPropagation()}>
+            <select
+              value={r.status}
+              aria-label={`Change status for ${r.name}`}
+              onChange={(e) => void handleStatusChange(r, e.target.value as ClientStatus)}
+              className="h-8 px-2 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+            >
+              {CLIENT_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <StatusBadge status={r.status} />
+        ),
+    },
     {
       key: 'actions',
       header: '',
       align: 'right',
       render: (r) => (
         <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+          {isStaff && (
+            <button
+              type="button"
+              onClick={() => setSelectedClientId(r.id)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md text-accent hover:bg-accent-soft whitespace-nowrap"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              360°
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void openOnboarding(r)}
-            className="px-2.5 py-1.5 text-xs font-medium rounded-md text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 whitespace-nowrap"
+            className="px-2 py-1.5 text-xs font-medium rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             Onboarding
           </button>
           {canWrite && (
             <button
               type="button"
-              onClick={async () => {
-                if (!profile) return;
-                await createChatRoom({
-                  name: `${r.name} (Client)`,
-                  type: 'client',
-                  clientId: r.id,
-                  memberUids: [profile.uid],
-                  createdBy: profile.uid,
-                });
-                showToast('Client room created in iChat', 'success');
-              }}
+              onClick={() => openEditModal(r)}
+              title="Edit Client Account"
+              className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {canWrite && (
+            <button
+              type="button"
+              onClick={() => void handleOpenChatRoom(r)}
               title="Create Client iChat Room"
               className="p-2 text-slate-400 hover:text-blue-600"
             >
@@ -329,7 +696,11 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
                     clientId: r.id,
                     title: `Delete client: ${r.name}`,
                     summary: `${profile.displayName} requested permanent deletion of client "${r.name}".`,
-                    previousValues: { name: r.name, totalRetainerUsd: r.totalRetainerUsd, status: r.status },
+                    previousValues: {
+                      name: r.name,
+                      totalRetainerUsd: r.totalRetainerUsd,
+                      status: r.status,
+                    },
                     requester: profile,
                     clientName: r.name,
                   }).then(() => showToast('Deletion submitted for Owner/Admin approval', 'info'));
@@ -347,11 +718,77 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
   ];
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          {filtered.length} client account{filtered.length === 1 ? '' : 's'}
-        </p>
+    <div className="space-y-5">
+      {/* Executive Client Portfolio KPI Strip */}
+      {isStaff && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+          <KpiCard
+            label="Total Client Accounts"
+            value={loading ? '—' : clients.length}
+            helper={`${portfolioSummary.activeAccounts} Active · ${portfolioSummary.onboardingAccounts} Onboarding`}
+          />
+          <KpiCard
+            label="Active Retainer MRR"
+            value={loading ? '—' : formatMoney(portfolioSummary.activeMrr, 'USD')}
+            helper="Active & Onboarding retainers"
+          />
+          <KpiCard
+            label={canViewFinance ? 'Collected Client Revenue' : 'Client Projects'}
+            value={
+              loading
+                ? '—'
+                : canViewFinance
+                  ? formatMoney(portfolioSummary.totalCollected, 'USD')
+                  : projects.length
+            }
+            helper={
+              canViewFinance
+                ? `${projects.length} projects across roster`
+                : `${tasks.filter((t) => t.status !== 'Done').length} open tasks`
+            }
+          />
+          <KpiCard
+            label="Paused / Churned & Approvals"
+            value={loading ? '—' : portfolioSummary.pausedOrChurned}
+            helper={
+              isOwnerOrAdmin
+                ? `${approvals.length} pending client approvals`
+                : 'Click any client row for 360° view'
+            }
+          />
+        </div>
+      )}
+
+      {/* Filter Bar & Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 overflow-x-auto max-w-full">
+            {(['All', ...CLIENT_STATUSES] as const).map((st) => {
+              const count =
+                st === 'All' ? clients.length : clients.filter((c) => c.status === st).length;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                    statusFilter === st
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {st} <span className="font-mono opacity-75">({count})</span>
+                </button>
+              );
+            })}
+          </div>
+          {isStaff && (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Click any client row to open full Client 360° info, orders, activity &amp; status controls
+            </p>
+          )}
+        </div>
+
         {canWrite && (
           <button
             type="button"
@@ -368,7 +805,7 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
               });
               setModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium"
+            className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium whitespace-nowrap shrink-0 self-start sm:self-auto"
           >
             <Plus className="w-4 h-4" />
             Add Client
@@ -380,45 +817,72 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
         columns={columns}
         data={filtered}
         loading={loading}
-        onRowClick={
-          canWrite
-            ? (row) => {
-                setEditing(row);
-                setForm({
-                  name: row.name,
-                  primaryEmail: row.primaryEmail,
-                  country: row.country,
-                  currency: row.currency,
-                  status: row.status,
-                  totalRetainerUsd: String(row.totalRetainerUsd),
-                  createRoom: false,
-                });
-                setModalOpen(true);
-              }
-            : undefined
-        }
-        emptyTitle="No clients yet"
-        emptyDescription="Onboard your first client to launch checklists, projects, invoices, and private iChat rooms."
+        onRowClick={isStaff ? (row) => setSelectedClientId(row.id) : undefined}
+        emptyTitle="No clients match"
+        emptyDescription="Onboard your first client or switch status filter to inspect client accounts."
       />
+
+      {profile && isStaff && (
+        <ClientDetailDrawer
+          open={Boolean(selectedClient)}
+          client={selectedClient}
+          projects={selectedClientData.projects}
+          tasks={selectedClientData.tasks}
+          orders={selectedClientData.orders}
+          invoices={selectedClientData.invoices}
+          payments={selectedClientData.payments}
+          linkedUsers={selectedClientData.linkedUsers}
+          approvals={selectedClientData.approvals}
+          activityLogs={selectedClientData.activityLogs}
+          canEditClient={canWrite}
+          canViewFinance={canViewFinance}
+          isOwnerOrAdmin={isOwnerOrAdmin}
+          isStaff={isStaff}
+          currentUser={profile}
+          onClose={() => setSelectedClientId(null)}
+          onEditClientModal={openEditModal}
+          onStatusChange={handleStatusChange}
+          onOpenChat={handleOpenChatRoom}
+          onRefreshAll={loadClients}
+          onOpenUser={(uid) => {
+            setSelectedClientId(null);
+            onOpenUser?.(uid);
+          }}
+        />
+      )}
 
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? 'Edit Client' : 'New Client'}
+        title={editing ? 'Edit Client Account' : 'New Client'}
         footer={
           <>
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700"
+            >
               Cancel
             </button>
-            <button type="submit" form="client-form" className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white">
+            <button
+              type="submit"
+              form="client-form"
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white"
+            >
               Save Client
             </button>
           </>
         }
       >
-        <form id="client-form" onSubmit={(e) => void handleSave(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <form
+          id="client-form"
+          onSubmit={(e) => void handleSave(e)}
+          className="grid grid-cols-1 sm:grid-cols-2 gap-3.5"
+        >
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Client Name</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Client Name
+            </label>
             <input
               required
               value={form.name}
@@ -427,7 +891,9 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Primary Email</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Primary Email
+            </label>
             <input
               type="email"
               required
@@ -437,7 +903,9 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Country</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Country
+            </label>
             <input
               required
               value={form.country}
@@ -446,27 +914,41 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Currency</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Currency
+            </label>
             <select
               value={form.currency}
               onChange={(e) => setForm({ ...form, currency: e.target.value as Currency })}
               className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
-              {ALL_CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              {ALL_CURRENCIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Status</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Status
+            </label>
             <select
               value={form.status}
               onChange={(e) => setForm({ ...form, status: e.target.value as ClientStatus })}
               className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
-              {CLIENT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+              {CLIENT_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
             </select>
           </div>
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Monthly Retainer (USD)</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Monthly Retainer (USD)
+            </label>
             <input
               type="number"
               min="0"
@@ -509,9 +991,7 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
               )}
               <span
                 className={`text-sm ${
-                  step.completed
-                    ? 'line-through text-slate-400'
-                    : 'text-slate-800 dark:text-slate-200'
+                  step.completed ? 'line-through text-slate-400' : 'text-slate-800 dark:text-slate-200'
                 }`}
               >
                 {step.title}
@@ -522,7 +1002,10 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({ searchQuery }) => {
             <p className="text-xs text-slate-500 text-center py-4">No onboarding steps yet.</p>
           )}
           {canWrite && (
-            <form onSubmit={(e) => void addOnboardingStep(e)} className="flex gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <form
+              onSubmit={(e) => void addOnboardingStep(e)}
+              className="flex gap-2 pt-3 border-t border-slate-200 dark:border-slate-800"
+            >
               <input
                 value={newStep}
                 onChange={(e) => setNewStep(e.target.value)}

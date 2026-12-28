@@ -12,6 +12,7 @@ import { LeadsPage } from './pages/LeadsPage';
 import { DealsPage } from './pages/DealsPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { ServicesPage } from './pages/ServicesPage';
+import { OrdersPage } from './pages/OrdersPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { TasksPage } from './pages/TasksPage';
 import { FinancePage } from './pages/FinancePage';
@@ -40,6 +41,8 @@ const WorkspaceRouter: React.FC = () => {
   const [adminSection, setAdminSection] = useState<AdminCmsTab>('branding');
   const [searchQuery, setSearchQuery] = useState('');
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
+  const [pendingClientId, setPendingClientId] = useState<string | null>(null);
+  const [pendingUserUid, setPendingUserUid] = useState<string | null>(null);
 
   useEffect(() => {
     const onHash = () => setActiveTab(parseHashTab());
@@ -104,7 +107,19 @@ const WorkspaceRouter: React.FC = () => {
   const renderPage = () => {
     switch (activeTab) {
       case 'dashboard':
-        return <DashboardPage onNavigate={handleNavigate} />;
+        return (
+          <DashboardPage
+            onNavigate={handleNavigate}
+            onOpenClient={(clientId) => {
+              setPendingClientId(clientId);
+              handleNavigate('clients');
+            }}
+            onOpenUser={(uid) => {
+              setPendingUserUid(uid);
+              handleNavigate('team');
+            }}
+          />
+        );
       case 'leads':
         return guardByCms('leads', <LeadsPage searchQuery={searchQuery} />);
       case 'deals':
@@ -115,10 +130,34 @@ const WorkspaceRouter: React.FC = () => {
           <ServicesPage
             searchQuery={searchQuery}
             onNavigateToProjects={() => handleNavigate('projects')}
+            onNavigateToOrders={() => handleNavigate('orders')}
+          />,
+        );
+      case 'orders':
+        return guardByCms(
+          'orders',
+          <OrdersPage
+            searchQuery={searchQuery}
+            onNavigate={handleNavigate}
+            onOpenClient={(clientId) => {
+              setPendingClientId(clientId);
+              handleNavigate('clients');
+            }}
           />,
         );
       case 'clients':
-        return guardByCms('clients', <ClientsPage searchQuery={searchQuery} />);
+        return guardByCms(
+          'clients',
+          <ClientsPage
+            searchQuery={searchQuery}
+            initialClientId={pendingClientId}
+            onConsumeInitialClient={() => setPendingClientId(null)}
+            onOpenUser={(uid) => {
+              setPendingUserUid(uid);
+              handleNavigate('team');
+            }}
+          />,
+        );
       case 'projects':
         return guardByCms(
           'projects',
@@ -150,7 +189,18 @@ const WorkspaceRouter: React.FC = () => {
       case 'ichat':
         return guardByCms('ichat', <IChatPage />);
       case 'team':
-        return guardByCms('team', <TeamPage />);
+        return guardByCms(
+          'team',
+          <TeamPage
+            searchQuery={searchQuery}
+            initialUserUid={pendingUserUid}
+            onConsumeInitialUser={() => setPendingUserUid(null)}
+            onOpenClient={(clientId) => {
+              setPendingClientId(clientId);
+              handleNavigate('clients');
+            }}
+          />,
+        );
       case 'sheets':
         return guardByCms('sheets', <SheetsStudioPage />);
       case 'admin':

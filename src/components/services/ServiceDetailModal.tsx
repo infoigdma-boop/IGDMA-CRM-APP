@@ -29,6 +29,7 @@ interface ServiceDetailModalProps {
     selectedPackage?: ServicePackageTier;
     clientId: string;
     projectName: string;
+    requirements?: string;
     priceUsd: number;
     deliveryDays: number;
     spawnTemplate: boolean;
@@ -54,6 +55,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
   const [selectedTierIdx, setSelectedTierIdx] = useState(0);
   const [clientId, setClientId] = useState('');
   const [projectName, setProjectName] = useState('');
+  const [requirements, setRequirements] = useState('');
   const [spawnTemplate, setSpawnTemplate] = useState(true);
   const [ordering, setOrdering] = useState(false);
   const [imgBroken, setImgBroken] = useState(false);
@@ -63,6 +65,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
     setSelectedTierIdx(service.packages && service.packages.length > 1 ? 1 : 0);
     setClientId(clients[0]?.id || '');
     setProjectName(service.name);
+    setRequirements('');
     setSpawnTemplate(isStaff && Boolean(template?.tasks?.length));
     setImgBroken(false);
   }, [service, clients, isStaff, template]);
@@ -86,6 +89,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
         selectedPackage: activePkg,
         clientId,
         projectName: projectName.trim(),
+        requirements: requirements.trim() || undefined,
         priceUsd: displayPrice,
         deliveryDays: displayDays,
         spawnTemplate: isStaff && spawnTemplate,
@@ -298,6 +302,19 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
                     Your personal client workspace will be created automatically with this order.
                   </p>
                 )}
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Order Brief / Requirements (optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={2000}
+                    value={requirements}
+                    onChange={(e) => setRequirements(e.target.value)}
+                    placeholder="Target URLs, brand guidelines, KPI goals, or kickoff notes..."
+                    className="w-full p-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
                 {isStaff && template && template.tasks.length > 0 && (
                   <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
                     <input

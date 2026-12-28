@@ -227,6 +227,48 @@ service cloud.firestore {
         && data.tasks is list && data.tasks.size() <= 30;
     }
 
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'id', 'orderNumber', 'serviceId', 'serviceName', 'billingCycle', 'clientId',
+          'orderedByUid', 'orderedByName', 'orderedByEmail', 'priceUsd', 'deliveryDays',
+          'dueDate', 'revisionsUsed', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderNumber', 'serviceId', 'serviceName', 'packageTier', 'billingCycle',
+          'clientId', 'projectId', 'invoiceId', 'orderedByUid', 'orderedByName',
+          'orderedByEmail', 'assignedManagerUid', 'priceUsd', 'deliveryDays', 'dueDate',
+          'requirements', 'deliveryNote', 'deliveryUrl', 'revisionNotes', 'revisionsUsed',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.orderNumber is string && data.orderNumber.size() <= 40
+        && data.serviceId is string && data.serviceId.size() <= 128
+        && data.serviceName is string && data.serviceName.size() <= 140
+        && (!('packageTier' in data) || data.packageTier in ['Basic', 'Standard', 'Pro'])
+        && data.billingCycle in ['one-time', 'monthly', 'quarterly']
+        && data.clientId is string && data.clientId.size() <= 128
+        && isOptId(data, 'projectId')
+        && isOptId(data, 'invoiceId')
+        && data.orderedByUid is string && data.orderedByUid.size() <= 128
+        && data.orderedByName is string && data.orderedByName.size() <= 120
+        && data.orderedByEmail is string && data.orderedByEmail.size() <= 200
+        && isOptId(data, 'assignedManagerUid')
+        && data.priceUsd is number && data.priceUsd >= 0
+        && data.deliveryDays is number && data.deliveryDays >= 0 && data.deliveryDays <= 365
+        && data.dueDate is string && data.dueDate.size() <= 32
+        && isOptStr(data, 'requirements', 2000)
+        && isOptStr(data, 'deliveryNote', 1500)
+        && isOptStr(data, 'deliveryUrl', 1000)
+        && isOptStr(data, 'revisionNotes', 1500)
+        && data.revisionsUsed is number && data.revisionsUsed >= 0 && data.revisionsUsed <= 100
+        && data.status in [
+          'Pending Approval', 'Accepted', 'In Progress', 'Delivered',
+          'Revision Requested', 'Completed', 'Cancelled'
+        ]
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidSettings(data) {
       return data.keys().hasAll(['agencyName', 'defaultCurrency', 'defaultTaxRate', 'invoicePrefix'])
         && data.keys().hasOnly(['agencyName', 'defaultCurrency', 'defaultTaxRate', 'invoicePrefix', 'sheetsWebhookUrl', 'sheetsSecretToken', 'updatedAt'])
@@ -731,6 +773,66 @@ service cloud.firestore {
       allow create: if isValidId(templateId) && isOwnerOrAdmin() && isValidServiceTemplate(incoming());
       allow update: if isValidId(templateId) && isOwnerOrAdmin() && isValidServiceTemplate(incoming());
       allow delete: if isValidId(templateId) && isOwnerOrAdmin();
+    }
+
+    match /crm_orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isStaff() || (
+          isClient() && (
+            existing().orderedByUid == request.auth.uid ||
+            existing().clientId in callerClientIds() ||
+            existing().clientId == ('cli_' + request.auth.uid)
+          )
+        )
+      );
+      allow list: if isStaff() || (
+        isClient() && (
+          existing().orderedByUid == request.auth.uid ||
+          existing().clientId in callerClientIds() ||
+          existing().clientId == ('cli_' + request.auth.uid)
+        )
+      );
+      allow create: if isValidId(orderId) && isValidOrder(incoming()) && (
+        isStaff() || (
+          isClient() &&
+          incoming().orderedByUid == request.auth.uid &&
+          (incoming().clientId in callerClientIds() || incoming().clientId == ('cli_' + request.auth.uid)) &&
+          incoming().status == 'Pending Approval' &&
+          incoming().revisionsUsed == 0 &&
+          !('invoiceId' in incoming())
+        )
+      );
+      allow update: if isValidId(orderId) && isValidOrder(incoming()) && incoming().createdAt == existing().createdAt && (
+        isOwnerOrAdmin() || (
+          isStaff() &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'assignedManagerUid', 'deliveryNote', 'deliveryUrl',
+            'invoiceId', 'projectId', 'dueDate', 'updatedAt'
+          ])
+        ) || (
+          isClient() &&
+          (
+            existing().orderedByUid == request.auth.uid ||
+            existing().clientId in callerClientIds() ||
+            existing().clientId == ('cli_' + request.auth.uid)
+          ) && (
+            (
+              existing().status == 'Delivered' &&
+              incoming().status in ['Completed', 'Revision Requested'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'revisionNotes', 'revisionsUsed', 'updatedAt'
+              ])
+            ) || (
+              existing().status == 'Pending Approval' &&
+              incoming().status == 'Cancelled' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) || (
+              incoming().diff(existing()).affectedKeys().hasOnly(['requirements', 'updatedAt'])
+            )
+          )
+        )
+      );
+      allow delete: if isValidId(orderId) && isOwnerOrAdmin();
     }
 
     match /crm_settings/{settingKey} {

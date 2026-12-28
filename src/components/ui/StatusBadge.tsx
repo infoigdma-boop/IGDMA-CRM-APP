@@ -19,6 +19,7 @@ const TONE_MAP: Record<string, string> = {
   Proposal: 'text-indigo-700 dark:text-indigo-400',
   Negotiation: 'text-indigo-700 dark:text-indigo-400',
   Sent: 'text-blue-700 dark:text-blue-400',
+  Delivered: 'text-indigo-700 dark:text-indigo-400',
   // Attention / Review
   Review: 'text-amber-700 dark:text-amber-400',
   'Client Review': 'text-amber-700 dark:text-amber-400',

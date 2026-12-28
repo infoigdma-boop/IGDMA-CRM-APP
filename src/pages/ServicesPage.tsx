@@ -52,6 +52,7 @@ import {
 interface ServicesPageProps {
   searchQuery?: string;
   onNavigateToProjects?: () => void;
+  onNavigateToOrders?: () => void;
 }
 
 const BILLING_SHORT: Record<string, string> = {
@@ -63,6 +64,7 @@ const BILLING_SHORT: Record<string, string> = {
 export const ServicesPage: React.FC<ServicesPageProps> = ({
   searchQuery = '',
   onNavigateToProjects,
+  onNavigateToOrders,
 }) => {
   const { profile, ensureClientWorkspace } = useAuth();
   const { hasCapability } = useSiteConfig();
@@ -300,6 +302,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
     selectedPackage?: ServicePackageTier;
     clientId: string;
     projectName: string;
+    requirements?: string;
     priceUsd: number;
     deliveryDays: number;
     spawnTemplate: boolean;
@@ -320,6 +323,8 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
     }
 
     const projectId = makeId('prj');
+    const orderId = makeId('ord');
+    const orderNumber = `ORD-${Date.now().toString().slice(-6)}`;
     const approvalId = !isStaff ? makeId('apr') : undefined;
     const startDate = new Date().toISOString().slice(0, 10);
     const dueDays = payload.deliveryDays > 0 ? payload.deliveryDays : 30;
@@ -341,6 +346,29 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
       budgetUsd: Math.max(0, payload.priceUsd),
       managerUid: profile.uid,
       createdAt: serverTimestamp(),
+    });
+
+    await createDocumentWithId('crm_orders', orderId, {
+      id: orderId,
+      orderNumber,
+      serviceId: payload.service.id,
+      serviceName: clampStr(payload.service.name, 140),
+      ...(payload.selectedPackage ? { packageTier: payload.selectedPackage.tier } : {}),
+      billingCycle: payload.service.billingCycle,
+      clientId: resolvedClientId,
+      projectId,
+      orderedByUid: profile.uid,
+      orderedByName: clampStr(profile.displayName || profile.email, 120),
+      orderedByEmail: clampStr(profile.email, 200),
+      ...(isStaff ? { assignedManagerUid: profile.uid } : {}),
+      priceUsd: Math.max(0, payload.priceUsd),
+      deliveryDays: dueDays,
+      dueDate,
+      ...(payload.requirements ? { requirements: clampStr(payload.requirements, 2000) } : {}),
+      revisionsUsed: 0,
+      status: isStaff ? 'Accepted' : 'Pending Approval',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
 
     let spawned = 0;
@@ -381,8 +409,8 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
         entityType: 'crm_projects',
         entityId: projectId,
         clientId: resolvedClientId,
-        title: `Service order: ${clampStr(finalName, 120)}`,
-        summary: `${profile.displayName} ordered "${finalName}" ($${payload.priceUsd.toLocaleString()}, ${dueDays}d delivery) — awaiting Owner/Admin approval.`,
+        title: `Service order ${orderNumber}: ${clampStr(finalName, 110)}`,
+        summary: `${profile.displayName} placed order ${orderNumber} for "${finalName}" ($${payload.priceUsd.toLocaleString()}, ${dueDays}d delivery) — awaiting Owner/Admin approval.`,
         proposedValues: {
           name: clampStr(finalName, 160),
           clientId: resolvedClientId,
@@ -398,17 +426,17 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
       });
     } else {
       await writeAuditLog({
-        action: 'LAUNCH_SERVICE_PROJECT',
-        entityType: 'crm_projects',
-        entityId: projectId,
-        summary: `Launched "${finalName}" ($${payload.priceUsd}).`,
+        action: 'CREATE_SERVICE_ORDER',
+        entityType: 'crm_orders',
+        entityId: orderId,
+        summary: `Placed service order ${orderNumber} ("${finalName}", $${payload.priceUsd}).`,
       });
       void notifyActivity({
         eventType: 'project_created',
         category: 'project',
-        title: `Service launched: ${clampStr(finalName, 75)}`,
-        body: `${profile.displayName} launched "${finalName}" ($${payload.priceUsd.toLocaleString()})${targetClient ? ` for ${targetClient.name}` : ''}${spawned ? ` with ${spawned} tasks.` : '.'}`,
-        linkTab: 'projects',
+        title: `Order ${orderNumber}: ${clampStr(finalName, 70)}`,
+        body: `${profile.displayName} created service order ${orderNumber} for "${finalName}" ($${payload.priceUsd.toLocaleString()})${targetClient ? ` (${targetClient.name})` : ''}${spawned ? ` with ${spawned} tasks.` : '.'}`,
+        linkTab: 'orders',
         actorUid: profile.uid,
         actorName: profile.displayName,
         notifyAgencyLeadership: true,
@@ -420,15 +448,19 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
     }
 
     showToast(
-      isStaff ? 'Project launched from service' : 'Service order submitted for approval',
+      isStaff ? `Order ${orderNumber} created` : `Order ${orderNumber} submitted`,
       'success',
       !isStaff
-        ? 'Your order is queued for Owner/Admin approval and visible in Projects.'
+        ? 'Your order is queued for Owner/Admin approval and tracked under Orders.'
         : spawned > 0
-        ? `Created project and ${spawned} starter tasks.`
-        : 'Added to Projects in Planning status.'
+        ? `Order tracked with linked project and ${spawned} starter tasks.`
+        : 'Tracked in Orders and Projects.'
     );
-    onNavigateToProjects?.();
+    if (onNavigateToOrders) {
+      onNavigateToOrders();
+    } else {
+      onNavigateToProjects?.();
+    }
   };
 
   const openTemplateModal = (svc: CrmService) => {
