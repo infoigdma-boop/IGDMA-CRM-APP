@@ -1349,7 +1349,7 @@ function wireEvents() {
   });
 
   $('open-diary-btn').addEventListener('click', () => {
-    window.igdmaTracker.openExternal(appConfig.crmBaseUrl || 'https://app.igdma.com');
+    window.igdmaTracker.openExternal(appConfig.crmBaseUrl || 'https://igdma-agency-crm.ai.studio/');
   });
 
   $('check-update-btn').addEventListener('click', async () => {

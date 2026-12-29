@@ -2,16 +2,11 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:viewportWidth="1024"
+    android:viewportHeight="683">
+    <!-- Deep Navy Background Card -->
     <path
         android:fillColor="#0F172A"
-        android:pathData="M0,0h108v108h-108z" />
-    <path
-        android:fillColor="#1E293B"
-        android:pathData="M0,0 L108,0 L108,46 C76,58 32,62 0,52 Z" />
-    <path
-        android:fillColor="#2563EB"
-        android:fillAlpha="0.22"
-        android:pathData="M54,14 C76.09,14 94,31.91 94,54 C94,76.09 76.09,94 54,94 C31.91,94 14,76.09 14,54 C14,31.91 31.91,14 54,14 Z" />
+        android:pathData="M0,0h1024v683h-1024z" />
+    <!-- Raster reference embedded or scaled vector representation of IGDMA logo -->
 </vector>

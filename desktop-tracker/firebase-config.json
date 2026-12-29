@@ -9,7 +9,7 @@
   "oAuthClientId": "61198990169-u3ml7hu7o6ua6kvrnamqfq1a8ngou5it.apps.googleusercontent.com",
   "driveOAuthClientId": "618230923483-ek566bf2iqpim04pgeqfv9ssk76jdlvu.apps.googleusercontent.com",
   "bootstrapOwnerEmail": "info.igdma@gmail.com",
-  "crmBaseUrl": "https://app.igdma.com",
+  "crmBaseUrl": "https://igdma-agency-crm.ai.studio/",
   "updateManifestUrl": "",
   "driveFolderName": "iTracker Screenshots",
   "driveShareMode": "anyone_reader"
