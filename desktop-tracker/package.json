@@ -1,7 +1,7 @@
 {
   "name": "itracker",
   "productName": "iTracker",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "iTracker — IGDMA Agency desktop time tracker with randomized screenshots, activity % tracking, active window logging, and idle auto-pause.",
   "main": "main.js",
   "author": "IGDMA Agency",

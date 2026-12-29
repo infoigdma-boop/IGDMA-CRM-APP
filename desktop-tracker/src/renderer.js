@@ -6,8 +6,6 @@ import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   sendEmailVerification,
-  signInWithCredential,
-  GoogleAuthProvider,
   signOut,
   updateProfile,
 } from 'firebase/auth';
@@ -1079,28 +1077,6 @@ function wireEvents() {
     } catch (err) {
       $('login-error').textContent = err.message;
       $('login-error').classList.remove('hidden');
-    }
-  });
-
-  $('google-login-btn').addEventListener('click', async () => {
-    const btn = $('google-login-btn');
-    const errEl = $('login-error');
-    errEl.classList.add('hidden');
-    btn.disabled = true;
-    btn.textContent = 'Waiting for browser sign-in...';
-    try {
-      const { idToken, accessToken, expiresIn } = await window.igdmaTracker.googleLoopback({ includeDrive: true });
-      if (accessToken) {
-        saveDriveToken(accessToken, expiresIn);
-      }
-      const credential = GoogleAuthProvider.credential(idToken);
-      await signInWithCredential(auth, credential);
-    } catch (err) {
-      errEl.textContent = `${err.message} (Tip: use Email & Password or click Set / reset password, then Connect Drive.)`;
-      errEl.classList.remove('hidden');
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Continue with Google (Browser)';
     }
   });
 
