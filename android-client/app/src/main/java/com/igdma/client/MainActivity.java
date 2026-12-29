@@ -61,7 +61,6 @@ import androidx.webkit.WebViewAssetLoader;
 
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
-import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
 
 import org.json.JSONObject;
 
@@ -577,14 +576,10 @@ public class MainActivity extends AppCompatActivity {
                         Credential credential = result.getCredential();
                         if (credential instanceof CustomCredential &&
                             GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
-                            try {
-                                GoogleIdTokenCredential tokenCred =
-                                    GoogleIdTokenCredential.createFrom(credential.getData());
-                                String idToken = tokenCred.getIdToken();
-                                dispatchGoogleAuthResult(idToken, null);
-                            } catch (GoogleIdTokenParsingException e) {
-                                dispatchGoogleAuthResult(null, "Invalid Google sign-in token received.");
-                            }
+                            GoogleIdTokenCredential tokenCred =
+                                GoogleIdTokenCredential.createFrom(credential.getData());
+                            String idToken = tokenCred.getIdToken();
+                            dispatchGoogleAuthResult(idToken, null);
                         } else {
                             dispatchGoogleAuthResult(null, "Unsupported Google sign-in response.");
                         }
