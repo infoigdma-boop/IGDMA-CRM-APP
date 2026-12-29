@@ -2,12 +2,15 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import {
   createUserWithEmailAndPassword,
   EmailAuthProvider,
+  GoogleAuthProvider,
   linkWithCredential,
   onAuthStateChanged,
+  reauthenticateWithCredential,
   reauthenticateWithPopup,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -20,12 +23,14 @@ import {
   auth,
   BOOTSTRAP_ADMIN_EMAIL,
   db,
+  GOOGLE_WEB_CLIENT_ID,
   googleProvider,
   handleFirestoreError,
   OperationType,
 } from '../config/firebase';
 import { clampStr, makeId, stripUndefined, writeAuditLog } from '../services/firestoreService';
 import { notifyActivity } from '../services/notificationService';
+import { isAndroidNativeShell, signInWithNativeGoogle } from '../utils/androidBridge';
 import type { CrmUser, UserRole } from '../types/crm';
 
 interface AuthContextValue {
@@ -424,7 +429,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setError(null);
     setProfileError(null);
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
+      const cred = isAndroidNativeShell()
+        ? await signInWithCredential(
+            auth,
+            GoogleAuthProvider.credential(await signInWithNativeGoogle(GOOGLE_WEB_CLIENT_ID)),
+          )
+        : await signInWithPopup(auth, googleProvider);
       setFirebaseUser(cred.user);
       if (cred.user.emailVerified) {
         await loadProfileForUser(cred.user);
@@ -432,7 +442,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           action: 'LOGIN',
           entityType: 'auth',
           entityId: cred.user.uid,
-          summary: `${cred.user.email || cred.user.uid} signed in via Google.`,
+          summary: `${cred.user.email || cred.user.uid} signed in via Google${isAndroidNativeShell() ? ' (iClient APK)' : ''}.`,
         });
       } else {
         setLoading(false);
@@ -578,7 +588,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ? String((err as { code?: unknown }).code || '')
           : '';
       if (code === 'auth/requires-recent-login') {
-        await reauthenticateWithPopup(user, googleProvider);
+        if (isAndroidNativeShell()) {
+          const idToken = await signInWithNativeGoogle(GOOGLE_WEB_CLIENT_ID);
+          await reauthenticateWithCredential(user, GoogleAuthProvider.credential(idToken));
+        } else {
+          await reauthenticateWithPopup(user, googleProvider);
+        }
         await applyPassword(user);
       } else {
         throw new Error(formatAuthError(err, 'Unable to update password.'));

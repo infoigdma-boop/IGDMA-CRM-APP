@@ -7,6 +7,7 @@ import { CLIENT_APK_ALLOWED_TABS, ICLIENT_APP_NAME, IS_CLIENT_APK } from './conf
 import { openSafeExternalUrl } from './utils/androidBridge';
 import { DEFAULT_LOGO_URL } from './types/crm';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { ClientUpdateBanner } from './components/ui/ClientUpdateBanner';
 import { AppShell, NAV_ITEMS } from './components/layout/AppShell';
 import { AuthPage } from './pages/AuthPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
@@ -402,7 +403,12 @@ export default function App() {
         <ToastProvider>
           <AuthProvider>
             <SiteConfigProvider>
-              <WorkspaceRouter />
+              <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+                {IS_CLIENT_APK && <ClientUpdateBanner currentVersion="1.1.0" />}
+                <div className="flex-1 flex flex-col">
+                  <WorkspaceRouter />
+                </div>
+              </div>
             </SiteConfigProvider>
           </AuthProvider>
         </ToastProvider>

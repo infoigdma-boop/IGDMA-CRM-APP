@@ -30,6 +30,14 @@ const firebaseOptions: FirebaseOptions = {
   messagingSenderId: envConfig.messagingSenderId,
 };
 
+export const GOOGLE_WEB_CLIENT_ID = (
+  import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
+  ('oAuthClientId' in envConfig && typeof envConfig.oAuthClientId === 'string'
+    ? envConfig.oAuthClientId
+    : '') ||
+  (typeof appletConfig.oAuthClientId === 'string' ? appletConfig.oAuthClientId : '')
+).trim();
+
 export const firebaseConfigMeta = {
   projectId: envConfig.projectId,
   firestoreDatabaseId: envConfig.firestoreDatabaseId,

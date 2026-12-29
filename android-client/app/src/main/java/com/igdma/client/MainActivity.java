@@ -12,6 +12,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.SystemClock;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
@@ -41,11 +42,28 @@ import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.CustomCredential;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.NoCredentialException;
 import androidx.webkit.WebViewAssetLoader;
+
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
+
+import org.json.JSONObject;
 
 import java.io.OutputStream;
 import java.net.URLDecoder;
@@ -59,6 +77,7 @@ public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private LinearLayout offlineOverlay;
     private ValueCallback<Uri[]> filePathCallback;
+    private CancellationSignal googleAuthCancellation;
     private byte[] pendingExportBytes;
     private long lastBackPressAt = 0L;
     private boolean mainFrameError = false;
@@ -520,6 +539,103 @@ public class MainActivity extends AppCompatActivity {
             if (url == null || url.trim().isEmpty()) return;
             runOnUiThread(() -> openExternalUri(Uri.parse(url.trim())));
         }
+
+        @JavascriptInterface
+        public void signInWithGoogle(String serverClientId) {
+            runOnUiThread(() -> startNativeGoogleSignIn(serverClientId));
+        }
+    }
+
+    private void startNativeGoogleSignIn(String serverClientId) {
+        if (serverClientId == null || serverClientId.trim().isEmpty()) {
+            dispatchGoogleAuthResult(null, "Google OAuth Web Client ID is missing.");
+            return;
+        }
+        if (googleAuthCancellation != null) {
+            googleAuthCancellation.cancel();
+        }
+        googleAuthCancellation = new CancellationSignal();
+
+        try {
+            GetSignInWithGoogleOption googleOption =
+                new GetSignInWithGoogleOption.Builder(serverClientId.trim())
+                    .build();
+            GetCredentialRequest request = new GetCredentialRequest.Builder()
+                .addCredentialOption(googleOption)
+                .build();
+
+            CredentialManager credentialManager = CredentialManager.create(MainActivity.this);
+            credentialManager.getCredentialAsync(
+                MainActivity.this,
+                request,
+                googleAuthCancellation,
+                ContextCompat.getMainExecutor(MainActivity.this),
+                new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                    @Override
+                    public void onResult(GetCredentialResponse result) {
+                        googleAuthCancellation = null;
+                        Credential credential = result.getCredential();
+                        if (credential instanceof CustomCredential &&
+                            GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
+                            try {
+                                GoogleIdTokenCredential tokenCred =
+                                    GoogleIdTokenCredential.createFrom(credential.getData());
+                                String idToken = tokenCred.getIdToken();
+                                dispatchGoogleAuthResult(idToken, null);
+                            } catch (GoogleIdTokenParsingException e) {
+                                dispatchGoogleAuthResult(null, "Invalid Google sign-in token received.");
+                            }
+                        } else {
+                            dispatchGoogleAuthResult(null, "Unsupported Google sign-in response.");
+                        }
+                    }
+
+                    @Override
+                    public void onError(@NonNull GetCredentialException e) {
+                        googleAuthCancellation = null;
+                        if (e instanceof GetCredentialCancellationException) {
+                            dispatchGoogleAuthResult(null, "Google sign-in was cancelled.");
+                            return;
+                        }
+                        String raw = e.getMessage() != null ? e.getMessage() : "";
+                        String lower = raw.toLowerCase();
+                        if (e instanceof NoCredentialException) {
+                            dispatchGoogleAuthResult(
+                                null,
+                                "No Google account available on this device or Android app SHA-1 is not registered in Firebase Console yet."
+                            );
+                        } else if (lower.contains("28444") || lower.contains("developer console") || lower.contains("reauth failed")) {
+                            dispatchGoogleAuthResult(
+                                null,
+                                "Register Android app package com.igdma.client and its signing SHA-1 in Firebase Console -> Project Settings to finish enabling Google Sign-In."
+                            );
+                        } else {
+                            dispatchGoogleAuthResult(
+                                null,
+                                raw.isEmpty() ? "Google sign-in failed on Android." : raw
+                            );
+                        }
+                    }
+                }
+            );
+        } catch (Exception e) {
+            googleAuthCancellation = null;
+            String msg = e.getMessage() != null && !e.getMessage().isEmpty()
+                ? e.getMessage()
+                : "Unable to open Google Sign-In sheet.";
+            dispatchGoogleAuthResult(null, msg);
+        }
+    }
+
+    private void dispatchGoogleAuthResult(@Nullable String idToken, @Nullable String errorMessage) {
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            String tokenArg = idToken != null ? JSONObject.quote(idToken) : "null";
+            String errorArg = errorMessage != null ? JSONObject.quote(errorMessage) : "null";
+            String script = "if(window.__iClientGoogleAuthCallback){window.__iClientGoogleAuthCallback("
+                + tokenArg + "," + errorArg + ");}";
+            webView.evaluateJavascript(script, null);
+        });
     }
 
     @Override
@@ -532,6 +648,10 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (googleAuthCancellation != null) {
+            googleAuthCancellation.cancel();
+            googleAuthCancellation = null;
+        }
         if (filePathCallback != null) {
             filePathCallback.onReceiveValue(null);
             filePathCallback = null;

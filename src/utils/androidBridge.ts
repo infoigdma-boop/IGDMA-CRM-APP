@@ -5,12 +5,14 @@ interface NativeIClientBridge {
   printDocument?: (title: string) => void;
   saveBase64File?: (filename: string, mimeType: string, base64Payload: string) => void;
   openExternalUrl?: (url: string) => void;
+  signInWithGoogle?: (serverClientId: string) => void;
 }
 
 declare global {
   interface Window {
     iClientAndroid?: NativeIClientBridge;
     __iClientBack?: () => 'handled' | 'pass';
+    __iClientGoogleAuthCallback?: (idToken: string | null, errorMsg: string | null) => void;
   }
 }
 
@@ -21,6 +23,51 @@ export function isAndroidNativeShell(): boolean {
 
 export function isClientApkRuntime(): boolean {
   return IS_CLIENT_APK || isAndroidNativeShell();
+}
+
+export function signInWithNativeGoogle(serverClientId: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined' || !window.iClientAndroid?.signInWithGoogle) {
+      reject(new Error('Native Android Google Sign-In bridge is unavailable.'));
+      return;
+    }
+    const cleanClientId = (serverClientId || '').trim();
+    if (!cleanClientId) {
+      reject(new Error('Google OAuth Web Client ID is missing in Firebase configuration.'));
+      return;
+    }
+
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.__iClientGoogleAuthCallback = undefined;
+      reject(new Error('Google sign-in timed out. Please try again.'));
+    }, 90000);
+
+    window.__iClientGoogleAuthCallback = (idToken, errorMsg) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.__iClientGoogleAuthCallback = undefined;
+      if (idToken && idToken.trim()) {
+        resolve(idToken.trim());
+      } else {
+        reject(new Error(errorMsg || 'Google sign-in did not complete.'));
+      }
+    };
+
+    try {
+      window.iClientAndroid.signInWithGoogle(cleanClientId);
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(timer);
+        window.__iClientGoogleAuthCallback = undefined;
+        reject(err instanceof Error ? err : new Error('Failed to launch Google Sign-In.'));
+      }
+    }
+  });
 }
 
 export function syncAndroidSystemBars(isDark: boolean): void {

@@ -165,8 +165,10 @@ export const AuthPage: React.FC = () => {
     try {
       await signInWithGoogle();
     } catch {
-      // Open sign-in modal so user sees any popup blocker / auth error clearly
-      setAuthModalOpen(true);
+      // On desktop web, open sign-in modal so user sees any popup blocker / auth error clearly
+      if (!IS_CLIENT_APK) {
+        setAuthModalOpen(true);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -386,6 +388,47 @@ export const AuthPage: React.FC = () => {
               </div>
             )}
 
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleGoogle()}
+              className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:scale-[0.99] text-slate-900 text-sm font-semibold flex items-center justify-center gap-2.5 shadow-2xs transition-all disabled:opacity-60"
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.08.73-2.47 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.13H1.03v3.14C3.04 21.14 7.21 24 12 24z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.03 14.02c-.25-.73-.39-1.51-.39-2.32s.14-1.59.39-2.32V6.24H1.03C.37 7.56 0 9.04 0 11.7c0 2.66.37 4.14 1.03 5.46l4-3.14z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.09 15.3 0 12 0 7.21 0 3.04 2.86 1.03 7.16l4 3.14c.98-2.94 3.73-5.55 6.97-5.55z"
+                />
+              </svg>
+              <span>
+                {submitting
+                  ? 'Connecting Google...'
+                  : mode === 'signin'
+                    ? 'Continue with Google'
+                    : 'Sign up with Google'}
+              </span>
+            </button>
+
+            <div className="relative flex items-center py-0.5">
+              <div className="flex-1 border-t border-slate-200" />
+              <span className="px-3 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                or with email
+              </span>
+              <div className="flex-1 border-t border-slate-200" />
+            </div>
+
             <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3.5">
               {mode === 'signup' && (
                 <div>
@@ -497,8 +540,9 @@ export const AuthPage: React.FC = () => {
             )}
 
             <p className="text-xs text-slate-500 leading-relaxed pt-3 border-t border-slate-100">
-              Used Google Sign-In on desktop before? Enter your client email above and tap{' '}
-              <strong className="font-semibold text-slate-700">Forgot or Set Password</strong> once to set your mobile password.
+              {mode === 'signin'
+                ? 'Sign in with your Google account or client email. New Google users automatically receive a Client Portal workspace.'
+                : 'Create your Client Portal account instantly with Google, or verify with email and password.'}
             </p>
           </section>
         </div>

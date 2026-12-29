@@ -69,20 +69,30 @@ jobs:
           fi
 
       - name: Prepare Android signing keystore
+        id: keystore
         run: |
           KS_PATH="android-client/app/release.keystore"
+          ALIAS="${{ secrets.ANDROID_KEY_ALIAS || 'igdmaClient' }}"
+          SPASS="${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'igdmaClient2026' }}"
+          KPASS="${{ secrets.ANDROID_KEY_PASSWORD || 'igdmaClient2026' }}"
           rm -f "$KS_PATH"
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
             echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$KS_PATH"
           else
             keytool -genkeypair -v \
               -keystore "$KS_PATH" \
-              -alias "${{ secrets.ANDROID_KEY_ALIAS || 'igdmaClient' }}" \
+              -alias "$ALIAS" \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'igdmaClient2026' }}" \
-              -keypass "${{ secrets.ANDROID_KEY_PASSWORD || 'igdmaClient2026' }}" \
+              -storepass "$SPASS" \
+              -keypass "$KPASS" \
               -dname "CN=iClient, O=IGDMA Agency, C=US"
           fi
+          SHA1=$(keytool -list -v -keystore "$KS_PATH" -alias "$ALIAS" -storepass "$SPASS" | awk '/SHA1:/ {print $2; exit}')
+          SHA256=$(keytool -list -v -keystore "$KS_PATH" -alias "$ALIAS" -storepass "$SPASS" | awk '/SHA256:/ {print $2; exit}')
+          echo "Signing SHA-1: $SHA1"
+          echo "Signing SHA-256: $SHA256"
+          echo "sha1=$SHA1" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
 
       - name: Build signed iClient Android APK
         working-directory: android-client
@@ -109,6 +119,11 @@ jobs:
         with:
           tag_name: client-apk-v${{ inputs.apk_version || '1.1.0' }}
           name: iClient Android v${{ inputs.apk_version || '1.1.0' }}
-          body: 'iClient Android Portal APK (Client-only login, 5-tab thumb navigation, Projects, Work Diary screenshots, Work Reports, Proposals, Invoices, and iChat).'
+          body: |
+            iClient Android Portal APK (Google Sign-In/Sign-Up, Email Auth, 5-tab thumb navigation, Projects, Work Diary screenshots, Work Reports, Proposals, Invoices, and iChat).
+
+            **Android Signing Certificate (for Firebase Console → Project Settings → Add Android app `com.igdma.client`)**
+            - SHA-1: `${{ steps.keystore.outputs.sha1 }}`
+            - SHA-256: `${{ steps.keystore.outputs.sha256 }}`
           make_latest: 'false'
           files: android-client/iClient-v*.apk
