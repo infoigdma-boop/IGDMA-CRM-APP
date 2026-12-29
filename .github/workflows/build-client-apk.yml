@@ -13,14 +13,14 @@ on:
   workflow_dispatch:
     inputs:
       apk_version:
-        description: 'iClient Android APK version name (e.g. 1.1.0)'
+        description: 'iClient Android APK version name (e.g. 1.1.1)'
         required: true
-        default: '1.1.0'
+        default: '1.1.1'
         type: string
       version_code:
         description: 'Android integer versionCode (increment for updates)'
         required: true
-        default: '2'
+        default: '3'
         type: string
 
 permissions:

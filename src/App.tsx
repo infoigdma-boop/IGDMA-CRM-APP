@@ -404,7 +404,7 @@ export default function App() {
           <AuthProvider>
             <SiteConfigProvider>
               <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-                {IS_CLIENT_APK && <ClientUpdateBanner currentVersion="1.1.0" />}
+                {IS_CLIENT_APK && <ClientUpdateBanner currentVersion="1.1.1" />}
                 <div className="flex-1 flex flex-col">
                   <WorkspaceRouter />
                 </div>
