@@ -1733,9 +1733,16 @@ export const FinancePage: React.FC = () => {
         {printInvoice && (
           <div className="print-invoice-surface space-y-6 p-2 text-slate-900 dark:text-slate-100">
             <div className="flex justify-between items-start border-b border-slate-200 dark:border-slate-800 pb-4">
-              <div>
-                <h3 className="font-display text-lg font-bold">IGDMA Agency</h3>
-                <p className="text-xs text-slate-500">International Growth &amp; Digital Marketing Agency</p>
+              <div className="flex items-center gap-3">
+                <img
+                  src="/assets/aistudio/Glossy-Multicolor-Ribbon-Logo-1024x683_a1a24a51.png"
+                  alt="IGDMA Agency"
+                  className="h-10 w-auto max-w-[60px] object-contain shrink-0"
+                />
+                <div>
+                  <h3 className="font-display text-lg font-bold">IGDMA Agency</h3>
+                  <p className="text-xs text-slate-500">International Growth &amp; Digital Marketing Agency</p>
+                </div>
               </div>
               <div className="text-right">
                 <p className="font-mono text-sm font-bold">{printInvoice.invoiceNumber}</p>

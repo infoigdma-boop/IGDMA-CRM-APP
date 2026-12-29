@@ -1266,12 +1266,14 @@ export const DEFAULT_PERMISSIONS: Partial<Record<AppTab, UserRole[]>> = {
   settings: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
 };
 
+export const DEFAULT_LOGO_URL = '/assets/aistudio/Glossy-Multicolor-Ribbon-Logo-1024x683_a1a24a51.png';
+
 export const DEFAULT_ADMIN_CMS: AdminCmsConfig = {
   branding: {
     wordmark: 'IGDMA',
     agencyName: 'IGDMA — International Growth & Digital Marketing Agency',
     tagline: 'Agency CRM & Client Workspace',
-    logoUrl: '',
+    logoUrl: DEFAULT_LOGO_URL,
     footerNote: '© IGDMA Workspace',
     accentPreset: 'cobalt',
   },

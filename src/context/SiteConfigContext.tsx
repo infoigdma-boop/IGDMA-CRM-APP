@@ -8,6 +8,7 @@ import {
   ALL_ROLES,
   DEFAULT_ADMIN_CMS,
   DEFAULT_DASHBOARD_WIDGETS,
+  DEFAULT_LOGO_URL,
   DEFAULT_MENU_ITEMS,
   DEFAULT_PERMISSIONS,
   DEFAULT_ROLE_CAPABILITIES,
@@ -56,6 +57,9 @@ function sanitizeSafeUrlOrTab(raw: string, fallback = 'dashboard'): string {
 function sanitizeImageUrl(raw: string): string {
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
+  if (trimmed.startsWith('/assets/') && !trimmed.includes('..')) {
+    return trimmed.slice(0, 500);
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:') return trimmed.slice(0, 500);
@@ -170,7 +174,7 @@ function mergeWithDefaults(raw: Partial<AdminCmsConfig> | undefined): AdminCmsCo
       wordmark: clampStr(raw.branding?.wordmark || DEFAULT_ADMIN_CMS.branding.wordmark, 40),
       agencyName: clampStr(raw.branding?.agencyName || DEFAULT_ADMIN_CMS.branding.agencyName, 140),
       tagline: clampStr(raw.branding?.tagline || DEFAULT_ADMIN_CMS.branding.tagline, 140),
-      logoUrl: sanitizeImageUrl(raw.branding?.logoUrl || ''),
+      logoUrl: sanitizeImageUrl(raw.branding?.logoUrl || '') || DEFAULT_LOGO_URL,
       footerNote: clampStr(raw.branding?.footerNote || DEFAULT_ADMIN_CMS.branding.footerNote, 140),
       accentPreset:
         accentCandidate && VALID_ACCENTS.has(accentCandidate)

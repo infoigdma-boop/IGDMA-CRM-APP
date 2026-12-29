@@ -1075,7 +1075,7 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
                         src={draft.branding.logoUrl}
                         alt="Logo preview"
                         onError={() => setLogoBroken(true)}
-                        className="w-8 h-8 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-white"
+                        className="h-9 w-auto max-w-[54px] object-contain shrink-0"
                       />
                     ) : (
                       <div

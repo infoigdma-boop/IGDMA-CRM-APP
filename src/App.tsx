@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { SiteConfigProvider, useSiteConfig } from './context/SiteConfigContext';
 import { ToastProvider } from './components/ui/Toast';
+import { DEFAULT_LOGO_URL } from './types/crm';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { AppShell, NAV_ITEMS } from './components/layout/AppShell';
 import { AuthPage } from './pages/AuthPage';
@@ -96,8 +97,13 @@ const WorkspaceRouter: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-3">
-        <div className="w-8 h-8 border-2 border-slate-300 dark:border-slate-700 border-t-blue-600 rounded-full animate-spin" />
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-4">
+        <img
+          src={DEFAULT_LOGO_URL}
+          alt="IGDMA"
+          className="h-14 w-auto max-w-[84px] object-contain"
+        />
+        <div className="w-7 h-7 border-2 border-slate-300 dark:border-slate-700 border-t-blue-600 rounded-full animate-spin" />
         <p className="text-xs text-slate-500 dark:text-slate-400">Loading workspace...</p>
       </div>
     );
@@ -115,6 +121,11 @@ const WorkspaceRouter: React.FC = () => {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
         <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center shadow-sm">
+          <img
+            src={DEFAULT_LOGO_URL}
+            alt="IGDMA"
+            className="h-11 w-auto max-w-[66px] object-contain mx-auto mb-3"
+          />
           <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
             Could not open your workspace
           </h2>

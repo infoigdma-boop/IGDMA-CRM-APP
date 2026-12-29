@@ -340,18 +340,18 @@ export const AppShell: React.FC<AppShellProps> = ({
         }`}
       >
         <div className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-          {!collapsed && (
+          {!collapsed ? (
             <button
               type="button"
               onClick={() => onNavigate('dashboard')}
-              className="flex items-center gap-2 min-w-0 text-left"
+              className="flex items-center gap-2.5 min-w-0 text-left"
             >
               {showLogoImg ? (
                 <img
                   src={config.branding.logoUrl}
                   alt={wordmark}
                   onError={() => setLogoBroken(true)}
-                  className="w-7 h-7 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                  className="h-8 w-auto max-w-[44px] object-contain shrink-0"
                 />
               ) : (
                 <span className="w-7 h-7 rounded-lg bg-accent text-white font-display font-bold text-[11px] flex items-center justify-center shrink-0">
@@ -362,6 +362,22 @@ export const AppShell: React.FC<AppShellProps> = ({
                 {wordmark}
               </span>
             </button>
+          ) : (
+            showLogoImg && (
+              <button
+                type="button"
+                onClick={() => onNavigate('dashboard')}
+                className="mx-auto flex items-center justify-center"
+                title={wordmark}
+              >
+                <img
+                  src={config.branding.logoUrl}
+                  alt={wordmark}
+                  onError={() => setLogoBroken(true)}
+                  className="h-7 w-auto max-w-[38px] object-contain shrink-0"
+                />
+              </button>
+            )
           )}
           <button
             type="button"
@@ -465,7 +481,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     src={config.branding.logoUrl}
                     alt={wordmark}
                     onError={() => setLogoBroken(true)}
-                    className="w-7 h-7 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                    className="h-8 w-auto max-w-[44px] object-contain shrink-0"
                   />
                 ) : (
                   <span className="w-7 h-7 rounded-lg bg-accent text-white font-display font-bold text-[11px] flex items-center justify-center shrink-0">

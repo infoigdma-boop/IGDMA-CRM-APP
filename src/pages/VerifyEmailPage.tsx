@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { LogOut, MailCheck, RefreshCw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/ui/Toast';
+import { DEFAULT_LOGO_URL } from '../types/crm';
 
 export const VerifyEmailPage: React.FC = () => {
   const { firebaseUser, resendVerificationEmail, refreshVerificationStatus, signOut } = useAuth();
@@ -35,8 +36,13 @@ export const VerifyEmailPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
       <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 text-center">
-        <div className="w-12 h-12 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto mb-4">
-          <MailCheck className="w-6 h-6" />
+        <img
+          src={DEFAULT_LOGO_URL}
+          alt="IGDMA"
+          className="h-12 w-auto max-w-[72px] object-contain mx-auto mb-3"
+        />
+        <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto mb-4">
+          <MailCheck className="w-5 h-5" />
         </div>
         <h1 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
           Verify your email address

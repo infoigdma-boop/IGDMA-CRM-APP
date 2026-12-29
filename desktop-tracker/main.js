@@ -26,8 +26,19 @@ function getQueueDir() {
   return dir;
 }
 
-// Create a crisp 32x32 cobalt IGDMA tray icon programmatically (no external .ico asset dependency)
+// Use bundled agency logo for window & system tray (falls back to generated cobalt icon if missing)
 function createTrayIcon() {
+  try {
+    const logoPath = path.join(__dirname, 'renderer', 'logo.png');
+    if (fs.existsSync(logoPath)) {
+      const img = nativeImage.createFromPath(logoPath);
+      if (!img.isEmpty()) {
+        return img.resize({ width: 32, height: 32, quality: 'best' });
+      }
+    }
+  } catch {
+    // Fallback below
+  }
   const size = 32;
   const buf = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y++) {

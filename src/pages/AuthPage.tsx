@@ -23,7 +23,7 @@ import { db } from '../config/firebase';
 import { useAuth } from '../context/AuthContext';
 import { clampStr, makeId } from '../services/firestoreService';
 import { getCategoryVisual } from '../config/serviceMarketplace';
-import type { CrmService } from '../types/crm';
+import { DEFAULT_LOGO_URL, type CrmService } from '../types/crm';
 
 export const PENDING_SERVICE_STORAGE_KEY = 'igdma_pending_service_id';
 
@@ -256,9 +256,11 @@ export const AuthPage: React.FC = () => {
       <header className="sticky top-0 z-40 h-16 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 safe-top">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-lg bg-blue-600 text-white font-display font-bold text-xs flex items-center justify-center shrink-0">
-              IG
-            </span>
+            <img
+              src={DEFAULT_LOGO_URL}
+              alt="IGDMA"
+              className="h-9 w-auto max-w-[54px] object-contain shrink-0"
+            />
             <div className="min-w-0 leading-tight">
               <p className="font-display font-bold text-sm sm:text-base tracking-tight truncate">
                 IGDMA
@@ -808,7 +810,14 @@ export const AuthPage: React.FC = () => {
       {/* Footer */}
       <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-          <p>© {new Date().getFullYear()} IGDMA — International Growth &amp; Digital Marketing Agency</p>
+          <div className="flex items-center gap-2.5">
+            <img
+              src={DEFAULT_LOGO_URL}
+              alt="IGDMA"
+              className="h-6 w-auto max-w-[36px] object-contain shrink-0"
+            />
+            <p>© {new Date().getFullYear()} IGDMA — International Growth &amp; Digital Marketing Agency</p>
+          </div>
           <div className="flex items-center gap-4">
             <button type="button" onClick={() => scrollToSection('audit')} className="hover:text-slate-900 dark:hover:text-slate-100">
               Free Website Audit
@@ -842,9 +851,16 @@ export const AuthPage: React.FC = () => {
               <X className="w-4 h-4" />
             </button>
 
-            <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
-              Sign in to IGDMA Workspace
-            </h2>
+            <div className="flex items-center gap-3 mb-2">
+              <img
+                src={DEFAULT_LOGO_URL}
+                alt="IGDMA"
+                className="h-9 w-auto max-w-[54px] object-contain shrink-0"
+              />
+              <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
+                Sign in to IGDMA Workspace
+              </h2>
+            </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               {authContextService
                 ? `Continue with Google to view details and kick off "${authContextService}".`
