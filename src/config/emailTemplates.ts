@@ -63,8 +63,8 @@ export const DEFAULT_TEMPLATE_VARS: EmailTemplateVars = {
   project_name: 'Q1 Growth Campaign',
   amount: '$2,400.00',
   due_date: 'Jan 15, 2027',
-  cta_label: 'Open Client Portal',
-  cta_url: 'https://igdma.com',
+  cta_label: 'Sign In to Workspace',
+  cta_url: 'https://igdma-agency-crm.ai.studio/',
 };
 
 function escapeHtml(value: string): string {

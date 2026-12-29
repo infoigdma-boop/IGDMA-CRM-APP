@@ -364,6 +364,18 @@ export const FinancePage: React.FC = () => {
         entityId: id,
         summary: `Logged expense ${expForm.vendor} (${expForm.currency} ${expForm.amount})`,
       });
+      void notifyActivity({
+        eventType: 'payment_recorded',
+        category: 'finance',
+        title: `Expense logged: ${expensePayload.vendor}`,
+        body: `${profile.displayName} recorded ${formatMoney(amount, expForm.currency)} (${expensePayload.category}) to ${expensePayload.vendor}.`,
+        linkTab: 'finance',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        notifyAgencyLeadership: true,
+        amountLabel: `${expForm.currency} ${amount.toFixed(2)}`,
+        dueDate: expForm.date,
+      });
       setExpModal(false);
       showToast('Expense recorded', 'success');
       await loadData();

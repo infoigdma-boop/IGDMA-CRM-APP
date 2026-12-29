@@ -536,20 +536,51 @@ async function bootstrap() {
     'settings',
   ]);
 
-  function buildWorkspaceCtaUrl(rawTab: unknown): string {
-    const linkTab = sanitizeHeaderText(rawTab || 'dashboard', 30);
-    const tabSlug = ALLOWED_CTA_TABS.has(linkTab) ? linkTab : 'dashboard';
-    const appOrigin = sanitizeHeaderText(process.env.APP_URL || '', 300);
-    if (!appOrigin) return '';
+  const DEFAULT_WORKSPACE_URL = 'https://igdma-agency-crm.ai.studio';
+
+  function resolveWorkspaceOrigin(): string {
+    const candidate = sanitizeHeaderText(
+      process.env.PUBLIC_APP_URL || DEFAULT_WORKSPACE_URL,
+      300,
+    );
     try {
-      const parsed = new URL(appOrigin);
+      const parsed = new URL(candidate);
       if (parsed.protocol === 'https:') {
-        return `${parsed.origin}/#/${tabSlug}`;
+        return parsed.origin;
       }
     } catch {
-      return '';
+      // Fall back to canonical production login URL
     }
-    return '';
+    return DEFAULT_WORKSPACE_URL;
+  }
+
+  function buildWorkspaceCtaUrl(rawTab: unknown): string {
+    const origin = resolveWorkspaceOrigin();
+    const linkTab = sanitizeHeaderText(rawTab || 'dashboard', 30);
+    const tabSlug = ALLOWED_CTA_TABS.has(linkTab) ? linkTab : 'dashboard';
+    if (tabSlug === 'dashboard') {
+      return `${origin}/`;
+    }
+    return `${origin}/#/${tabSlug}`;
+  }
+
+  function formatSummaryHtml(summary: string): string {
+    const blocks = String(summary || '')
+      .replace(/\r\n/g, '\n')
+      .split(/\n{2,}/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    if (blocks.length === 0) return '';
+    return blocks
+      .map((block, idx) => {
+        const mb = idx === blocks.length - 1 ? '0' : '12px';
+        const lines = block
+          .split('\n')
+          .map((line) => escapeHtml(line))
+          .join('<br/>');
+        return `<p style="margin:0 0 ${mb};">${lines}</p>`;
+      })
+      .join('');
   }
 
   function checkNotifRateLimit(uid: string): boolean {
@@ -574,6 +605,9 @@ async function bootstrap() {
     actorName: string;
     details: { label: string; value: string }[];
     ctaUrl?: string;
+    ctaLabel?: string;
+    showDirectLoginUrl?: boolean;
+    footerNote?: string;
   }): string {
     const detailRows = opts.details
       .filter((d) => d.value.trim())
@@ -586,16 +620,27 @@ async function bootstrap() {
       )
       .join('');
 
+    const ctaText = opts.ctaLabel || 'Open Workspace';
+    const loginUrlNote =
+      opts.showDirectLoginUrl && opts.ctaUrl
+        ? `<p style="margin:12px 0 0;font-size:12px;line-height:1.5;color:#64748b;">Direct login link: <a href="${escapeHtml(opts.ctaUrl)}" target="_blank" rel="noopener noreferrer" style="color:${opts.accentHex};text-decoration:underline;word-break:break-all;">${escapeHtml(opts.ctaUrl)}</a></p>`
+        : '';
+
     const ctaHtml = opts.ctaUrl
       ? `<tr>
           <td style="padding:6px 28px 26px;">
             <a href="${escapeHtml(opts.ctaUrl)}" target="_blank" rel="noopener noreferrer"
-               style="display:inline-block;padding:11px 22px;background:${opts.accentHex};color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;border-radius:8px;">
-              Open Workspace
+               style="display:inline-block;padding:12px 24px;background:${opts.accentHex};color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;border-radius:8px;">
+              ${escapeHtml(ctaText)}
             </a>
+            ${loginUrlNote}
           </td>
         </tr>`
       : '';
+
+    const footerLine =
+      opts.footerNote ||
+      `Activity notification triggered by ${opts.actorName} · ${opts.agencyName}`;
 
     return `<!doctype html>
 <html lang="en">
@@ -625,15 +670,15 @@ async function bootstrap() {
             </td>
           </tr>
           <tr>
-            <td style="padding:4px 28px 18px;font-size:14px;line-height:1.6;color:#334155;">
-              <p style="margin:0;">${escapeHtml(opts.summary)}</p>
+            <td style="padding:4px 28px 18px;font-size:14px;line-height:1.65;color:#334155;">
+              ${formatSummaryHtml(opts.summary)}
               ${detailRows ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:18px 0 0;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">${detailRows}</table>` : ''}
             </td>
           </tr>
           ${ctaHtml}
           <tr>
             <td style="padding:14px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.5;color:#64748b;">
-              Activity alert triggered by ${escapeHtml(opts.actorName)} · ${escapeHtml(opts.agencyName)} Notification Center
+              ${escapeHtml(footerLine)}
             </td>
           </tr>
         </table>
@@ -664,6 +709,7 @@ async function bootstrap() {
 
     const body = (req.body ?? {}) as {
       eventType?: unknown;
+      priority?: unknown;
       title?: unknown;
       summary?: unknown;
       actorName?: unknown;
@@ -678,8 +724,12 @@ async function bootstrap() {
 
     const eventKey = sanitizeHeaderText(body.eventType || 'task_created', 40);
     const meta = ALLOWED_EVENT_LABELS[eventKey] || { badge: 'Activity Alert', accent: '#2563eb' };
+    const priority = sanitizeHeaderText(body.priority || 'normal', 20);
+    const badgeText = priority === 'urgent' ? `URGENT · ${meta.badge}` : meta.badge;
+    const accentHex = priority === 'urgent' ? '#dc2626' : meta.accent;
+
     const title = sanitizeHeaderText(body.title, 140);
-    const summary = String(body.summary ?? '').trim().slice(0, 1200);
+    const summary = String(body.summary ?? '').trim().slice(0, 1400);
     if (!title || !summary) {
       res.status(400).json({ ok: false, error: 'Notification title and summary are required.' });
       return;
@@ -714,27 +764,34 @@ async function bootstrap() {
     }
 
     const ctaUrl = buildWorkspaceCtaUrl(body.linkTab);
+    const loginUrl = buildWorkspaceCtaUrl('dashboard');
 
     const details = [
       { label: 'Triggered By', value: actorName },
       { label: 'Client Account', value: sanitizeHeaderText(body.clientName || '', 120) },
-      { label: 'Project', value: sanitizeHeaderText(body.projectName || '', 140) },
+      { label: 'Project / Service', value: sanitizeHeaderText(body.projectName || '', 140) },
       { label: 'Amount', value: sanitizeHeaderText(body.amountLabel || '', 60) },
       { label: 'Target Date', value: sanitizeHeaderText(body.dueDate || '', 40) },
     ];
 
-    const subject = sanitizeHeaderText(`[${meta.badge}] ${title}`, 160);
+    const subject = sanitizeHeaderText(`[${badgeText}] ${title}`, 160);
     const html = buildNotificationEmailHtml({
       agencyName: settings.fromName,
-      badge: meta.badge,
-      accentHex: meta.accent,
+      badge: badgeText,
+      accentHex,
       title,
       summary,
       actorName,
       details,
-      ctaUrl: ctaUrl || undefined,
+      ctaUrl,
+      ctaLabel: 'Open in Workspace →',
+      footerNote: `Automated activity notification · ${settings.fromName} (${loginUrl})`,
     });
-    const text = `${meta.badge}: ${title}\n\n${summary}\n\nTriggered by: ${actorName}${ctaUrl ? `\nOpen workspace: ${ctaUrl}` : ''}`;
+    const detailLines = details
+      .filter((d) => d.value.trim())
+      .map((d) => `${d.label}: ${d.value}`)
+      .join('\n');
+    const text = `${badgeText}: ${title}\n\n${summary}\n\n${detailLines}\n\nOpen workspace: ${ctaUrl}\nLogin portal: ${loginUrl}`;
 
     try {
       const transporter = createTransporter(settings);
@@ -752,7 +809,7 @@ async function bootstrap() {
     }
   });
 
-  // Branded invitation email when Owner/Admin pre-assigns a user role by email
+  // Branded Welcome & Login email when Owner/Admin adds or invites a user by email
   app.post('/api/notifications/invite', requireAdmin, async (req, res) => {
     const caller = res.locals.caller as VerifiedCaller;
     if (!checkRateLimit(caller.uid)) {
@@ -772,6 +829,7 @@ async function bootstrap() {
       clientNames?: unknown;
       inviterName?: unknown;
       personalNote?: unknown;
+      recipientName?: unknown;
     };
     const email = sanitizeHeaderText(body.email, 200).toLowerCase();
     if (!isValidEmail(email)) {
@@ -783,6 +841,7 @@ async function bootstrap() {
     const roleRaw = sanitizeHeaderText(body.role || 'Client', 40);
     const role = validRoles.has(roleRaw) ? roleRaw : 'Client';
     const inviterName = sanitizeHeaderText(body.inviterName || caller.email, 100);
+    const recipientName = sanitizeHeaderText(body.recipientName || '', 100);
     const personalNote = String(body.personalNote ?? '').trim().slice(0, 600);
     const clientList = Array.isArray(body.clientNames)
       ? body.clientNames
@@ -791,34 +850,58 @@ async function bootstrap() {
           .filter(Boolean)
       : [];
 
-    const ctaUrl = buildWorkspaceCtaUrl('dashboard');
+    const loginUrl = buildWorkspaceCtaUrl('dashboard');
+    const greeting = recipientName ? `Hello ${recipientName},` : 'Hello,';
+    const roleSummary =
+      role === 'Client'
+        ? 'You now have access to your Client Workspace to place service orders, create projects, review deliverables, message our team in iChat, and track invoices.'
+        : `You have been provisioned with the ${role} role inside ${settings.fromName}, giving you access to manage assigned projects, tasks, client updates, and team collaboration.`;
+
     const summaryParts = [
-      `You have been invited by ${inviterName} to join ${settings.fromName} with the ${role} role.`,
-      personalNote ? `Note from ${inviterName}: "${personalNote}"` : '',
-      'Sign in using this exact email address (Google Sign-In or verified email) to unlock your workspace immediately.',
+      `${greeting}\nWelcome to ${settings.fromName}! ${inviterName} has added your account (${email}) with the ${role} role.`,
+      roleSummary,
+      personalNote ? `Personal note from ${inviterName}: "${personalNote}"` : '',
+      `How to sign in:\n1. Open the login portal: ${loginUrl}\n2. Sign in with Google or create your password account using this exact email address (${email}).\n3. Your ${role} permissions and workspace access unlock automatically upon verification.`,
     ].filter(Boolean);
 
     const summary = summaryParts.join('\n\n');
     const details = [
-      { label: 'Invited Email', value: email },
+      { label: 'Login URL', value: loginUrl },
+      { label: 'Account Email', value: email },
       { label: 'Assigned Role', value: role },
-      { label: 'Linked Workspaces', value: clientList.length > 0 ? clientList.join(', ') : role === 'Client' ? 'Self-service ready' : 'Agency Workspace' },
-      { label: 'Invited By', value: inviterName },
+      {
+        label: 'Workspace Access',
+        value:
+          clientList.length > 0
+            ? clientList.join(', ')
+            : role === 'Client'
+            ? 'Client Portal Ready'
+            : 'Agency Workspace',
+      },
+      { label: 'Added By', value: inviterName },
     ];
 
-    const title = `You're invited to ${settings.fromName}`;
-    const subject = sanitizeHeaderText(`[Workspace Invite] Join ${settings.fromName} as ${role}`, 160);
+    const title = `Welcome to ${settings.fromName}`;
+    const subject = sanitizeHeaderText(
+      `Welcome to ${settings.fromName} — Sign In to Your ${role} Account`,
+      160,
+    );
     const html = buildNotificationEmailHtml({
       agencyName: settings.fromName,
-      badge: 'Workspace Invite',
-      accentHex: '#4f46e5',
+      badge: 'Welcome & Login',
+      accentHex: '#2563eb',
       title,
       summary,
       actorName: inviterName,
       details,
-      ctaUrl: ctaUrl || undefined,
+      ctaUrl: loginUrl,
+      ctaLabel: 'Sign In to Workspace →',
+      showDirectLoginUrl: true,
+      footerNote: `Invited by ${inviterName} · ${settings.fromName} · Reply directly to this email if you need onboarding assistance.`,
     });
-    const text = `${title}\n\n${summary}\n\nRole: ${role}${clientList.length > 0 ? `\nWorkspaces: ${clientList.join(', ')}` : ''}${ctaUrl ? `\nOpen workspace: ${ctaUrl}` : ''}`;
+    const text = `${title}\n\n${summary}\n\nLogin URL: ${loginUrl}\nEmail: ${email}\nRole: ${role}${
+      clientList.length > 0 ? `\nWorkspace Access: ${clientList.join(', ')}` : ''
+    }`;
 
     try {
       const transporter = createTransporter(settings);
@@ -830,7 +913,7 @@ async function bootstrap() {
         text,
         html,
       });
-      res.json({ ok: true, messageId: info.messageId, count: 1 });
+      res.json({ ok: true, messageId: info.messageId, count: 1, loginUrl });
     } catch (err) {
       res.status(502).json({ ok: false, error: formatSmtpError(err, settings.host) });
     }
@@ -896,6 +979,7 @@ async function bootstrap() {
 
     const senderName = sanitizeHeaderText(body.senderName || caller.email, 100);
     const ctaUrl = buildWorkspaceCtaUrl(body.linkTab || 'notifications');
+    const loginUrl = buildWorkspaceCtaUrl('dashboard');
     const details = [
       { label: 'Sent By', value: senderName },
       { label: 'Audience', value: targetRoles.length > 0 ? targetRoles.join(', ') : 'Selected Members' },
@@ -910,9 +994,11 @@ async function bootstrap() {
       summary: message,
       actorName: senderName,
       details,
-      ctaUrl: ctaUrl || undefined,
+      ctaUrl,
+      ctaLabel: 'View in Workspace →',
+      footerNote: `Announcement from ${senderName} · ${settings.fromName} (${loginUrl})`,
     });
-    const text = `${toneMeta.badge}: ${title}\n\n${message}\n\nSent by: ${senderName}${ctaUrl ? `\nOpen workspace: ${ctaUrl}` : ''}`;
+    const text = `${toneMeta.badge}: ${title}\n\n${message}\n\nSent by: ${senderName}\nOpen workspace: ${ctaUrl}\nLogin portal: ${loginUrl}`;
 
     try {
       const transporter = createTransporter(settings);

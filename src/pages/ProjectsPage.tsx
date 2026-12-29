@@ -184,6 +184,23 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
             dueDate: form.dueDate,
             budgetUsd: nextBudget,
           });
+          if (form.status !== editing.status) {
+            void notifyActivity({
+              eventType: 'project_created',
+              category: 'project',
+              priority: form.status === 'Completed' ? 'important' : 'normal',
+              title: `Project ${form.status}: ${clampStr(form.name, 90)}`,
+              body: `${profile.displayName} updated "${clampStr(form.name, 120)}" status from ${editing.status} to ${form.status}.`,
+              linkTab: 'projects',
+              actorUid: profile.uid,
+              actorName: profile.displayName,
+              notifyAgencyLeadership: true,
+              recipientEmails: targetClient?.primaryEmail ? [targetClient.primaryEmail] : undefined,
+              clientName: targetClient?.name,
+              projectName: form.name,
+              dueDate: form.dueDate,
+            });
+          }
           showToast('Project updated', 'success');
         } else if (isStaff && canManageAllProjects) {
           const majorChanges: Record<string, unknown> = {};
@@ -220,6 +237,22 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
 
           if (Object.keys(minorPatch).length > 0) {
             await updateDocumentFields('crm_projects', editing.id, minorPatch);
+            if (minorPatch.status) {
+              void notifyActivity({
+                eventType: 'project_created',
+                category: 'project',
+                title: `Project ${String(minorPatch.status)}: ${editing.name}`,
+                body: `${profile.displayName} moved "${editing.name}" from ${editing.status} to ${String(minorPatch.status)}.`,
+                linkTab: 'projects',
+                actorUid: profile.uid,
+                actorName: profile.displayName,
+                notifyAgencyLeadership: true,
+                recipientEmails: targetClient?.primaryEmail ? [targetClient.primaryEmail] : undefined,
+                clientName: targetClient?.name,
+                projectName: editing.name,
+                dueDate: form.dueDate,
+              });
+            }
           }
 
           if (Object.keys(majorChanges).length > 0) {

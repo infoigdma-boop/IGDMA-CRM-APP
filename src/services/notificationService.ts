@@ -279,6 +279,7 @@ export async function notifyActivity(params: NotifyActivityParams): Promise<void
       },
       body: JSON.stringify({
         eventType: params.eventType,
+        priority: params.priority || 'normal',
         title: params.title,
         summary: params.body,
         actorName: params.actorName,
@@ -299,12 +300,14 @@ export interface SendInviteEmailResult {
   ok: boolean;
   skipped?: boolean;
   reason?: string;
+  loginUrl?: string;
   error?: string;
 }
 
 export async function sendUserInvitationEmail(params: {
   email: string;
   role: UserRole;
+  recipientName?: string;
   clientNames?: string[];
   inviterName: string;
   personalNote?: string;
@@ -322,6 +325,7 @@ export async function sendUserInvitationEmail(params: {
       body: JSON.stringify({
         email: params.email.trim().toLowerCase(),
         role: params.role,
+        recipientName: params.recipientName || '',
         clientNames: params.clientNames || [],
         inviterName: params.inviterName,
         personalNote: params.personalNote || '',
@@ -331,6 +335,7 @@ export async function sendUserInvitationEmail(params: {
       ok?: boolean;
       skipped?: boolean;
       reason?: string;
+      loginUrl?: string;
       error?: string;
     };
     if (!res.ok || !data.ok) {
@@ -340,6 +345,7 @@ export async function sendUserInvitationEmail(params: {
       ok: true,
       skipped: data.skipped,
       reason: data.reason,
+      loginUrl: data.loginUrl,
     };
   } catch (err) {
     return {

@@ -24,7 +24,7 @@ import {
 } from '../services/firestoreService';
 import { createChatRoom } from '../services/ichatService';
 import { submitApprovalRequest } from '../services/approvalService';
-import { notifyActivity } from '../services/notificationService';
+import { notifyActivity, sendUserInvitationEmail } from '../services/notificationService';
 import { ClientDetailDrawer } from '../components/clients/ClientDetailDrawer';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { KpiCard } from '../components/ui/KpiCard';
@@ -95,6 +95,7 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
     status: 'Onboarding' as ClientStatus,
     totalRetainerUsd: '2500',
     createRoom: true,
+    sendWelcomeInvite: true,
   });
 
   const [onboardingClient, setOnboardingClient] = useState<CrmClient | null>(null);
@@ -214,6 +215,7 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
       status: row.status,
       totalRetainerUsd: String(row.totalRetainerUsd),
       createRoom: false,
+      sendWelcomeInvite: false,
     });
     setModalOpen(true);
   };
@@ -234,13 +236,36 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
 
   const toggleStep = async (step: CrmOnboarding) => {
     try {
+      const nextCompleted = !step.completed;
       await updateDocumentFields('crm_onboarding', step.id, {
-        completed: !step.completed,
+        completed: nextCompleted,
         updatedAt: serverTimestamp(),
       });
-      setChecklist((prev) =>
-        prev.map((s) => (s.id === step.id ? { ...s, completed: !s.completed } : s)),
+      const updatedList = checklist.map((s) =>
+        s.id === step.id ? { ...s, completed: nextCompleted } : s,
       );
+      setChecklist(updatedList);
+      if (
+        profile &&
+        onboardingClient &&
+        nextCompleted &&
+        updatedList.length > 0 &&
+        updatedList.every((s) => s.completed)
+      ) {
+        void notifyActivity({
+          eventType: 'project_created',
+          category: 'team',
+          priority: 'important',
+          title: `Onboarding completed: ${onboardingClient.name}`,
+          body: `All ${updatedList.length} onboarding milestones for ${onboardingClient.name} are now complete.`,
+          linkTab: 'clients',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          notifyAgencyLeadership: true,
+          recipientEmails: onboardingClient.primaryEmail ? [onboardingClient.primaryEmail] : undefined,
+          clientName: onboardingClient.name,
+        });
+      }
     } catch (err) {
       showToast('Update failed', 'error', err instanceof Error ? err.message : undefined);
     }
@@ -305,6 +330,7 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
         actorUid: profile.uid,
         actorName: profile.displayName,
         notifyAgencyLeadership: true,
+        recipientEmails: client.primaryEmail ? [client.primaryEmail] : undefined,
         clientName: client.name,
       });
       showToast(`${client.name} marked ${nextStatus}`, 'success');
@@ -424,6 +450,31 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
           entityId: id,
           summary: `Onboarded client ${form.name}`,
         });
+
+        let welcomeNote = form.createRoom ? 'Private client iChat room created.' : '';
+        const emailLower = form.primaryEmail.trim().toLowerCase();
+        if (isOwnerOrAdmin && form.sendWelcomeInvite && emailLower.includes('@')) {
+          await createDocumentWithId('email_roles', emailLower, {
+            email: emailLower,
+            role: 'Client',
+            clientIds: [id],
+            assignedBy: profile.uid,
+            updatedAt: serverTimestamp(),
+          });
+          const mailRes = await sendUserInvitationEmail({
+            email: emailLower,
+            role: 'Client',
+            recipientName: form.name,
+            clientNames: [form.name],
+            inviterName: profile.displayName || profile.email,
+          });
+          if (mailRes.ok && !mailRes.skipped) {
+            welcomeNote = `Welcome & login email sent to ${emailLower}.`;
+          } else if (mailRes.skipped) {
+            welcomeNote = `Client login pre-linked (SMTP not configured).`;
+          }
+        }
+
         void notifyActivity({
           eventType: 'user_invited',
           category: 'team',
@@ -439,7 +490,7 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
         showToast(
           'Client created',
           'success',
-          form.createRoom ? 'Private client iChat room created.' : undefined,
+          welcomeNote || undefined,
         );
       }
       setModalOpen(false);
@@ -827,6 +878,7 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
                 status: 'Onboarding',
                 totalRetainerUsd: '2500',
                 createRoom: true,
+                sendWelcomeInvite: true,
               });
               setModalOpen(true);
             }}
@@ -983,15 +1035,28 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
             />
           </div>
           {!editing && (
-            <label className="sm:col-span-2 flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-              <input
-                type="checkbox"
-                checked={form.createRoom}
-                onChange={(e) => setForm({ ...form, createRoom: e.target.checked })}
-                className="rounded border-slate-300"
-              />
-              Automatically create a private iChat client room
-            </label>
+            <div className="sm:col-span-2 space-y-2 pt-1">
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.createRoom}
+                  onChange={(e) => setForm({ ...form, createRoom: e.target.checked })}
+                  className="rounded border-slate-300"
+                />
+                Automatically create a private iChat client room
+              </label>
+              {isOwnerOrAdmin && (
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.sendWelcomeInvite}
+                    onChange={(e) => setForm({ ...form, sendWelcomeInvite: e.target.checked })}
+                    className="rounded border-slate-300"
+                  />
+                  Pre-link Client email &amp; send Welcome Gmail (https://igdma-agency-crm.ai.studio/)
+                </label>
+              )}
+            </div>
           )}
         </form>
       </Modal>

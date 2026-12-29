@@ -213,6 +213,42 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
         entityId: order.id,
         summary: summaryText,
       });
+      if (typeof patch.status === 'string' && patch.status !== order.status) {
+        void notifyActivity({
+          eventType: 'order_updated',
+          category: 'order',
+          priority: patch.status === 'Cancelled' ? 'urgent' : 'important',
+          title: `Order ${order.orderNumber}: ${patch.status}`,
+          body: `${profile.displayName} updated order ${order.orderNumber} ("${order.serviceName}") from ${order.status} to ${patch.status}.`,
+          linkTab: 'orders',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          recipientUids: [order.orderedByUid],
+          recipientEmails: [order.orderedByEmail],
+          clientName: clientMap.get(order.clientId)?.name,
+          projectName: order.serviceName,
+          dueDate: order.dueDate,
+        });
+      } else if (
+        typeof patch.assignedManagerUid === 'string' &&
+        patch.assignedManagerUid &&
+        patch.assignedManagerUid !== order.assignedManagerUid
+      ) {
+        void notifyActivity({
+          eventType: 'order_updated',
+          category: 'order',
+          title: `Assigned to order ${order.orderNumber}`,
+          body: `${profile.displayName} assigned you as manager for order ${order.orderNumber} ("${order.serviceName}").`,
+          linkTab: 'orders',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          recipientUids: [patch.assignedManagerUid],
+          clientName: clientMap.get(order.clientId)?.name,
+          projectName: order.serviceName,
+          dueDate: order.dueDate,
+          skipEmail: true,
+        });
+      }
       syncSelectedOrder(patch as Partial<CrmOrder>);
       showToast('Order updated', 'success');
     } catch (err) {

@@ -11,6 +11,7 @@ import {
   Mail,
   Phone,
   Save,
+  Send,
   Shield,
   ShoppingBag,
   User as UserIcon,
@@ -27,6 +28,7 @@ import {
   writeAuditLog,
 } from '../../services/firestoreService';
 import { approveRequest, rejectRequest } from '../../services/approvalService';
+import { notifyActivity, sendUserInvitationEmail } from '../../services/notificationService';
 import { StatusBadge } from '../ui/StatusBadge';
 import { useToast } from '../ui/Toast';
 import {
@@ -82,6 +84,7 @@ export const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({
   const [tab, setTab] = useState<InspectorTab>('profile');
   const [loadingWork, setLoadingWork] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [sendingWelcome, setSendingWelcome] = useState(false);
 
   const [orders, setOrders] = useState<CrmOrder[]>([]);
   const [projects, setProjects] = useState<CrmProject[]>([]);
@@ -298,12 +301,56 @@ export const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({
         summary: `Updated profile, role (${nextRole}), and workspace access for ${user.email}.`,
       });
 
+      if (nextRole !== user.role) {
+        void notifyActivity({
+          eventType: 'user_invited',
+          category: 'team',
+          priority: 'important',
+          title: `Your workspace role is now ${nextRole}`,
+          body: `${currentUser.displayName} updated your account role from ${user.role} to ${nextRole}. Sign in at https://igdma-agency-crm.ai.studio/ to use your updated access.`,
+          linkTab: 'dashboard',
+          actorUid: currentUser.uid,
+          actorName: currentUser.displayName,
+          recipientUids: [user.uid],
+          recipientEmails: [user.email],
+        });
+      }
+
       showToast('User profile & access updated', 'success');
       await onRefreshTeam();
     } catch (err) {
       showToast('Failed to update user', 'error', err instanceof Error ? err.message : undefined);
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleSendWelcomeEmail = async () => {
+    setSendingWelcome(true);
+    try {
+      const clientNames = (user.clientIds || [])
+        .map((cid) => clientMap.get(cid)?.name)
+        .filter((n): n is string => Boolean(n));
+      const res = await sendUserInvitationEmail({
+        email: user.email,
+        role: user.role,
+        recipientName: user.displayName,
+        clientNames,
+        inviterName: currentUser.displayName || currentUser.email,
+      });
+      if (res.ok && !res.skipped) {
+        showToast(
+          'Welcome & login email sent',
+          'success',
+          `Sent to ${user.email} (${res.loginUrl || 'https://igdma-agency-crm.ai.studio/'}).`
+        );
+      } else if (res.skipped) {
+        showToast('Email skipped', 'info', res.reason || 'Configure Gmail SMTP in Admin Control → Email & SMTP.');
+      } else {
+        showToast('Could not send welcome email', 'error', res.error);
+      }
+    } finally {
+      setSendingWelcome(false);
     }
   };
 
@@ -419,14 +466,25 @@ export const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-w-[40px] min-h-[40px] -mr-2 -mt-1 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
-              aria-label="Close user inspector"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={sendingWelcome}
+                onClick={() => void handleSendWelcomeEmail()}
+                className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {sendingWelcome ? 'Sending...' : 'Send Welcome Email'}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-w-[40px] min-h-[40px] -mr-2 -mt-1 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                aria-label="Close user inspector"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
           {/* Segmented Navigation */}

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Eye, Plus, Search, Shield, Trash2 } from 'lucide-react';
+import { Eye, Mail, Plus, Search, Send, Shield, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import {
@@ -17,7 +17,8 @@ import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { UserDetailDrawer } from '../components/team/UserDetailDrawer';
 import { useToast } from '../components/ui/Toast';
-import { sendUserInvitationEmail } from '../services/notificationService';
+import { notifyActivity, sendUserInvitationEmail } from '../services/notificationService';
+import { getSmtpStatus, type SmtpStatusResponse } from '../services/smtpService';
 import {
   ALL_ROLES,
   isOwnerOrAdminRole,
@@ -60,6 +61,8 @@ export const TeamPage: React.FC<TeamPageProps> = ({
   const [loading, setLoading] = useState(true);
 
   const [selectedUserUid, setSelectedUserUid] = useState<string | null>(null);
+  const [smtpStatus, setSmtpStatus] = useState<SmtpStatusResponse | null>(null);
+  const [resendingEmail, setResendingEmail] = useState<string | null>(null);
 
   const [inviteModal, setInviteModal] = useState(false);
   const [inviteSending, setInviteSending] = useState(false);
@@ -78,11 +81,12 @@ export const TeamPage: React.FC<TeamPageProps> = ({
       setStaffPublic(staffRes.items);
 
       if (isAdmin) {
-        const [uRes, eRes, aRes, cRes] = await Promise.all([
+        const [uRes, eRes, aRes, cRes, smtpRes] = await Promise.all([
           listCollectionPage<CrmUser>('crm_users', [], 150),
           listCollectionPage<EmailRole>('email_roles', [], 100).catch(() => ({ items: [] as EmailRole[] })),
           listCollectionPage<CrmAuditLog>('crm_audit_log', [], 150),
           listCollectionPage<CrmClient>('crm_clients', [], 120),
+          getSmtpStatus().catch(() => null),
         ]);
         setUsers(uRes.items);
         setEmailRoles(eRes.items);
@@ -90,6 +94,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
           [...aRes.items].sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0))
         );
         setClients(cRes.items);
+        setSmtpStatus(smtpRes);
       }
     } catch (err) {
       showToast('Failed to load team data', 'error', err instanceof Error ? err.message : undefined);
@@ -146,11 +151,11 @@ export const TeamPage: React.FC<TeamPageProps> = ({
           personalNote: inviteForm.personalNote,
         });
         if (mailRes.ok && !mailRes.skipped) {
-          emailDesc = `Role assigned & invitation email sent to ${emailLower}.`;
+          emailDesc = `Welcome & login email sent to ${emailLower} (${mailRes.loginUrl || 'https://igdma-agency-crm.ai.studio/'}).`;
         } else if (mailRes.skipped) {
           emailDesc = `Role saved (${mailRes.reason || 'SMTP not configured'} — email skipped).`;
         } else if (!mailRes.ok) {
-          emailDesc = `Role saved, but email invite failed: ${mailRes.error || 'SMTP error'}`;
+          emailDesc = `Role saved, but welcome email failed: ${mailRes.error || 'SMTP error'}`;
         }
       }
 
@@ -162,7 +167,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
         sendInviteEmail: true,
         personalNote: '',
       });
-      showToast('User role & invite saved', 'success', emailDesc);
+      showToast('User added & role saved', 'success', emailDesc);
       await loadData();
     } catch (err) {
       showToast('Could not assign role', 'error', err instanceof Error ? err.message : undefined);
@@ -171,8 +176,44 @@ export const TeamPage: React.FC<TeamPageProps> = ({
     }
   };
 
+  const handleResendWelcomeEmail = async (opts: {
+    email: string;
+    role: UserRole;
+    clientIds?: string[];
+    recipientName?: string;
+  }) => {
+    if (!profile || !isAdmin) return;
+    const emailLower = opts.email.trim().toLowerCase();
+    setResendingEmail(emailLower);
+    try {
+      const clientNames = clients
+        .filter((c) => (opts.clientIds || []).includes(c.id))
+        .map((c) => c.name);
+      const res = await sendUserInvitationEmail({
+        email: emailLower,
+        role: opts.role,
+        recipientName: opts.recipientName,
+        clientNames,
+        inviterName: profile.displayName || profile.email,
+      });
+      if (res.ok && !res.skipped) {
+        showToast(
+          'Welcome & login email sent',
+          'success',
+          `Sent to ${emailLower} with login URL ${res.loginUrl || 'https://igdma-agency-crm.ai.studio/'}.`
+        );
+      } else if (res.skipped) {
+        showToast('Email skipped', 'info', res.reason || 'Configure Gmail SMTP in Admin Control → Email & SMTP.');
+      } else {
+        showToast('Could not send welcome email', 'error', res.error);
+      }
+    } finally {
+      setResendingEmail(null);
+    }
+  };
+
   const changeUserRole = async (user: CrmUser, role: UserRole) => {
-    if (!isAdmin) return;
+    if (!isAdmin || !profile || user.role === role) return;
     try {
       await updateDocumentFields('crm_users', user.uid, {
         role,
@@ -182,9 +223,21 @@ export const TeamPage: React.FC<TeamPageProps> = ({
         action: 'UPDATE_USER_ROLE',
         entityType: 'crm_users',
         entityId: user.uid,
-        summary: `Changed ${user.email} role to ${role}`,
+        summary: `Changed ${user.email} role from ${user.role} to ${role}`,
       });
-      showToast('Role updated', 'success');
+      void notifyActivity({
+        eventType: 'user_invited',
+        category: 'team',
+        priority: 'important',
+        title: `Your workspace role is now ${role}`,
+        body: `${profile.displayName} updated your account role from ${user.role} to ${role}. Sign in at https://igdma-agency-crm.ai.studio/ to use your updated permissions.`,
+        linkTab: 'dashboard',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        recipientUids: [user.uid],
+        recipientEmails: [user.email],
+      });
+      showToast('Role updated & user notified', 'success');
       await loadData();
     } catch (err) {
       showToast('Role update failed', 'error', err instanceof Error ? err.message : undefined);
@@ -339,7 +392,24 @@ export const TeamPage: React.FC<TeamPageProps> = ({
       header: '',
       align: 'right',
       render: (r) => (
-        <div onClick={(e) => e.stopPropagation()} className="flex justify-end">
+        <div onClick={(e) => e.stopPropagation()} className="flex items-center justify-end gap-1.5">
+          <button
+            type="button"
+            disabled={resendingEmail === r.email.toLowerCase()}
+            onClick={() =>
+              void handleResendWelcomeEmail({
+                email: r.email,
+                role: r.role,
+                clientIds: r.clientIds,
+                recipientName: r.displayName,
+              })
+            }
+            title="Send Welcome & Login Email"
+            className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5" />
+            {resendingEmail === r.email.toLowerCase() ? 'Sending...' : 'Login Email'}
+          </button>
           <button
             type="button"
             onClick={() => setSelectedUserUid(r.uid)}
@@ -463,7 +533,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
             className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium whitespace-nowrap self-start sm:self-auto"
           >
             <Plus className="w-4 h-4" />
-            Pre-Assign Email Role
+            Invite &amp; Assign Role
           </button>
         )}
       </div>
@@ -536,21 +606,38 @@ export const TeamPage: React.FC<TeamPageProps> = ({
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {emailRoles.map((er) => (
                 <div key={er.email} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                  <div>
-                    <p className="font-medium text-slate-900 dark:text-slate-100">{er.email}</p>
+                  <div className="min-w-0">
+                    <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{er.email}</p>
                     <p className="text-slate-500">
                       Role: {er.role}
                       {er.clientIds.length > 0 ? ` · ${er.clientIds.length} client(s)` : ''}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void deleteDocumentById('email_roles', er.email).then(() => loadData())}
-                    className="p-2 text-slate-400 hover:text-rose-600"
-                    aria-label="Remove pre-assigned role"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={resendingEmail === er.email.toLowerCase()}
+                      onClick={() =>
+                        void handleResendWelcomeEmail({
+                          email: er.email,
+                          role: er.role,
+                          clientIds: er.clientIds,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      {resendingEmail === er.email.toLowerCase() ? 'Sending...' : 'Send Welcome'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void deleteDocumentById('email_roles', er.email).then(() => loadData())}
+                      className="p-2 text-slate-400 hover:text-rose-600"
+                      aria-label="Remove pre-assigned role"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
               {emailRoles.length === 0 && (
@@ -610,13 +697,33 @@ export const TeamPage: React.FC<TeamPageProps> = ({
               {inviteSending
                 ? 'Saving & Sending...'
                 : inviteForm.sendInviteEmail
-                ? 'Save Role & Send Invite'
-                : 'Save Role'}
+                ? 'Add & Send Welcome Email'
+                : 'Save Role Only'}
             </button>
           </>
         }
       >
         <form id="invite-form" onSubmit={(e) => void handleAssignEmailRole(e)} className="space-y-3.5">
+          {smtpStatus && (
+            <div
+              className={`rounded-lg border px-3 py-2 text-[11px] leading-relaxed ${
+                smtpStatus.configured
+                  ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200'
+                  : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-200'
+              }`}
+            >
+              {smtpStatus.configured ? (
+                <>
+                  Gmail SMTP ready ({smtpStatus.fromEmail}) · Login URL sent:{' '}
+                  <span className="font-mono font-semibold">https://igdma-agency-crm.ai.studio/</span>
+                </>
+              ) : (
+                <>
+                  SMTP not configured yet ({smtpStatus.missingFields.join(', ') || 'SMTP_PASS'}). Role saves now; configure Gmail App Password in Admin Control → Email &amp; SMTP to send welcome emails.
+                </>
+              )}
+            </div>
+          )}
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
               Email Address
@@ -682,7 +789,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
                 }
                 className="w-4 h-4 rounded accent-blue-600"
               />
-              <span>Send branded invitation email now via SMTP</span>
+              <span>Send Welcome &amp; Login Gmail now (https://igdma-agency-crm.ai.studio/)</span>
             </label>
             {inviteForm.sendInviteEmail && (
               <div>
@@ -694,7 +801,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
                   maxLength={500}
                   value={inviteForm.personalNote}
                   onChange={(e) => setInviteForm({ ...inviteForm, personalNote: e.target.value })}
-                  placeholder="Welcome aboard! Click Open Workspace to access your account."
+                  placeholder="Welcome aboard! Click Sign In to Workspace to get started."
                   className="w-full p-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                 />
               </div>

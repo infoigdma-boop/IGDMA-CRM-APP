@@ -279,6 +279,22 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
         entityId: id,
         summary: `Created proposal "${propForm.title}"`,
       });
+      if (profile) {
+        const linkedDeal = deals.find((d) => d.id === propForm.dealId);
+        void notifyActivity({
+          eventType: 'invoice_sent',
+          category: 'finance',
+          priority: 'important',
+          title: `Proposal ${propForm.status}: ${clampStr(propForm.title, 85)}`,
+          body: `${profile.displayName} created v${Math.max(1, Number(propForm.version) || 1)} proposal "${propForm.title}"${linkedDeal ? ` for deal "${linkedDeal.title}"` : ''} ($${item.total.toLocaleString()}).`,
+          linkTab: 'deals',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          notifyAgencyLeadership: true,
+          projectName: linkedDeal?.title || propForm.title,
+          amountLabel: `$${item.total.toLocaleString()}`,
+        });
+      }
       setProposalModal(false);
       showToast('Proposal created', 'success');
       await loadData();

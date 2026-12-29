@@ -26,6 +26,7 @@ import {
   isStaffRole,
   PRIORITIES,
   TASK_STATUSES,
+  type CrmClient,
   type CrmProject,
   type CrmStaffPublic,
   type CrmTask,
@@ -51,6 +52,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({
 
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [projects, setProjects] = useState<CrmProject[]>([]);
+  const [clients, setClients] = useState<CrmClient[]>([]);
   const [staff, setStaff] = useState<CrmStaffPublic[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'All' | TaskStatus>('All');
@@ -95,12 +97,14 @@ export const TasksPage: React.FC<TasksPageProps> = ({
       setStaff(staffRes.items);
 
       if (isStaffRole(profile.role)) {
-        const [tRes, pRes] = await Promise.all([
+        const [tRes, pRes, cRes] = await Promise.all([
           listCollectionPage<CrmTask>('crm_tasks', [], 50),
           listCollectionPage<CrmProject>('crm_projects', [], 50),
+          listCollectionPage<CrmClient>('crm_clients', [], 50),
         ]);
         setTasks(tRes.items);
         setProjects(pRes.items);
+        setClients(cRes.items);
       } else if (profile.clientIds.length > 0) {
         const ids = profile.clientIds.slice(0, 10);
         const [tRes, pRes] = await Promise.all([
@@ -157,6 +161,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({
 
     try {
       if (editing) {
+        const targetClient = clients.find((c) => c.id === project.clientId);
         if (isStaff) {
           await updateDocumentFields('crm_tasks', editing.id, {
             title: clampStr(form.title, 200),
@@ -169,6 +174,45 @@ export const TasksPage: React.FC<TasksPageProps> = ({
             dueDate: form.dueDate,
             updatedAt: serverTimestamp(),
           });
+          if (form.status !== editing.status && (form.status === 'Client Review' || form.status === 'Done')) {
+            void notifyActivity({
+              eventType: 'task_approval',
+              category: 'approval',
+              priority: form.status === 'Client Review' ? 'important' : 'normal',
+              title:
+                form.status === 'Client Review'
+                  ? `Ready for review: ${clampStr(form.title, 85)}`
+                  : `Task completed: ${clampStr(form.title, 85)}`,
+              body:
+                form.status === 'Client Review'
+                  ? `${profile.displayName} moved "${clampStr(form.title, 120)}" under ${project.name} to Client Review.`
+                  : `${profile.displayName} completed "${clampStr(form.title, 120)}" under ${project.name}.`,
+              linkTab: 'tasks',
+              actorUid: profile.uid,
+              actorName: profile.displayName,
+              recipientUids: editing.createdBy ? [editing.createdBy] : [],
+              recipientEmails: targetClient?.primaryEmail ? [targetClient.primaryEmail] : undefined,
+              notifyAgencyLeadership: true,
+              clientName: targetClient?.name,
+              projectName: project.name,
+              dueDate: form.dueDate,
+            });
+          } else if (form.assigneeUid && form.assigneeUid !== editing.assigneeUid) {
+            void notifyActivity({
+              eventType: 'task_created',
+              category: 'task',
+              title: `Task assigned: ${clampStr(form.title, 85)}`,
+              body: `${profile.displayName} assigned you "${clampStr(form.title, 120)}" under ${project.name} (${form.priority} priority).`,
+              linkTab: 'tasks',
+              actorUid: profile.uid,
+              actorName: profile.displayName,
+              recipientUids: [form.assigneeUid],
+              clientName: targetClient?.name,
+              projectName: project.name,
+              dueDate: form.dueDate,
+              skipEmail: true,
+            });
+          }
         } else if (editing.createdBy === profile.uid) {
           await updateDocumentFields('crm_tasks', editing.id, {
             title: clampStr(form.title, 200),
