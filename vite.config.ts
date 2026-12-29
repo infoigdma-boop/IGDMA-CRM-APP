@@ -2,7 +2,10 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
+import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
+
+const configDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
   let resolvedOutDir = 'dist';
@@ -26,8 +29,8 @@ export default defineConfig(() => {
           }
           const outDir = path.isAbsolute(resolvedOutDir)
             ? resolvedOutDir
-            : path.resolve(__dirname, resolvedOutDir);
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+            : path.resolve(configDir, resolvedOutDir);
+          const srcAssets = path.resolve(configDir, 'src/assets');
           const destAssets = path.resolve(outDir, 'src/assets');
           if (fs.existsSync(outDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, destAssets, {recursive: true, force: true});
@@ -41,7 +44,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(configDir, '.'),
       },
     },
     server: {

@@ -34,14 +34,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install web dependencies & build iClient bundle
         run: |
+          if [ ! -f firebase-applet-config.json ]; then
+            echo "::error::firebase-applet-config.json is missing from the repository root. Commit or sync firebase-applet-config.json before running the build."
+            exit 1
+          fi
           npm install --legacy-peer-deps
+          npm run lint
           npm run build:client-apk
 
       - name: Setup Java 17
