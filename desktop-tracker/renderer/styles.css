@@ -667,3 +667,147 @@ body {
   border-radius: 12px;
   padding: 18px;
 }
+
+.project-context-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.project-client-line {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.task-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.task-controls-grid {
+  display: grid;
+  grid-template-columns: 1fr 126px;
+  gap: 8px;
+}
+
+.compact-input {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.compact-input:focus {
+  border-color: var(--accent);
+}
+
+.compact-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sub-drawer {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.sub-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.two-col-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.recent-captures-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.recent-shot-row {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.recent-shot-thumb {
+  width: 64px;
+  height: 38px;
+  border-radius: 5px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+  background: var(--surface);
+}
+
+.recent-shot-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.recent-shot-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.recent-shot-edit {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.recent-shot-edit input {
+  flex: 1;
+  min-width: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 5px 7px;
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.recent-shot-edit input:focus {
+  border-color: var(--accent);
+}
+

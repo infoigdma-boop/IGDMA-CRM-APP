@@ -27,12 +27,15 @@ const STAFF_ROLES = ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finan
 const IDLE_THRESHOLD_SECONDS = 600; // 10 minutes
 const DEFAULT_SHOTS_MIN = 6;
 const DEFAULT_SHOTS_MAX = 9;
-const MIN_SHOT_GAP_MS = 4 * 60 * 1000; // 4 minutes minimum gap so captures don't bunch up
+const FIRST_SHOT_MIN_MS = 30 * 1000; // Capture initial screenshot 30–60s after starting
+const FIRST_SHOT_MAX_MS = 60 * 1000;
+const MIN_SHOT_GAP_MS = 4 * 60 * 1000; // 4 minutes minimum gap for subsequent automated captures
+const MANUAL_SHOT_COOLDOWN_MS = 20 * 1000;
 
 const $ = (id) => document.getElementById(id);
 
 let appConfig = null;
-let appVersion = '1.0.5';
+let appVersion = '1.0.6';
 let auth = null;
 let db = null;
 let pendingUpdateManifest = null;
@@ -44,7 +47,9 @@ let currentProfile = null;
 let isSignUpMode = false;
 
 let projects = [];
+let clientsById = {};
 let tasks = [];
+let recentShots = [];
 let weeklyHoursByProject = {};
 
 // Tracking session state
@@ -53,6 +58,8 @@ let isTracking = false;
 let timerInterval = null;
 let syncInterval = null;
 let shotTimeout = null;
+let memoSyncTimer = null;
+let manualShotCooldownUntil = 0;
 let idleTriggered = false;
 let idleStartedAtMs = 0;
 
@@ -125,7 +132,10 @@ function getShotBounds(project) {
   return { min, max };
 }
 
-function computeNextShotDelayMs(project) {
+function computeNextShotDelayMs(project, isFirstShot = false) {
+  if (isFirstShot) {
+    return FIRST_SHOT_MIN_MS + Math.floor(Math.random() * (FIRST_SHOT_MAX_MS - FIRST_SHOT_MIN_MS + 1));
+  }
   const { min, max } = getShotBounds(project);
   const targetPerHour = min + Math.floor(Math.random() * (max - min + 1));
   const baseMs = (60 * 60 * 1000) / targetPerHour;
@@ -349,6 +359,7 @@ async function resolveProfileAndRoute(user) {
   $('tracker-user-role').textContent = `${profile.role} · ${user.email || ''}`;
   showView('view-tracker');
   await loadProjectsAndWeeklyHours();
+  await loadRecentCaptures();
   await refreshOfflineBadge();
   flushOfflineQueue().catch(() => {});
 }
@@ -438,8 +449,19 @@ async function loadProjectsAndWeeklyHours() {
   const prevId = select.value;
 
   try {
-    const snap = await getDocs(collection(db, 'crm_projects'));
-    const all = snap.docs.map((d) => d.data());
+    const [projSnap, clientSnap] = await Promise.all([
+      getDocs(collection(db, 'crm_projects')),
+      getDocs(collection(db, 'crm_clients')).catch(() => null),
+    ]);
+    if (clientSnap) {
+      const nextClients = {};
+      clientSnap.docs.forEach((d) => {
+        const c = d.data();
+        nextClients[d.id] = c;
+      });
+      clientsById = nextClients;
+    }
+    const all = projSnap.docs.map((d) => d.data());
     const adminOrMgr = isOwnerOrAdmin() || currentProfile.role === 'Manager';
     projects = all.filter((p) => {
       if (adminOrMgr) return true;
@@ -465,8 +487,9 @@ async function loadProjectsAndWeeklyHours() {
       for (const p of projects) {
         const opt = document.createElement('option');
         opt.value = p.id;
+        const cName = clientsById[p.clientId]?.name;
         const tag = p.billingType === 'hourly' ? `Hourly $${Number(p.hourlyRateUsd || 0)}/hr` : p.billingType || 'Fixed';
-        opt.textContent = `${p.name} (${tag})`;
+        opt.textContent = cName ? `${p.name} — ${cName} (${tag})` : `${p.name} (${tag})`;
         select.appendChild(opt);
       }
       if (prevId && projects.some((p) => p.id === prevId)) {
@@ -503,39 +526,203 @@ async function loadWeeklyHours() {
   }
 }
 
-async function loadTasksForSelectedProject() {
+function syncTaskStatusSelect() {
+  const taskId = $('task-select').value;
+  const statusEl = $('task-status-select');
+  if (!statusEl) return;
+  const task = tasks.find((t) => t.id === taskId);
+  if (!task) {
+    statusEl.value = 'To Do';
+    statusEl.disabled = true;
+    return;
+  }
+  statusEl.disabled = false;
+  statusEl.value = task.status || 'To Do';
+}
+
+async function loadTasksForSelectedProject(preferredTaskId = '') {
   const select = $('task-select');
+  const prevValue = preferredTaskId || select.value;
   select.innerHTML = '<option value="">No specific task</option>';
   const project = getSelectedProject();
-  if (!project) return;
+  if (!project) {
+    tasks = [];
+    syncTaskStatusSelect();
+    return;
+  }
   try {
     const q = query(collection(db, 'crm_tasks'), where('projectId', '==', project.id));
     const snap = await getDocs(q);
-    tasks = snap.docs.map((d) => d.data()).filter((t) => t.status !== 'Done');
+    tasks = snap.docs.map((d) => d.data());
+    tasks.sort((a, b) => {
+      const aDone = a.status === 'Done' ? 1 : 0;
+      const bDone = b.status === 'Done' ? 1 : 0;
+      if (aDone !== bDone) return aDone - bDone;
+      return String(a.title || '').localeCompare(String(b.title || ''));
+    });
     for (const t of tasks) {
       const opt = document.createElement('option');
       opt.value = t.id;
-      opt.textContent = t.title;
+      opt.textContent = t.status === 'Done' ? `${t.title} [Done]` : `${t.title} (${t.status || 'To Do'})`;
       select.appendChild(opt);
+    }
+    if (prevValue && tasks.some((t) => t.id === prevValue)) {
+      select.value = prevValue;
     }
   } catch {
     // Non-fatal
+  }
+  syncTaskStatusSelect();
+}
+
+function getDefaultDueDateStr() {
+  const d = new Date(Date.now() + 7 * 86400000);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+async function loadRecentCaptures() {
+  if (!currentUser || !db) return;
+  try {
+    const q = query(collection(db, 'crm_screenshots'), where('userUid', '==', currentUser.uid));
+    const snap = await getDocs(q);
+    const items = snap.docs
+      .map((d) => d.data())
+      .filter((s) => !s.deleted)
+      .sort((a, b) => {
+        const ta = a.capturedAt?.toMillis ? a.capturedAt.toMillis() : a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+        const tb = b.capturedAt?.toMillis ? b.capturedAt.toMillis() : b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+        return tb - ta;
+      })
+      .slice(0, 8)
+      .map((s) => ({
+        id: s.id,
+        projectId: s.projectId,
+        memo: s.memo || '',
+        activityPercent: Math.round(Number(s.activityPercent || 0)),
+        imageUrl: s.imageUrl || '',
+        capturedAtMs: s.capturedAt?.toMillis ? s.capturedAt.toMillis() : Date.now(),
+      }));
+    recentShots = items;
+    renderRecentCaptures();
+  } catch (err) {
+    console.warn('Could not load recent captures:', err);
+  }
+}
+
+function renderRecentCaptures() {
+  const panel = $('recent-captures-panel');
+  const listEl = $('recent-captures-list');
+  const countEl = $('recent-captures-count');
+  if (!panel || !listEl || !countEl) return;
+
+  if (!recentShots.length) {
+    panel.classList.add('hidden');
+    return;
+  }
+
+  panel.classList.remove('hidden');
+  countEl.textContent = `${recentShots.length} recent`;
+  listEl.innerHTML = '';
+
+  for (const shot of recentShots.slice(0, 8)) {
+    const row = document.createElement('div');
+    row.className = 'recent-shot-row';
+
+    const thumb = document.createElement('img');
+    thumb.className = 'recent-shot-thumb';
+    thumb.alt = 'Capture';
+    if (shot.imageUrl) {
+      thumb.src = shot.imageUrl;
+    }
+
+    const main = document.createElement('div');
+    main.className = 'recent-shot-main';
+
+    const meta = document.createElement('div');
+    meta.className = 'recent-shot-meta';
+
+    const timeSpan = document.createElement('span');
+    timeSpan.className = 'mono';
+    const dt = new Date(shot.capturedAtMs || Date.now());
+    const projName = projects.find((p) => p.id === shot.projectId)?.name || 'Project';
+    timeSpan.textContent = `${dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · ${projName}`;
+
+    const actSpan = document.createElement('span');
+    actSpan.className = 'mono';
+    actSpan.textContent = `${shot.activityPercent}%`;
+
+    meta.appendChild(timeSpan);
+    meta.appendChild(actSpan);
+
+    const editWrap = document.createElement('div');
+    editWrap.className = 'recent-shot-edit';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 500;
+    input.value = shot.memo || '';
+    input.placeholder = 'Add screenshot memo...';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'btn btn-secondary btn-sm';
+    saveBtn.textContent = 'Save';
+    saveBtn.addEventListener('click', async () => {
+      const nextMemo = input.value.trim().slice(0, 500);
+      saveBtn.disabled = true;
+      saveBtn.textContent = '...';
+      try {
+        await updateDoc(doc(db, 'crm_screenshots', shot.id), { memo: nextMemo });
+        shot.memo = nextMemo;
+        showToast('Screenshot memo updated.');
+        saveBtn.textContent = 'Saved';
+        setTimeout(() => {
+          saveBtn.textContent = 'Save';
+          saveBtn.disabled = false;
+        }, 1200);
+      } catch (err) {
+        saveBtn.textContent = 'Save';
+        saveBtn.disabled = false;
+        showToast(`Could not update memo: ${err.message}`);
+      }
+    });
+
+    editWrap.appendChild(input);
+    editWrap.appendChild(saveBtn);
+
+    main.appendChild(meta);
+    main.appendChild(editWrap);
+
+    row.appendChild(thumb);
+    row.appendChild(main);
+    listEl.appendChild(row);
   }
 }
 
 function updateProjectMetaUI() {
   const project = getSelectedProject();
+  const clientLine = $('project-client-line');
   const billingNote = $('project-billing-note');
   const rateLabel = $('capture-rate-label');
   const weeklyWrap = $('weekly-progress-wrap');
   const weeklyReadout = $('weekly-readout');
 
   if (!project) {
+    if (clientLine) clientLine.textContent = 'Client: Unassigned';
     billingNote.textContent = 'Ask an Admin to assign you to a project in CRM Projects.';
     rateLabel.textContent = `${DEFAULT_SHOTS_MIN}–${DEFAULT_SHOTS_MAX} shots/hr`;
     weeklyWrap.classList.add('hidden');
     weeklyReadout.textContent = '0.0h';
     return;
+  }
+
+  const clientDoc = clientsById[project.clientId];
+  const clientLabel = clientDoc?.name || (project.clientId?.startsWith('cli_') ? 'Client Workspace' : project.clientId || 'Client');
+  if (clientLine) {
+    clientLine.textContent = `Client: ${clientLabel} · ${project.status || 'In Progress'}`;
   }
 
   const { min, max } = getShotBounds(project);
@@ -545,8 +732,8 @@ function updateProjectMetaUI() {
     project.billingType === 'hourly'
       ? `Hourly $${Number(project.hourlyRateUsd || 0)}/hr`
       : project.billingType === 'monthly'
-        ? 'Monthly retainer'
-        : 'Fixed project';
+        ? `Monthly retainer ($${Number(project.budgetUsd || 0)})`
+        : `Fixed project ($${Number(project.budgetUsd || 0)})`;
   billingNote.textContent = `${rateText} · ${vis}`;
 
   const logged = weeklyHoursByProject[project.id] || 0;
@@ -565,22 +752,24 @@ function updateProjectMetaUI() {
   }
 }
 
-function scheduleNextScreenshot() {
+function scheduleNextScreenshot(isFirstShot = false) {
   clearTimeout(shotTimeout);
   if (!isTracking || !activeSession) return;
   const project = projects.find((p) => p.id === activeSession.projectId);
-  const delayMs = computeNextShotDelayMs(project);
+  const delayMs = computeNextShotDelayMs(project, isFirstShot);
   shotTimeout = setTimeout(async () => {
-    await takeAndUploadScreenshot();
-    scheduleNextScreenshot();
+    await takeAndUploadScreenshot(false);
+    scheduleNextScreenshot(false);
   }, delayMs);
 }
 
-async function takeAndUploadScreenshot() {
+async function takeAndUploadScreenshot(isManualCheckIn = false) {
   if (!isTracking || !activeSession || !currentUser) return;
   const project = projects.find((p) => p.id === activeSession.projectId);
   const { min, max } = getShotBounds(project);
-  const slotMinutes = Math.max(1, Math.min(60, Math.round(60 / ((min + max) / 2))));
+  const slotMinutes = isManualCheckIn
+    ? 1
+    : Math.max(1, Math.min(60, Math.round(60 / ((min + max) / 2))));
 
   try {
     const capture = await window.igdmaTracker.captureScreenshot();
@@ -592,9 +781,10 @@ async function takeAndUploadScreenshot() {
       currentProfile?.displayName || currentUser.displayName || currentUser.email || 'Team Member'
     ).slice(0, 120);
 
+    const previewDataUrl = `data:image/jpeg;base64,${capture.thumbBase64 || capture.base64}`;
     // Show immediate preview to the team member for transparency
     const previewImg = $('last-capture-img');
-    previewImg.src = `data:image/jpeg;base64,${capture.thumbBase64 || capture.base64}`;
+    previewImg.src = previewDataUrl;
     $('last-capture-app').textContent = capture.activeWindowTitle
       ? `${capture.activeApp} — ${capture.activeWindowTitle}`
       : capture.activeApp || 'Desktop';
@@ -602,6 +792,7 @@ async function takeAndUploadScreenshot() {
     $('last-capture-time').textContent = new Date(capture.capturedAtIso).toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
+      second: '2-digit',
     });
     $('last-capture-card').classList.remove('hidden');
 
@@ -609,6 +800,17 @@ async function takeAndUploadScreenshot() {
     activeSession.activitySum += activityPercent;
     $('shots-readout').textContent = String(activeSession.screenshotCount);
     $('activity-readout').textContent = `${Math.round(activeSession.activitySum / activeSession.screenshotCount)}%`;
+
+    recentShots.unshift({
+      id: shotId,
+      projectId: activeSession.projectId,
+      memo,
+      activityPercent,
+      imageUrl: previewDataUrl,
+      capturedAtMs: new Date(capture.capturedAtIso).getTime(),
+    });
+    recentShots = recentShots.slice(0, 8);
+    renderRecentCaptures();
 
     try {
       await saveScreenshotToCrmCloud({
@@ -628,7 +830,11 @@ async function takeAndUploadScreenshot() {
         fullBase64: capture.base64,
         thumbBase64: capture.thumbBase64 || '',
       });
-      showToast(`Saved privately to CRM Cloud · ${activityPercent}% activity`);
+      showToast(
+        isManualCheckIn
+          ? `Check-in screenshot saved privately · ${activityPercent}% activity`
+          : `Saved privately to CRM Cloud · ${activityPercent}% activity`
+      );
       // Also flush any earlier offline captures while online
       flushOfflineQueue().catch(() => {});
     } catch (uploadErr) {
@@ -703,24 +909,28 @@ async function persistSession(status) {
 function updateTrackerButtons() {
   const toggleBtn = $('toggle-track-btn');
   const stopBtn = $('stop-track-btn');
+  const manualShotBtn = $('manual-shot-btn');
   const statusEl = $('session-status-label');
   const projSelect = $('project-select');
 
   if (isTracking) {
     toggleBtn.textContent = 'Pause';
     stopBtn.classList.remove('hidden');
+    manualShotBtn?.classList.remove('hidden');
     statusEl.textContent = 'Tracking active';
     statusEl.classList.add('active');
     projSelect.disabled = true;
   } else if (activeSession) {
     toggleBtn.textContent = 'Resume';
     stopBtn.classList.remove('hidden');
+    manualShotBtn?.classList.add('hidden');
     statusEl.textContent = 'Session paused';
     statusEl.classList.remove('active');
     projSelect.disabled = true;
   } else {
     toggleBtn.textContent = 'Start Tracking';
     stopBtn.classList.add('hidden');
+    manualShotBtn?.classList.add('hidden');
     statusEl.textContent = 'Ready to track';
     statusEl.classList.remove('active');
     projSelect.disabled = false;
@@ -790,7 +1000,11 @@ async function startOrResumeTracking() {
   idleTriggered = false;
   await window.igdmaTracker.setTrackingState(true);
   updateTrackerButtons();
-  scheduleNextScreenshot();
+  const isFirstShot = activeSession.screenshotCount === 0;
+  scheduleNextScreenshot(isFirstShot);
+  if (isFirstShot) {
+    showToast('Tracking started — first check-in screenshot captures in 30–60s.');
+  }
 
   clearInterval(timerInterval);
   timerInterval = setInterval(async () => {
@@ -969,6 +1183,159 @@ function wireEvents() {
     updateProjectMetaUI();
   });
 
+  $('task-select').addEventListener('change', async () => {
+    syncTaskStatusSelect();
+    if (activeSession) {
+      activeSession.taskId = $('task-select').value || '';
+      await persistSession(isTracking ? 'Active' : 'Paused').catch(() => {});
+      showToast('Session linked task updated.');
+    }
+  });
+
+  $('task-status-select').addEventListener('change', async () => {
+    const taskId = $('task-select').value;
+    const nextStatus = $('task-status-select').value;
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    try {
+      await updateDoc(doc(db, 'crm_tasks', task.id), {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      task.status = nextStatus;
+      await loadTasksForSelectedProject(task.id);
+      showToast(`Task updated to "${nextStatus}".`);
+    } catch (err) {
+      showToast(`Could not update task status: ${err.message}`);
+      syncTaskStatusSelect();
+    }
+  });
+
+  $('toggle-new-task-btn').addEventListener('click', () => {
+    const project = getSelectedProject();
+    if (!project) {
+      showToast('Select a project first before adding a task.');
+      return;
+    }
+    const drawer = $('new-task-drawer');
+    const willOpen = drawer.classList.contains('hidden');
+    drawer.classList.toggle('hidden', !willOpen);
+    if (willOpen) {
+      if (!$('new-task-due').value) {
+        $('new-task-due').value = getDefaultDueDateStr();
+      }
+      $('new-task-title').focus();
+    }
+  });
+
+  $('new-task-cancel-btn').addEventListener('click', () => {
+    $('new-task-drawer').classList.add('hidden');
+  });
+
+  $('new-task-drawer').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!currentUser || !db) return;
+    const project = getSelectedProject();
+    if (!project) {
+      showToast('Select a project first.');
+      return;
+    }
+    const title = $('new-task-title').value.trim().slice(0, 200);
+    if (!title) {
+      showToast('Enter a task title.');
+      return;
+    }
+    const priority = $('new-task-priority').value || 'Medium';
+    const estimatedHours = Math.max(0, Number($('new-task-hours').value || 0));
+    const dueDate = $('new-task-due').value || getDefaultDueDateStr();
+    const description = $('new-task-desc').value.trim().slice(0, 500);
+    const btn = $('new-task-submit-btn');
+    btn.disabled = true;
+    btn.textContent = 'Creating...';
+
+    try {
+      const taskId = makeId('tsk');
+      const taskPayload = {
+        id: taskId,
+        projectId: project.id,
+        clientId: project.clientId || `cli_${currentUser.uid}`,
+        title,
+        assigneeUid: currentUser.uid,
+        priority,
+        status: 'In Progress',
+        estimatedHours,
+        actualHours: 0,
+        dueDate,
+        clientApprovalStatus: 'Pending',
+        createdBy: currentUser.uid,
+        updatedAt: serverTimestamp(),
+      };
+      if (description) {
+        taskPayload.description = description;
+      }
+      await setDoc(doc(db, 'crm_tasks', taskId), taskPayload);
+      $('new-task-title').value = '';
+      $('new-task-desc').value = '';
+      $('new-task-drawer').classList.add('hidden');
+      await loadTasksForSelectedProject(taskId);
+      if (activeSession) {
+        activeSession.taskId = taskId;
+        await persistSession(isTracking ? 'Active' : 'Paused').catch(() => {});
+      }
+      showToast(`Task "${title}" created and selected.`);
+    } catch (err) {
+      showToast(`Failed to create task: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Create & Select Task';
+    }
+  });
+
+  $('memo-input').addEventListener('input', () => {
+    const val = $('memo-input').value.trim().slice(0, 500);
+    const statusEl = $('memo-sync-status');
+    if (activeSession) {
+      activeSession.memo = val;
+      if (statusEl) statusEl.textContent = 'Saving...';
+      clearTimeout(memoSyncTimer);
+      memoSyncTimer = setTimeout(async () => {
+        if (!activeSession) return;
+        try {
+          await persistSession(isTracking ? 'Active' : 'Paused');
+          if (statusEl) {
+            statusEl.textContent = 'Synced';
+            setTimeout(() => {
+              if (statusEl.textContent === 'Synced') statusEl.textContent = '';
+            }, 1800);
+          }
+        } catch {
+          if (statusEl) statusEl.textContent = '';
+        }
+      }, 1100);
+    }
+  });
+
+  $('manual-shot-btn').addEventListener('click', async () => {
+    if (!isTracking || !activeSession) return;
+    const now = Date.now();
+    if (now < manualShotCooldownUntil) {
+      const waitSec = Math.ceil((manualShotCooldownUntil - now) / 1000);
+      showToast(`Please wait ${waitSec}s before taking another check-in screenshot.`);
+      return;
+    }
+    const btn = $('manual-shot-btn');
+    btn.disabled = true;
+    btn.textContent = 'Capturing Check-In...';
+    manualShotCooldownUntil = Date.now() + MANUAL_SHOT_COOLDOWN_MS;
+    try {
+      await takeAndUploadScreenshot(true);
+      scheduleNextScreenshot(false);
+    } finally {
+      btn.textContent = 'Capture Check-In Screenshot Now';
+      btn.disabled = false;
+    }
+  });
+
   $('toggle-track-btn').addEventListener('click', async () => {
     if (isTracking) {
       await pauseTracking();
@@ -1033,8 +1400,9 @@ function wireEvents() {
 
   $('refresh-projects-btn').addEventListener('click', async () => {
     await loadProjectsAndWeeklyHours();
+    await loadRecentCaptures();
     await flushOfflineQueue();
-    showToast('Projects refreshed.');
+    showToast('Projects, tasks, and recent captures refreshed.');
   });
 
   // Idle auto-pause actions
@@ -1162,7 +1530,7 @@ async function boot() {
   applySavedTheme();
   const info = await window.igdmaTracker.getAppInfo();
   appConfig = info.firebaseConfig;
-  appVersion = info.version || '1.0.5';
+  appVersion = info.version || '1.0.6';
   $('version-label').textContent = `v${appVersion} · Portable`;
 
   updaterStatus = await window.igdmaTracker.updaterGetStatus().catch(() => null);

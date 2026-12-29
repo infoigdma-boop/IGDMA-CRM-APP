@@ -23,7 +23,7 @@
           <img src="./logo.png" alt="iTracker" class="brand-logo" />
           <div class="brand-text">
             <span class="brand-title">iTracker</span>
-            <span class="brand-sub" id="version-label">v1.0.5 · Portable</span>
+            <span class="brand-sub" id="version-label">v1.0.6 · Portable</span>
           </div>
         </div>
         <div class="topbar-actions">
@@ -203,9 +203,12 @@
             <button id="toggle-track-btn" class="btn btn-primary btn-lg" type="button">Start Tracking</button>
             <button id="stop-track-btn" class="btn btn-secondary btn-lg hidden" type="button">Stop &amp; Save</button>
           </div>
+          <button id="manual-shot-btn" class="btn btn-secondary btn-sm hidden" type="button">
+            Capture Check-In Screenshot Now
+          </button>
         </section>
 
-        <!-- Project & Memo Card -->
+        <!-- Project, Client Details, Task Creator & Editing Workspace -->
         <section class="panel stack-sm">
           <label class="field">
             <span>Project</span>
@@ -213,18 +216,70 @@
               <option value="">Loading assigned projects...</option>
             </select>
           </label>
-          <div id="project-billing-note" class="muted-sm"></div>
+          <div class="project-context-box">
+            <div id="project-client-line" class="project-client-line">Client: —</div>
+            <div id="project-billing-note" class="muted-sm"></div>
+          </div>
 
-          <label class="field">
-            <span>Task (optional)</span>
-            <select id="task-select">
+          <div class="task-header-row">
+            <span class="field-label">Task &amp; Status</span>
+            <button id="toggle-new-task-btn" class="link-btn" type="button">+ Add New Task</button>
+          </div>
+
+          <div class="task-controls-grid">
+            <select id="task-select" class="compact-input" aria-label="Select task">
               <option value="">No specific task</option>
             </select>
-          </label>
+            <select id="task-status-select" class="compact-input" aria-label="Task status" disabled>
+              <option value="To Do">To Do</option>
+              <option value="In Progress">In Progress</option>
+              <option value="Client Review">Client Review</option>
+              <option value="Done">Done</option>
+            </select>
+          </div>
+
+          <!-- Inline Add New Task Drawer -->
+          <form id="new-task-drawer" class="sub-drawer stack-sm hidden">
+            <div class="sub-drawer-head">
+              <span class="meta-label">Create Task on Project</span>
+              <button id="new-task-cancel-btn" class="link-btn" type="button">Close</button>
+            </div>
+            <label class="field">
+              <span>Task Title</span>
+              <input id="new-task-title" type="text" maxlength="200" placeholder="e.g. Finalize mobile hero & speed QA" required />
+            </label>
+            <div class="two-col-grid">
+              <label class="field">
+                <span>Priority</span>
+                <select id="new-task-priority">
+                  <option value="Low">Low</option>
+                  <option value="Medium" selected>Medium</option>
+                  <option value="High">High</option>
+                  <option value="Urgent">Urgent</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Est. Hours</span>
+                <input id="new-task-hours" type="number" min="0" max="500" step="0.5" value="2" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Due Date</span>
+              <input id="new-task-due" type="date" required />
+            </label>
+            <label class="field">
+              <span>Notes (optional)</span>
+              <textarea id="new-task-desc" rows="2" maxlength="500" placeholder="Scope or deliverable details..."></textarea>
+            </label>
+            <button id="new-task-submit-btn" class="btn btn-primary btn-sm" type="submit">Create &amp; Select Task</button>
+          </form>
 
           <label class="field">
-            <span>What are you working on? (Memo)</span>
-            <input id="memo-input" type="text" maxlength="200" placeholder="e.g. Landing page hero layout & QA" />
+            <div class="task-header-row">
+              <span class="field-label">Session Memo (Live Edit)</span>
+              <span id="memo-sync-status" class="muted-sm"></span>
+            </div>
+            <input id="memo-input" type="text" maxlength="500" placeholder="e.g. Landing page hero layout & QA" />
           </label>
         </section>
 
@@ -241,6 +296,15 @@
               <div id="last-capture-activity" class="muted-sm mono">0% activity</div>
             </div>
           </div>
+        </section>
+
+        <!-- Recent Captures Memo Editor -->
+        <section id="recent-captures-panel" class="panel stack-sm hidden">
+          <div class="task-header-row">
+            <span class="meta-label">Recent Captures &amp; Memo Edit</span>
+            <span id="recent-captures-count" class="mono muted-sm">0</span>
+          </div>
+          <div id="recent-captures-list" class="recent-captures-list"></div>
         </section>
 
         <!-- Footer Controls -->

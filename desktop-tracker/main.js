@@ -199,10 +199,10 @@ function createWindowIcon() {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 410,
-    height: 700,
-    minWidth: 360,
-    minHeight: 560,
+    width: 460,
+    height: 780,
+    minWidth: 380,
+    minHeight: 600,
     title: 'iTracker',
     backgroundColor: '#0B1120',
     autoHideMenuBar: true,
