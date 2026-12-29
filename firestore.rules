@@ -592,7 +592,10 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'clientId', 'name', 'status', 'startDate', 'dueDate', 'budgetUsd', 'managerUid', 'createdAt'])
         && data.keys().hasOnly([
           'id', 'clientId', 'name', 'serviceId', 'status', 'approvalStatus', 'approvalId', 'approvalNote',
-          'startDate', 'dueDate', 'budgetUsd', 'managerUid', 'createdAt'
+          'startDate', 'dueDate', 'budgetUsd',
+          'billingType', 'hourlyRateUsd', 'weeklyHourLimit', 'assignedMemberUids',
+          'screenshotsVisibleToClient', 'screenshotFrequencyMin', 'screenshotFrequencyMax',
+          'managerUid', 'createdAt'
         ])
         && data.id is string && data.id.size() <= 128
         && data.clientId is string && data.clientId.size() <= 128
@@ -605,7 +608,102 @@ service cloud.firestore {
         && data.startDate is string && data.startDate.size() <= 32
         && data.dueDate is string && data.dueDate.size() <= 32
         && data.budgetUsd is number && data.budgetUsd >= 0
+        && (!('billingType' in data) || data.billingType in ['fixed', 'monthly', 'hourly'])
+        && (!('hourlyRateUsd' in data) || (data.hourlyRateUsd is number && data.hourlyRateUsd >= 0 && data.hourlyRateUsd <= 10000))
+        && (!('weeklyHourLimit' in data) || (data.weeklyHourLimit is number && data.weeklyHourLimit >= 0 && data.weeklyHourLimit <= 168))
+        && (!('assignedMemberUids' in data) || (data.assignedMemberUids is list && data.assignedMemberUids.size() <= 50))
+        && (!('screenshotsVisibleToClient' in data) || data.screenshotsVisibleToClient is bool)
+        && (!('screenshotFrequencyMin' in data) || (data.screenshotFrequencyMin is number && data.screenshotFrequencyMin >= 1 && data.screenshotFrequencyMin <= 30))
+        && (!('screenshotFrequencyMax' in data) || (data.screenshotFrequencyMax is number && data.screenshotFrequencyMax >= 1 && data.screenshotFrequencyMax <= 30))
         && data.managerUid is string && data.managerUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRoleRequest(data) {
+      return data.keys().hasAll(['id', 'uid', 'email', 'displayName', 'requestedRole', 'message', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'uid', 'email', 'displayName', 'requestedRole', 'currentRole',
+          'message', 'source', 'status', 'reviewedByUid', 'reviewedByName', 'reviewNote',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.uid is string && data.uid.size() <= 128
+        && data.email is string && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.requestedRole in ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client']
+        && (!('currentRole' in data) || data.currentRole in ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'])
+        && data.message is string && data.message.size() <= 1000
+        && (!('source' in data) || data.source in ['desktop_tracker', 'web_app'])
+        && data.status in ['Pending', 'Approved', 'Rejected']
+        && isOptId(data, 'reviewedByUid')
+        && isOptStr(data, 'reviewedByName', 120)
+        && isOptStr(data, 'reviewNote', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTimeSession(data) {
+      return data.keys().hasAll([
+          'id', 'userUid', 'userName', 'userEmail', 'clientId', 'projectId', 'memo',
+          'startedAt', 'durationMinutes', 'billable', 'hourlyRateSnapshot',
+          'avgActivityPercent', 'screenshotCount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userUid', 'userName', 'userEmail', 'clientId', 'projectId', 'taskId', 'memo',
+          'startedAt', 'endedAt', 'durationMinutes', 'billable', 'hourlyRateSnapshot',
+          'avgActivityPercent', 'screenshotCount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.userUid is string && data.userUid.size() <= 128
+        && data.userName is string && data.userName.size() <= 120
+        && data.userEmail is string && data.userEmail.size() <= 200
+        && data.clientId is string && data.clientId.size() <= 128
+        && data.projectId is string && data.projectId.size() <= 128
+        && isOptId(data, 'taskId')
+        && data.memo is string && data.memo.size() <= 500
+        && data.startedAt is timestamp
+        && (!('endedAt' in data) || data.endedAt is timestamp)
+        && data.durationMinutes is number && data.durationMinutes >= 0 && data.durationMinutes <= 1440
+        && data.billable is bool
+        && data.hourlyRateSnapshot is number && data.hourlyRateSnapshot >= 0 && data.hourlyRateSnapshot <= 10000
+        && data.avgActivityPercent is number && data.avgActivityPercent >= 0 && data.avgActivityPercent <= 100
+        && data.screenshotCount is number && data.screenshotCount >= 0 && data.screenshotCount <= 500
+        && data.status in ['Active', 'Paused', 'Completed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScreenshot(data) {
+      return data.keys().hasAll([
+          'id', 'sessionId', 'projectId', 'clientId', 'userUid', 'userName',
+          'storagePath', 'imageUrl', 'memo', 'activityPercent', 'activeApp',
+          'activeWindowTitle', 'slotMinutes', 'visibleToClient', 'flagged',
+          'deleted', 'capturedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'sessionId', 'projectId', 'clientId', 'userUid', 'userName',
+          'storagePath', 'imageUrl', 'memo', 'activityPercent', 'activeApp',
+          'activeWindowTitle', 'slotMinutes', 'visibleToClient', 'flagged',
+          'deleted', 'deletedByUid', 'capturedAt', 'createdAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.sessionId is string && data.sessionId.size() <= 128
+        && data.projectId is string && data.projectId.size() <= 128
+        && data.clientId is string && data.clientId.size() <= 128
+        && data.userUid is string && data.userUid.size() <= 128
+        && data.userName is string && data.userName.size() <= 120
+        && data.storagePath is string && data.storagePath.size() <= 500
+        && data.imageUrl is string && data.imageUrl.size() <= 1200
+        && data.memo is string && data.memo.size() <= 500
+        && data.activityPercent is number && data.activityPercent >= 0 && data.activityPercent <= 100
+        && data.activeApp is string && data.activeApp.size() <= 160
+        && data.activeWindowTitle is string && data.activeWindowTitle.size() <= 300
+        && data.slotMinutes is number && data.slotMinutes >= 0 && data.slotMinutes <= 60
+        && data.visibleToClient is bool
+        && data.flagged is bool
+        && data.deleted is bool
+        && isOptId(data, 'deletedByUid')
+        && data.capturedAt is timestamp
         && data.createdAt is timestamp;
     }
 
@@ -1226,7 +1324,11 @@ service cloud.firestore {
       allow update: if isValidId(projectId) && isValidProject(incoming()) && incoming().createdAt == existing().createdAt && (
         isOwnerOrAdmin() || (
           isSalesOrManager() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'name', 'serviceId', 'status', 'startDate', 'dueDate', 'budgetUsd'])
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientId', 'name', 'serviceId', 'status', 'startDate', 'dueDate', 'budgetUsd',
+            'billingType', 'hourlyRateUsd', 'weeklyHourLimit', 'assignedMemberUids',
+            'screenshotsVisibleToClient', 'screenshotFrequencyMin', 'screenshotFrequencyMax'
+          ])
         ) || (
           isClient() &&
           (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid)) &&
@@ -1281,6 +1383,77 @@ service cloud.firestore {
         isOwnerOrAdmin() || (isStaff() && existing().userUid == request.auth.uid && incoming().userUid == request.auth.uid)
       );
       allow delete: if isValidId(logId) && (isOwnerOrAdmin() || (isStaff() && existing().userUid == request.auth.uid));
+    }
+
+    match /crm_role_requests/{requestId} {
+      allow get: if isValidId(requestId) && isVerified() && (
+        isOwnerOrAdmin() || existing().uid == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isOwnerOrAdmin() || existing().uid == request.auth.uid
+      );
+      allow create: if isValidId(requestId) && isVerified() && isValidRoleRequest(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'Pending'
+        && incoming().requestedRole in ['Manager', 'Sales', 'Team Member', 'Finance'];
+      allow update: if isValidId(requestId) && isOwnerOrAdmin() && isValidRoleRequest(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(requestId) && isOwnerOrAdmin();
+    }
+
+    match /crm_time_sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isVerified() && (
+        isOwnerOrAdmin() ||
+        (isStaff() && existing().userUid == request.auth.uid) ||
+        (isStaff() && callerRole() == 'Manager') ||
+        (isClient() && (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid)))
+      );
+      allow list: if isVerified() && (
+        isOwnerOrAdmin() ||
+        callerRole() == 'Manager' ||
+        (isStaff() && existing().userUid == request.auth.uid) ||
+        (isClient() && (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid)))
+      );
+      allow create: if isValidId(sessionId) && isStaff() && isValidTimeSession(incoming())
+        && incoming().userUid == request.auth.uid;
+      allow update: if isValidId(sessionId) && isValidTimeSession(incoming())
+        && incoming().userUid == existing().userUid
+        && incoming().createdAt == existing().createdAt
+        && (isOwnerOrAdmin() || (isStaff() && existing().userUid == request.auth.uid));
+      allow delete: if isValidId(sessionId) && isOwnerOrAdmin();
+    }
+
+    match /crm_screenshots/{screenshotId} {
+      allow get: if isValidId(screenshotId) && isVerified() && (
+        isOwnerOrAdmin() ||
+        callerRole() == 'Manager' ||
+        (isStaff() && existing().userUid == request.auth.uid) ||
+        (
+          isClient() &&
+          existing().visibleToClient == true &&
+          existing().deleted == false &&
+          (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid))
+        )
+      );
+      allow list: if isVerified() && (
+        isOwnerOrAdmin() ||
+        callerRole() == 'Manager' ||
+        (isStaff() && existing().userUid == request.auth.uid) ||
+        (
+          isClient() &&
+          existing().visibleToClient == true &&
+          existing().deleted == false &&
+          (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid))
+        )
+      );
+      allow create: if isValidId(screenshotId) && isStaff() && isValidScreenshot(incoming())
+        && incoming().userUid == request.auth.uid;
+      allow update: if isValidId(screenshotId) && isValidScreenshot(incoming())
+        && incoming().userUid == existing().userUid
+        && incoming().createdAt == existing().createdAt
+        && (isOwnerOrAdmin() || (isStaff() && existing().userUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['memo'])));
+      allow delete: if isValidId(screenshotId) && isOwnerOrAdmin();
     }
 
     match /crm_files/{fileId} {

@@ -25,6 +25,7 @@ import {
   isStaffRole,
   type CrmAuditLog,
   type CrmClient,
+  type CrmRoleRequest,
   type CrmStaffPublic,
   type CrmUser,
   type EmailRole,
@@ -49,16 +50,18 @@ export const TeamPage: React.FC<TeamPageProps> = ({
   const { showToast } = useToast();
 
   const isAdmin = profile ? isOwnerOrAdminRole(profile.role) : false;
-  const [tab, setTab] = useState<'roles' | 'directory' | 'audit'>(isAdmin ? 'roles' : 'directory');
+  const [tab, setTab] = useState<'roles' | 'requests' | 'directory' | 'audit'>(isAdmin ? 'roles' : 'directory');
   const [roleFilter, setRoleFilter] = useState<'All' | UserRole>('All');
   const [localSearch, setLocalSearch] = useState('');
 
   const [staffPublic, setStaffPublic] = useState<CrmStaffPublic[]>([]);
   const [users, setUsers] = useState<CrmUser[]>([]);
   const [emailRoles, setEmailRoles] = useState<EmailRole[]>([]);
+  const [roleRequests, setRoleRequests] = useState<CrmRoleRequest[]>([]);
   const [auditLogs, setAuditLogs] = useState<CrmAuditLog[]>([]);
   const [clients, setClients] = useState<CrmClient[]>([]);
   const [loading, setLoading] = useState(true);
+  const [processingReqId, setProcessingReqId] = useState<string | null>(null);
 
   const [selectedUserUid, setSelectedUserUid] = useState<string | null>(null);
   const [smtpStatus, setSmtpStatus] = useState<SmtpStatusResponse | null>(null);
@@ -81,15 +84,19 @@ export const TeamPage: React.FC<TeamPageProps> = ({
       setStaffPublic(staffRes.items);
 
       if (isAdmin) {
-        const [uRes, eRes, aRes, cRes, smtpRes] = await Promise.all([
+        const [uRes, eRes, reqRes, aRes, cRes, smtpRes] = await Promise.all([
           listCollectionPage<CrmUser>('crm_users', [], 150),
           listCollectionPage<EmailRole>('email_roles', [], 100).catch(() => ({ items: [] as EmailRole[] })),
+          listCollectionPage<CrmRoleRequest>('crm_role_requests', [], 100).catch(() => ({ items: [] as CrmRoleRequest[] })),
           listCollectionPage<CrmAuditLog>('crm_audit_log', [], 150),
           listCollectionPage<CrmClient>('crm_clients', [], 120),
           getSmtpStatus().catch(() => null),
         ]);
         setUsers(uRes.items);
         setEmailRoles(eRes.items);
+        setRoleRequests(
+          [...reqRes.items].sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0))
+        );
         setAuditLogs(
           [...aRes.items].sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0))
         );
@@ -115,6 +122,78 @@ export const TeamPage: React.FC<TeamPageProps> = ({
       onConsumeInitialUser?.();
     }
   }, [initialUserUid, loading, users, onConsumeInitialUser]);
+
+  const pendingRoleRequestsCount = roleRequests.filter((r) => r.status === 'Pending').length;
+
+  const handleReviewRoleRequest = async (req: CrmRoleRequest, decision: 'Approved' | 'Rejected') => {
+    if (!profile || !isAdmin) return;
+    setProcessingReqId(req.id);
+    try {
+      const emailLower = req.email.trim().toLowerCase();
+      if (decision === 'Approved') {
+        await createDocumentWithId('email_roles', emailLower, {
+          email: emailLower,
+          role: req.requestedRole,
+          clientIds: [],
+          assignedBy: profile.uid,
+          updatedAt: serverTimestamp(),
+        });
+        const existingUser = users.find((u) => u.uid === req.uid);
+        if (existingUser) {
+          await updateDocumentFields('crm_users', req.uid, {
+            role: req.requestedRole,
+            active: true,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await createDocumentWithId('crm_staff_public', req.uid, {
+          uid: req.uid,
+          displayName: clampStr(req.displayName || emailLower, 120),
+          role: req.requestedRole,
+        });
+      }
+      await updateDocumentFields('crm_role_requests', req.id, {
+        status: decision,
+        reviewedByUid: profile.uid,
+        reviewedByName: clampStr(profile.displayName || profile.email, 120),
+        reviewNote:
+          decision === 'Approved'
+            ? `Approved as ${req.requestedRole}`
+            : 'Request declined by administrator',
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        action: decision === 'Approved' ? 'APPROVE_ROLE_REQUEST' : 'REJECT_ROLE_REQUEST',
+        entityType: 'crm_role_requests',
+        entityId: req.id,
+        summary: `${decision} tracker role request for ${emailLower} (${req.requestedRole}).`,
+      });
+      void notifyActivity({
+        eventType: 'approval_update',
+        category: 'team',
+        priority: 'important',
+        title: `Role Request ${decision}: ${req.requestedRole}`,
+        body:
+          decision === 'Approved'
+            ? `Your request for the ${req.requestedRole} role was approved by ${profile.displayName}. You can now sign in and track time in the IGDMA Desktop Tracker.`
+            : `Your team role request for ${req.requestedRole} was declined by ${profile.displayName}.`,
+        linkTab: 'workdiary',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        recipientEmails: [emailLower],
+        notifyAgencyLeadership: false,
+      });
+      showToast(
+        decision === 'Approved' ? `Approved as ${req.requestedRole}` : 'Request rejected',
+        'success',
+      );
+      await loadData();
+    } catch (err) {
+      showToast('Could not update role request', 'error', err instanceof Error ? err.message : undefined);
+    } finally {
+      setProcessingReqId(null);
+    }
+  };
 
   const handleAssignEmailRole = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -488,17 +567,30 @@ export const TeamPage: React.FC<TeamPageProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-lg overflow-x-auto max-w-full">
           {isAdmin && (
-            <button
-              type="button"
-              onClick={() => setTab('roles')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-                tab === 'roles'
-                  ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              All Users &amp; Roles ({users.length})
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setTab('roles')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                  tab === 'roles'
+                    ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                All Users &amp; Roles ({users.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('requests')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                  tab === 'requests'
+                    ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Role Requests ({pendingRoleRequestsCount})
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -645,6 +737,72 @@ export const TeamPage: React.FC<TeamPageProps> = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {tab === 'requests' && isAdmin && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Desktop Tracker &amp; Team Role Requests
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Users without an approved team role submit requests here before they can run the Windows Time Tracker.
+            </p>
+          </div>
+          {roleRequests.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+              No role requests yet. When a user signs into the tracker without a team role, their request appears here.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {roleRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {req.displayName}
+                      </p>
+                      <StatusBadge status={req.status} />
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {req.email} · Requested role:{' '}
+                      <span className="font-medium text-slate-800 dark:text-slate-200">
+                        {req.requestedRole}
+                      </span>
+                      {req.source ? ` · via ${req.source === 'desktop_tracker' ? 'Desktop Tracker' : 'Web App'}` : ''}
+                    </p>
+                    <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5">
+                      {req.message}
+                    </p>
+                  </div>
+                  {req.status === 'Pending' && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={processingReqId === req.id}
+                        onClick={() => void handleReviewRoleRequest(req, 'Approved')}
+                        className="px-3.5 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-50"
+                      >
+                        Approve as {req.requestedRole}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={processingReqId === req.id}
+                        onClick={() => void handleReviewRoleRequest(req, 'Rejected')}
+                        className="px-3 h-8 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-50"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

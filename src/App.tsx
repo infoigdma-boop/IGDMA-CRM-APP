@@ -18,6 +18,7 @@ import { OrdersPage } from './pages/OrdersPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { TasksPage } from './pages/TasksPage';
 import { WorkReportsPage } from './pages/WorkReportsPage';
+import { WorkDiaryPage } from './pages/WorkDiaryPage';
 import { FinancePage } from './pages/FinancePage';
 import { TimeLogsPage } from './pages/TimeLogsPage';
 import { FilesPage } from './pages/FilesPage';
@@ -266,6 +267,8 @@ const WorkspaceRouter: React.FC = () => {
         );
       case 'reports':
         return guardByCms('reports', <WorkReportsPage searchQuery={searchQuery} />);
+      case 'workdiary':
+        return guardByCms('workdiary', <WorkDiaryPage onNavigate={handleNavigate} />);
       case 'timelogs':
         return guardByCms('timelogs', <TimeLogsPage />);
       case 'files':

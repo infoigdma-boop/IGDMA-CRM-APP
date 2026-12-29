@@ -49,6 +49,9 @@ const TONE_MAP: Record<string, string> = {
   Disqualified: 'text-rose-700 dark:text-rose-400',
   Churned: 'text-rose-700 dark:text-rose-400',
   Cancelled: 'text-slate-500 dark:text-slate-400',
+  Flagged: 'text-amber-700 dark:text-amber-400',
+  Deleted: 'text-rose-700 dark:text-rose-400',
+  Hourly: 'text-indigo-700 dark:text-indigo-400',
   // Neutral
   New: 'text-slate-700 dark:text-slate-300',
   Draft: 'text-slate-600 dark:text-slate-400',

@@ -88,6 +88,7 @@ export type AppTab =
   | 'projects'
   | 'tasks'
   | 'reports'
+  | 'workdiary'
   | 'finance'
   | 'timelogs'
   | 'files'
@@ -382,6 +383,10 @@ export interface CrmOnboarding {
   updatedAt: Timestamp | null;
 }
 
+export type ProjectBillingType = 'fixed' | 'monthly' | 'hourly';
+export type RoleRequestStatus = 'Pending' | 'Approved' | 'Rejected';
+export type TimeSessionStatus = 'Active' | 'Paused' | 'Completed';
+
 export interface CrmProject {
   id: string;
   clientId: string;
@@ -394,7 +399,74 @@ export interface CrmProject {
   startDate: string;
   dueDate: string;
   budgetUsd: number;
+  billingType?: ProjectBillingType;
+  hourlyRateUsd?: number;
+  weeklyHourLimit?: number;
+  assignedMemberUids?: string[];
+  screenshotsVisibleToClient?: boolean;
+  screenshotFrequencyMin?: number;
+  screenshotFrequencyMax?: number;
   managerUid: string;
+  createdAt: Timestamp | null;
+}
+
+export interface CrmRoleRequest {
+  id: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  requestedRole: UserRole;
+  currentRole?: UserRole;
+  message: string;
+  source?: 'desktop_tracker' | 'web_app';
+  status: RoleRequestStatus;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  reviewNote?: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface CrmTimeSession {
+  id: string;
+  userUid: string;
+  userName: string;
+  userEmail: string;
+  clientId: string;
+  projectId: string;
+  taskId?: string;
+  memo: string;
+  startedAt: Timestamp | null;
+  endedAt?: Timestamp | null;
+  durationMinutes: number;
+  billable: boolean;
+  hourlyRateSnapshot: number;
+  avgActivityPercent: number;
+  screenshotCount: number;
+  status: TimeSessionStatus;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface CrmScreenshot {
+  id: string;
+  sessionId: string;
+  projectId: string;
+  clientId: string;
+  userUid: string;
+  userName: string;
+  storagePath: string;
+  imageUrl: string;
+  memo: string;
+  activityPercent: number;
+  activeApp: string;
+  activeWindowTitle: string;
+  slotMinutes: number;
+  visibleToClient: boolean;
+  flagged: boolean;
+  deleted: boolean;
+  deletedByUid?: string;
+  capturedAt: Timestamp | null;
   createdAt: Timestamp | null;
 }
 
@@ -1150,13 +1222,14 @@ export const DEFAULT_MENU_ITEMS: MenuItemConfig[] = [
   { id: 'tasks', label: 'Tasks', section: 'Delivery', order: 11, visible: true, mobilePinned: true },
   { id: 'reports', label: 'Work Reports', section: 'Delivery', order: 12, visible: true, mobilePinned: false },
   { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 13, visible: true, mobilePinned: false },
-  { id: 'files', label: 'Files', section: 'Delivery', order: 14, visible: true, mobilePinned: false },
-  { id: 'finance', label: 'Finance', section: 'Operations', order: 15, visible: true, mobilePinned: false },
-  { id: 'approvals', label: 'Approvals', section: 'Operations', order: 16, visible: true, mobilePinned: false },
-  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 17, visible: true, mobilePinned: false },
-  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 18, visible: true, mobilePinned: false },
-  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 19, visible: true, mobilePinned: false },
-  { id: 'settings', label: 'Settings', section: 'Administration', order: 20, visible: true, mobilePinned: false },
+  { id: 'workdiary', label: 'Work Diary', section: 'Delivery', order: 14, visible: true, mobilePinned: false },
+  { id: 'files', label: 'Files', section: 'Delivery', order: 15, visible: true, mobilePinned: false },
+  { id: 'finance', label: 'Finance', section: 'Operations', order: 16, visible: true, mobilePinned: false },
+  { id: 'approvals', label: 'Approvals', section: 'Operations', order: 17, visible: true, mobilePinned: false },
+  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 18, visible: true, mobilePinned: false },
+  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 19, visible: true, mobilePinned: false },
+  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 20, visible: true, mobilePinned: false },
+  { id: 'settings', label: 'Settings', section: 'Administration', order: 21, visible: true, mobilePinned: false },
 ];
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
@@ -1182,6 +1255,7 @@ export const DEFAULT_PERMISSIONS: Partial<Record<AppTab, UserRole[]>> = {
   projects: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   tasks: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   reports: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  workdiary: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   timelogs: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance'],
   files: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   finance: ['Owner', 'Admin', 'Finance', 'Manager', 'Client'],

@@ -532,6 +532,7 @@ async function bootstrap() {
     'projects',
     'tasks',
     'reports',
+    'workdiary',
     'files',
     'finance',
     'approvals',

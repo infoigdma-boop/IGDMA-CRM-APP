@@ -1,0 +1,16 @@
+{
+  "projectId": "striped-hybrid-1bcxw",
+  "appId": "1:61198990169:web:47e9bfecac1927e5ad6a48",
+  "apiKey": "AIzaSyA_ahAlULQlKCAjqTxDcrPYbEg5lBmXevw",
+  "authDomain": "striped-hybrid-1bcxw.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-985a9bea-8d32-484a-8a9b-e779417c371b",
+  "storageBucket": "striped-hybrid-1bcxw.firebasestorage.app",
+  "messagingSenderId": "61198990169",
+  "oAuthClientId": "61198990169-u3ml7hu7o6ua6kvrnamqfq1a8ngou5it.apps.googleusercontent.com",
+  "driveOAuthClientId": "618230923483-ek566bf2iqpim04pgeqfv9ssk76jdlvu.apps.googleusercontent.com",
+  "bootstrapOwnerEmail": "info.igdma@gmail.com",
+  "crmBaseUrl": "https://app.igdma.com",
+  "updateManifestUrl": "",
+  "driveFolderName": "iTracker Screenshots",
+  "driveShareMode": "anyone_reader"
+}

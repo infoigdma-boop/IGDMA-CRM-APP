@@ -3,6 +3,7 @@ import {
   Bell,
   Briefcase,
   Building2,
+  Camera,
   CheckSquare,
   ChevronLeft,
   ChevronRight,
@@ -147,6 +148,13 @@ export const NAV_ITEMS: NavItem[] = [
     section: 'Delivery',
     icon: Clock,
     roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance'],
+  },
+  {
+    id: 'workdiary',
+    label: 'Work Diary',
+    section: 'Delivery',
+    icon: Camera,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   },
   {
     id: 'files',

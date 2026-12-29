@@ -1,0 +1,51 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function userDoc() {
+      return firestore.get(/databases/ai-studio-985a9bea-8d32-484a-8a9b-e779417c371b/documents/crm_users/$(request.auth.uid)).data;
+    }
+
+    function isOwnerOrAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email.lower() == 'info.igdma@gmail.com' ||
+        userDoc().role in ['Owner', 'Admin']
+      );
+    }
+
+    function isStaff() {
+      return isSignedIn() && userDoc().role in ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance'];
+    }
+
+    function isClientOf(clientId) {
+      return isSignedIn() && userDoc().role == 'Client' && (
+        clientId in userDoc().clientIds ||
+        clientId == ('cli_' + request.auth.uid)
+      );
+    }
+
+    // Desktop Time Tracker Work Diary Screenshots
+    // Path: /tracker/{clientId}/{projectId}/{userUid}/{fileName}
+    match /tracker/{clientId}/{projectId}/{userUid}/{fileName} {
+      allow read: if isSignedIn() && (
+        isOwnerOrAdmin() ||
+        userDoc().role == 'Manager' ||
+        request.auth.uid == userUid ||
+        isClientOf(clientId)
+      );
+      allow write: if (isOwnerOrAdmin() || isStaff())
+        && request.auth.uid == userUid
+        && request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+      allow delete: if isOwnerOrAdmin();
+    }
+
+    // Deny everything else by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

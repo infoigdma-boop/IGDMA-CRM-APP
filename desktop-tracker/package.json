@@ -1,0 +1,58 @@
+{
+  "name": "itracker",
+  "productName": "iTracker",
+  "version": "1.0.0",
+  "description": "iTracker — IGDMA Agency desktop time tracker with randomized screenshots, activity % tracking, active window logging, and idle auto-pause.",
+  "main": "main.js",
+  "author": "IGDMA Agency",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "build:renderer": "esbuild src/renderer.js --bundle --outfile=renderer/bundle.js --platform=browser --format=iife --target=es2020 --minify",
+    "start": "npm run build:renderer && electron .",
+    "dist:win": "npm run build:renderer && electron-builder --win nsis --x64",
+    "release:patch": "npm version patch --no-git-tag-version && npm run dist:win",
+    "release:minor": "npm version minor --no-git-tag-version && npm run dist:win",
+    "release:major": "npm version major --no-git-tag-version && npm run dist:win"
+  },
+  "dependencies": {
+    "firebase": "^11.4.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.25.0"
+  },
+  "build": {
+    "appId": "com.igdma.itracker",
+    "productName": "iTracker",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "firebase-config.json",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "iTracker-Setup-${version}.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "iTracker"
+    }
+  }
+}

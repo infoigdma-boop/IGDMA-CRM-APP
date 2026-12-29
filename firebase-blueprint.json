@@ -618,6 +618,81 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "senderUid", "senderName", "text", "reactions", "readBy", "edited", "createdAt"]
+    },
+    "CrmRoleRequest": {
+      "title": "CrmRoleRequest",
+      "description": "In-app request from a user without an approved team role asking Admin/Owner to grant tracker/team access.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "requestedRole": { "type": "string", "enum": ["Owner", "Admin", "Manager", "Sales", "Team Member", "Finance", "Client"] },
+        "currentRole": { "type": "string", "enum": ["Owner", "Admin", "Manager", "Sales", "Team Member", "Finance", "Client"] },
+        "message": { "type": "string", "maxLength": 1000 },
+        "source": { "type": "string", "enum": ["desktop_tracker", "web_app"] },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Rejected"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "email", "displayName", "requestedRole", "message", "status", "createdAt", "updatedAt"]
+    },
+    "CrmTimeSession": {
+      "title": "CrmTimeSession",
+      "description": "Desktop tracker work session rolled up per Start to Stop interval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "taskId": { "type": "string", "maxLength": 128 },
+        "memo": { "type": "string", "maxLength": 500 },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "durationMinutes": { "type": "number" },
+        "billable": { "type": "boolean" },
+        "hourlyRateSnapshot": { "type": "number" },
+        "avgActivityPercent": { "type": "number" },
+        "screenshotCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Active", "Paused", "Completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userUid", "userName", "userEmail", "clientId", "projectId", "memo", "startedAt", "durationMinutes", "billable", "hourlyRateSnapshot", "avgActivityPercent", "screenshotCount", "status", "createdAt", "updatedAt"]
+    },
+    "CrmScreenshot": {
+      "title": "CrmScreenshot",
+      "description": "Metadata for an auto-captured desktop Work Diary screenshot stored in Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "imageUrl": { "type": "string", "maxLength": 1200 },
+        "memo": { "type": "string", "maxLength": 500 },
+        "activityPercent": { "type": "number" },
+        "activeApp": { "type": "string", "maxLength": 160 },
+        "activeWindowTitle": { "type": "string", "maxLength": 300 },
+        "slotMinutes": { "type": "number" },
+        "visibleToClient": { "type": "boolean" },
+        "flagged": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "deletedByUid": { "type": "string", "maxLength": 128 },
+        "capturedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sessionId", "projectId", "clientId", "userUid", "userName", "storagePath", "imageUrl", "memo", "activityPercent", "activeApp", "activeWindowTitle", "slotMinutes", "visibleToClient", "flagged", "deleted", "capturedAt", "createdAt"]
     }
   },
   "firestore": {
@@ -650,6 +725,9 @@
     "/crm_broadcasts/{broadcastId}": { "schema": { "$ref": "#/entities/CrmBroadcast" }, "description": "Admin role-targeted broadcasts ledger." },
     "/crm_audit_log/{logId}": { "schema": { "$ref": "#/entities/CrmAuditLog" }, "description": "Append-only audit trail." },
     "/crm_approvals/{approvalId}": { "schema": { "$ref": "#/entities/CrmApprovalRequest" }, "description": "Owner & Admin approval requests for client projects and major changes." },
+    "/crm_role_requests/{requestId}": { "schema": { "$ref": "#/entities/CrmRoleRequest" }, "description": "Team role access requests submitted from desktop tracker or web app." },
+    "/crm_time_sessions/{sessionId}": { "schema": { "$ref": "#/entities/CrmTimeSession" }, "description": "Active and completed desktop time tracker sessions." },
+    "/crm_screenshots/{screenshotId}": { "schema": { "$ref": "#/entities/CrmScreenshot" }, "description": "Work Diary screenshot metadata pointing to Firebase Storage objects." },
     "/ichat_rooms/{roomId}": { "schema": { "$ref": "#/entities/IChatRoom" }, "description": "iChat rooms." },
     "/ichat_rooms/{roomId}/messages/{messageId}": { "schema": { "$ref": "#/entities/IChatMessage" }, "description": "iChat messages subcollection." }
   }

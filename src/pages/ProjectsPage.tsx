@@ -30,8 +30,10 @@ import {
   type CrmProject,
   type CrmService,
   type CrmServiceTemplate,
+  type CrmStaffPublic,
   type CrmTask,
   type Priority,
+  type ProjectBillingType,
   type ProjectStatus,
 } from '../types/crm';
 
@@ -53,6 +55,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [clients, setClients] = useState<CrmClient[]>([]);
   const [services, setServices] = useState<CrmService[]>([]);
+  const [staffDirectory, setStaffDirectory] = useState<CrmStaffPublic[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -65,6 +68,13 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
     startDate: new Date().toISOString().slice(0, 10),
     dueDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
     budgetUsd: '2500',
+    billingType: 'fixed' as ProjectBillingType,
+    hourlyRateUsd: '40',
+    weeklyHourLimit: '40',
+    assignedMemberUids: [] as string[],
+    screenshotsVisibleToClient: true,
+    screenshotFrequencyMin: '6',
+    screenshotFrequencyMax: '9',
     spawnTemplate: true,
   });
 
@@ -105,14 +115,16 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
       setServices(svcs.items);
 
       if (isStaffRole(profile.role)) {
-        const [pRes, cRes, tRes] = await Promise.all([
+        const [pRes, cRes, tRes, sRes] = await Promise.all([
           listCollectionPage<CrmProject>('crm_projects', [], 50),
           listCollectionPage<CrmClient>('crm_clients', [], 50),
           listCollectionPage<CrmTask>('crm_tasks', [], 100),
+          listCollectionPage<CrmStaffPublic>('crm_staff_public', [], 100),
         ]);
         setProjects(pRes.items);
         setClients(cRes.items);
         setTasks(tRes.items);
+        setStaffDirectory(sRes.items.filter((s) => isStaffRole(s.role)));
       } else if (profile.clientIds.length > 0) {
         const ids = profile.clientIds.slice(0, 10);
         const [pRes, cRes, tRes] = await Promise.all([
@@ -175,6 +187,8 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         const targetClient = clients.find((c) => c.id === targetClientId);
 
         if (isOwnerOrAdmin) {
+          const minShots = Math.max(1, Math.min(30, Math.round(Number(form.screenshotFrequencyMin) || 6)));
+          const maxShots = Math.max(minShots, Math.min(30, Math.round(Number(form.screenshotFrequencyMax) || 9)));
           await updateDocumentFields('crm_projects', editing.id, {
             clientId: targetClientId,
             ...(form.serviceId ? { serviceId: form.serviceId } : {}),
@@ -183,6 +197,13 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
             startDate: form.startDate,
             dueDate: form.dueDate,
             budgetUsd: nextBudget,
+            billingType: form.billingType,
+            hourlyRateUsd: Math.max(0, Math.min(10000, Number(form.hourlyRateUsd) || 0)),
+            weeklyHourLimit: Math.max(0, Math.min(168, Number(form.weeklyHourLimit) || 0)),
+            assignedMemberUids: form.assignedMemberUids.slice(0, 50),
+            screenshotsVisibleToClient: Boolean(form.screenshotsVisibleToClient),
+            screenshotFrequencyMin: minShots,
+            screenshotFrequencyMax: maxShots,
           });
           if (form.status !== editing.status) {
             void notifyActivity({
@@ -227,6 +248,19 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           if (clampStr(form.name, 160) !== editing.name) minorPatch.name = clampStr(form.name, 160);
           if (form.startDate !== editing.startDate) minorPatch.startDate = form.startDate;
           if (form.serviceId && form.serviceId !== (editing.serviceId || '')) minorPatch.serviceId = form.serviceId;
+          const minShots = Math.max(1, Math.min(30, Math.round(Number(form.screenshotFrequencyMin) || 6)));
+          const maxShots = Math.max(minShots, Math.min(30, Math.round(Number(form.screenshotFrequencyMax) || 9)));
+          if (form.billingType !== (editing.billingType || 'fixed')) minorPatch.billingType = form.billingType;
+          if ((Number(form.hourlyRateUsd) || 0) !== (editing.hourlyRateUsd || 0)) {
+            minorPatch.hourlyRateUsd = Math.max(0, Math.min(10000, Number(form.hourlyRateUsd) || 0));
+          }
+          if ((Number(form.weeklyHourLimit) || 0) !== (editing.weeklyHourLimit || 0)) {
+            minorPatch.weeklyHourLimit = Math.max(0, Math.min(168, Number(form.weeklyHourLimit) || 0));
+          }
+          minorPatch.assignedMemberUids = form.assignedMemberUids.slice(0, 50);
+          minorPatch.screenshotsVisibleToClient = Boolean(form.screenshotsVisibleToClient);
+          minorPatch.screenshotFrequencyMin = minShots;
+          minorPatch.screenshotFrequencyMax = maxShots;
           if (
             form.status !== editing.status &&
             form.status !== 'Completed' &&
@@ -331,6 +365,8 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         const cleanName = clampStr(form.name, 160);
         const budgetNum = Math.max(0, Number(form.budgetUsd) || 0);
 
+        const minShots = Math.max(1, Math.min(30, Math.round(Number(form.screenshotFrequencyMin) || 6)));
+        const maxShots = Math.max(minShots, Math.min(30, Math.round(Number(form.screenshotFrequencyMax) || 9)));
         const payload: Record<string, unknown> = {
           id,
           clientId: targetClientId,
@@ -341,6 +377,17 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           startDate: form.startDate,
           dueDate: form.dueDate,
           budgetUsd: budgetNum,
+          ...(isStaff
+            ? {
+                billingType: form.billingType,
+                hourlyRateUsd: Math.max(0, Math.min(10000, Number(form.hourlyRateUsd) || 0)),
+                weeklyHourLimit: Math.max(0, Math.min(168, Number(form.weeklyHourLimit) || 0)),
+                assignedMemberUids: form.assignedMemberUids.slice(0, 50),
+                screenshotsVisibleToClient: Boolean(form.screenshotsVisibleToClient),
+                screenshotFrequencyMin: minShots,
+                screenshotFrequencyMax: maxShots,
+              }
+            : {}),
           managerUid: profile.uid,
           createdAt: serverTimestamp(),
         };
@@ -533,6 +580,15 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           </div>
           <p className="text-xs text-slate-500">
             {clientName(r.clientId)} · {serviceName(r.serviceId)}
+            {r.billingType === 'hourly' && (
+              <>
+                {' '}· Hourly ({formatMoney(r.hourlyRateUsd || 0, 'USD')}/hr
+                {r.weeklyHourLimit ? `, ${r.weeklyHourLimit}h/wk cap` : ''})
+              </>
+            )}
+            {r.assignedMemberUids && r.assignedMemberUids.length > 0 && (
+              <> · {r.assignedMemberUids.length} assigned</>
+            )}
           </p>
         </div>
       ),
@@ -633,6 +689,13 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                 startDate: new Date().toISOString().slice(0, 10),
                 dueDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
                 budgetUsd: String(services[0]?.defaultRateUsd || 2500),
+                billingType: 'fixed',
+                hourlyRateUsd: '40',
+                weeklyHourLimit: '40',
+                assignedMemberUids: profile ? [profile.uid] : [],
+                screenshotsVisibleToClient: true,
+                screenshotFrequencyMin: '6',
+                screenshotFrequencyMax: '9',
                 spawnTemplate: isStaff,
               });
               setModalOpen(true);
@@ -686,6 +749,13 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
               startDate: row.startDate,
               dueDate: row.dueDate,
               budgetUsd: String(row.budgetUsd),
+              billingType: row.billingType || 'fixed',
+              hourlyRateUsd: String(row.hourlyRateUsd ?? 40),
+              weeklyHourLimit: String(row.weeklyHourLimit ?? 40),
+              assignedMemberUids: row.assignedMemberUids ? [...row.assignedMemberUids] : [],
+              screenshotsVisibleToClient: row.screenshotsVisibleToClient !== false,
+              screenshotFrequencyMin: String(row.screenshotFrequencyMin ?? 6),
+              screenshotFrequencyMax: String(row.screenshotFrequencyMax ?? 9),
               spawnTemplate: false,
             });
             setModalOpen(true);
@@ -712,6 +782,13 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   startDate: new Date().toISOString().slice(0, 10),
                   dueDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
                   budgetUsd: String(services[0]?.defaultRateUsd || 2500),
+                  billingType: 'fixed',
+                  hourlyRateUsd: '40',
+                  weeklyHourLimit: '40',
+                  assignedMemberUids: profile ? [profile.uid] : [],
+                  screenshotsVisibleToClient: true,
+                  screenshotFrequencyMin: '6',
+                  screenshotFrequencyMax: '9',
                   spawnTemplate: isStaff,
                 });
                 setModalOpen(true);
@@ -833,6 +910,136 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
               className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             />
           </div>
+          {isStaff && (
+            <div className="sm:col-span-2 pt-3 mt-1 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <div>
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Billing Model &amp; Desktop Time Tracker
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Assign team members who can track this project in the Windows Desktop Tracker.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Billing Type
+                  </label>
+                  <select
+                    value={form.billingType}
+                    onChange={(e) => setForm({ ...form, billingType: e.target.value as ProjectBillingType })}
+                    className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  >
+                    <option value="fixed">Fixed Price</option>
+                    <option value="monthly">Monthly Retainer</option>
+                    <option value="hourly">Hourly (Tracked)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Hourly Rate (USD)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="10000"
+                    step="0.5"
+                    value={form.hourlyRateUsd}
+                    onChange={(e) => setForm({ ...form, hourlyRateUsd: e.target.value })}
+                    className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Weekly Hour Cap
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="168"
+                    value={form.weeklyHourLimit}
+                    onChange={(e) => setForm({ ...form, weeklyHourLimit: e.target.value })}
+                    className="w-full h-10 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Min Screenshots / hr
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="30"
+                    value={form.screenshotFrequencyMin}
+                    onChange={(e) => setForm({ ...form, screenshotFrequencyMin: e.target.value })}
+                    className="w-full h-9 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Max Screenshots / hr
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="30"
+                    value={form.screenshotFrequencyMax}
+                    onChange={(e) => setForm({ ...form, screenshotFrequencyMax: e.target.value })}
+                    className="w-full h-9 px-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={form.screenshotsVisibleToClient}
+                  onChange={(e) => setForm({ ...form, screenshotsVisibleToClient: e.target.checked })}
+                  className="rounded border-slate-300"
+                />
+                Allow client to view Work Diary screenshots &amp; activity for this project
+              </label>
+              {staffDirectory.length > 0 && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    Assigned Team Members ({form.assignedMemberUids.length})
+                  </label>
+                  <div className="max-h-32 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800">
+                    {staffDirectory.map((member) => {
+                      const checked = form.assignedMemberUids.includes(member.uid);
+                      return (
+                        <label
+                          key={member.uid}
+                          className="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setForm((prev) => ({
+                                  ...prev,
+                                  assignedMemberUids: checked
+                                    ? prev.assignedMemberUids.filter((u) => u !== member.uid)
+                                    : [...prev.assignedMemberUids, member.uid],
+                                }));
+                              }}
+                              className="rounded border-slate-300"
+                            />
+                            <span className="truncate text-slate-800 dark:text-slate-200">
+                              {member.displayName}
+                            </span>
+                          </span>
+                          <span className="text-[11px] text-slate-500 shrink-0">{member.role}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           {!editing && isStaff && (
             <label className="sm:col-span-2 flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
               <input

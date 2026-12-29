@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https://drive.google.com https://*.googleusercontent.com https://firebasestorage.googleapis.com https://*.firebasestorage.app; connect-src 'self' https://www.googleapis.com https://*.googleapis.com https://*.firebaseio.com https://*.firebasestorage.app https://*.firebaseapp.com wss://*.firebaseio.com;"
+    />
+    <title>iTracker</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body data-theme="dark">
+    <div id="app" class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">IG</div>
+          <div class="brand-text">
+            <span class="brand-title">iTracker</span>
+            <span class="brand-sub" id="version-label">v1.0.0 · Windows</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="theme-toggle" class="icon-btn" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+          </button>
+          <button id="signout-btn" class="icon-btn hidden" type="button" title="Sign out" aria-label="Sign out">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+              <polyline points="16 17 21 12 16 7"></polyline>
+              <line x1="21" y1="12" x2="9" y2="12"></line>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Global inline toast / feedback -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- Loading view -->
+      <main id="view-loading" class="view center-view">
+        <div class="spinner"></div>
+        <p class="muted">Connecting to IGDMA workspace...</p>
+      </main>
+
+      <!-- Sign In view -->
+      <main id="view-login" class="view hidden">
+        <section class="panel">
+          <h1 class="heading">Sign in to track time</h1>
+          <p class="muted">Use your IGDMA team account. Approved team members can track hourly and assigned projects with automatic Work Diary captures.</p>
+
+          <form id="login-form" class="stack">
+            <label class="field">
+              <span>Email address</span>
+              <input id="login-email" type="email" autocomplete="email" placeholder="you@igdma.com" required />
+            </label>
+            <label class="field">
+              <span>Password</span>
+              <input id="login-password" type="password" autocomplete="current-password" placeholder="Enter password" required />
+            </label>
+            <button id="login-submit" class="btn btn-primary" type="submit">Sign In</button>
+          </form>
+
+          <div class="divider"><span>or</span></div>
+
+          <button id="google-login-btn" class="btn btn-secondary" type="button">
+            Continue with Google (Browser)
+          </button>
+
+          <div class="inline-links">
+            <button id="signup-toggle-btn" class="link-btn" type="button">Create account</button>
+            <button id="reset-password-btn" class="link-btn" type="button">Set / reset password</button>
+          </div>
+          <p class="hint">Google-only CRM users can click <strong>Set / reset password</strong> to sign in here with email &amp; password immediately.</p>
+          <div id="login-error" class="alert alert-error hidden"></div>
+        </section>
+      </main>
+
+      <!-- Email Verification Gate -->
+      <main id="view-verify-email" class="view hidden">
+        <section class="panel">
+          <div class="badge-row">
+            <span class="badge badge-warn">Email Verification Required</span>
+          </div>
+          <h1 class="heading">Verify your email address</h1>
+          <p class="muted">For workspace security, your email (<strong id="verify-email-addr"></strong>) must be verified before requesting a role or tracking time.</p>
+          <div class="stack">
+            <button id="resend-verify-btn" class="btn btn-primary" type="button">Resend Verification Email</button>
+            <button id="recheck-verify-btn" class="btn btn-secondary" type="button">I&apos;ve Verified — Check Again</button>
+            <button id="verify-signout-btn" class="btn btn-ghost" type="button">Sign Out</button>
+          </div>
+        </section>
+      </main>
+
+      <!-- Team Role Gate -->
+      <main id="view-role-gate" class="view hidden">
+        <section class="panel">
+          <div class="badge-row">
+            <span class="badge badge-warn">Team Role Required</span>
+          </div>
+          <h1 class="heading">No active team role found</h1>
+          <p class="muted" id="role-gate-message">
+            This tracker is strictly for approved IGDMA team members. Your account currently does not have a team role assigned.
+          </p>
+
+          <div class="account-strip">
+            <div>
+              <div class="account-name" id="gate-user-name">User</div>
+              <div class="account-email" id="gate-user-email">email@example.com</div>
+            </div>
+            <span class="badge badge-neutral" id="gate-current-role">Unassigned</span>
+          </div>
+
+          <div id="pending-request-box" class="alert alert-info hidden"></div>
+
+          <form id="role-request-form" class="stack">
+            <label class="field">
+              <span>Requested team role</span>
+              <select id="req-role">
+                <option value="Team Member">Team Member</option>
+                <option value="Manager">Manager</option>
+                <option value="Sales">Sales</option>
+                <option value="Finance">Finance</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Message to Admin</span>
+              <textarea id="req-message" rows="3" maxlength="900" placeholder="Briefly describe your role, department, or assigned projects..." required></textarea>
+            </label>
+            <button id="req-submit-btn" class="btn btn-primary" type="submit">Request Team Role</button>
+          </form>
+
+          <div class="row-actions">
+            <button id="gate-recheck-btn" class="btn btn-secondary" type="button">Check Again</button>
+            <button id="gate-signout-btn" class="btn btn-ghost" type="button">Sign Out</button>
+          </div>
+        </section>
+      </main>
+
+      <!-- Main Tracker View -->
+      <main id="view-tracker" class="view hidden">
+        <!-- Profile & Role summary -->
+        <section class="user-bar">
+          <div>
+            <div class="user-name" id="tracker-user-name">Team Member</div>
+            <div class="user-role-line" id="tracker-user-role">Team Member</div>
+          </div>
+          <div id="offline-badge" class="badge badge-warn hidden">Queued: 0</div>
+        </section>
+
+        <!-- Google Drive Storage Connection -->
+        <section class="drive-bar panel">
+          <div class="drive-info">
+            <div class="drive-title">
+              <span id="drive-status-label">Google Drive not connected</span>
+            </div>
+            <div id="drive-status-sub" class="muted-sm">Free 15 GB storage on your own Drive</div>
+          </div>
+          <button id="drive-connect-btn" class="btn btn-secondary btn-sm" type="button">Connect Drive</button>
+        </section>
+
+        <!-- Timer Card -->
+        <section class="panel timer-panel">
+          <div class="timer-top">
+            <span id="session-status-label" class="status-text">Ready to track</span>
+            <span id="capture-rate-label" class="mono muted-sm">6–9 shots/hr</span>
+          </div>
+          <div id="timer-display" class="timer-clock mono">00:00:00</div>
+          <div class="timer-meta">
+            <div class="meta-box">
+              <span class="meta-label">Activity</span>
+              <span id="activity-readout" class="meta-value mono">—</span>
+            </div>
+            <div class="meta-box">
+              <span class="meta-label">This Week</span>
+              <span id="weekly-readout" class="meta-value mono">0.0h</span>
+            </div>
+            <div class="meta-box">
+              <span class="meta-label">Shots</span>
+              <span id="shots-readout" class="meta-value mono">0</span>
+            </div>
+          </div>
+          <div id="weekly-progress-wrap" class="progress-wrap hidden">
+            <div class="progress-track">
+              <div id="weekly-progress-fill" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <div class="progress-caption">
+              <span id="weekly-cap-text">0.0 / 0h weekly cap</span>
+            </div>
+          </div>
+          <div class="timer-actions">
+            <button id="toggle-track-btn" class="btn btn-primary btn-lg" type="button">Start Tracking</button>
+            <button id="stop-track-btn" class="btn btn-secondary btn-lg hidden" type="button">Stop &amp; Save</button>
+          </div>
+        </section>
+
+        <!-- Project & Memo Card -->
+        <section class="panel stack-sm">
+          <label class="field">
+            <span>Project</span>
+            <select id="project-select">
+              <option value="">Loading assigned projects...</option>
+            </select>
+          </label>
+          <div id="project-billing-note" class="muted-sm"></div>
+
+          <label class="field">
+            <span>Task (optional)</span>
+            <select id="task-select">
+              <option value="">No specific task</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>What are you working on? (Memo)</span>
+            <input id="memo-input" type="text" maxlength="200" placeholder="e.g. Landing page hero layout & QA" />
+          </label>
+        </section>
+
+        <!-- Latest Capture Preview -->
+        <section id="last-capture-card" class="panel capture-card hidden">
+          <div class="capture-head">
+            <span class="meta-label">Latest capture</span>
+            <span id="last-capture-time" class="mono muted-sm"></span>
+          </div>
+          <div class="capture-body">
+            <img id="last-capture-img" alt="Latest captured screenshot preview" />
+            <div class="capture-info">
+              <div id="last-capture-app" class="capture-app">Desktop</div>
+              <div id="last-capture-activity" class="muted-sm mono">0% activity</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Footer Controls -->
+        <footer class="footer-bar">
+          <button id="open-diary-btn" class="btn btn-ghost btn-sm" type="button">Open Work Diary</button>
+          <button id="check-update-btn" class="btn btn-ghost btn-sm" type="button">Check Updates</button>
+          <button id="refresh-projects-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+        </footer>
+        <p class="privacy-note">Tracks mouse &amp; input activity counts only — zero keystroke content logging. Random screenshots save to your own Google Drive (free, app-created files only).</p>
+      </main>
+
+      <!-- Idle Auto-Pause Modal -->
+      <div id="idle-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="idle-title">
+        <div class="modal-card">
+          <span class="badge badge-warn">Idle Auto-Pause</span>
+          <h2 id="idle-title" class="heading">No activity for 10 minutes</h2>
+          <p class="muted">
+            Your timer has been paused automatically after <strong id="idle-minutes-text">10</strong> minutes of inactivity. Choose how to handle this idle period:
+          </p>
+          <div class="stack">
+            <button id="idle-discard-resume-btn" class="btn btn-primary" type="button">Discard Idle Time &amp; Resume</button>
+            <button id="idle-keep-paused-btn" class="btn btn-secondary" type="button">Stay Paused</button>
+            <button id="idle-stop-btn" class="btn btn-ghost" type="button">Stop &amp; Save Session</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="./bundle.js"></script>
+  </body>
+</html>
