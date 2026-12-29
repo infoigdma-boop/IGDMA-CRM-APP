@@ -24,6 +24,7 @@ import {
 } from '../services/firestoreService';
 import { createChatRoom } from '../services/ichatService';
 import { submitApprovalRequest } from '../services/approvalService';
+import { notifyActivity } from '../services/notificationService';
 import { ClientDetailDrawer } from '../components/clients/ClientDetailDrawer';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { KpiCard } from '../components/ui/KpiCard';
@@ -294,6 +295,18 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
         entityId: client.id,
         summary: `Changed client "${client.name}" status from ${client.status} to ${nextStatus}.`,
       });
+      void notifyActivity({
+        eventType: 'project_created',
+        category: 'team',
+        priority: nextStatus === 'Churned' ? 'urgent' : 'normal',
+        title: `Client status: ${client.name} → ${nextStatus}`,
+        body: `${profile.displayName} changed "${client.name}" status from ${client.status} to ${nextStatus}.`,
+        linkTab: 'clients',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        notifyAgencyLeadership: true,
+        clientName: client.name,
+      });
       showToast(`${client.name} marked ${nextStatus}`, 'success');
       await loadClients();
     } catch (err) {
@@ -410,6 +423,18 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
           entityType: 'crm_clients',
           entityId: id,
           summary: `Onboarded client ${form.name}`,
+        });
+        void notifyActivity({
+          eventType: 'user_invited',
+          category: 'team',
+          priority: 'important',
+          title: `New client workspace: ${clampStr(form.name, 90)}`,
+          body: `${profile.displayName} onboarded client "${form.name}" (${form.currency} · ${form.status}).`,
+          linkTab: 'clients',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          notifyAgencyLeadership: true,
+          clientName: form.name,
         });
         showToast(
           'Client created',

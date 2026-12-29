@@ -5,14 +5,19 @@ import {
   listCollectionPage,
   makeId,
   stripUndefined,
+  writeAuditLog,
 } from './firestoreService';
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
   type AppTab,
+  type BroadcastTone,
   type CrmStaffPublic,
+  type CrmUser,
   type NotificationCategory,
   type NotificationEventKey,
+  type NotificationPriority,
   type NotificationSettings,
+  type UserRole,
 } from '../types/crm';
 
 export interface LocalAlertPrefs {
@@ -198,6 +203,9 @@ export interface NotifyActivityParams {
   linkTab: AppTab;
   actorUid: string;
   actorName: string;
+  priority?: NotificationPriority;
+  broadcastId?: string;
+  targetRole?: string;
   recipientUids?: string[];
   notifyAgencyLeadership?: boolean;
   recipientEmails?: string[];
@@ -243,6 +251,9 @@ export async function notifyActivity(params: NotifyActivityParams): Promise<void
               read: false,
               linkTab: params.linkTab,
               category: params.category,
+              priority: params.priority || 'normal',
+              broadcastId: params.broadcastId,
+              targetRole: params.targetRole ? clampStr(params.targetRole, 40) : undefined,
               actorUid: params.actorUid,
               actorName: clampStr(params.actorName, 120),
               createdAt: serverTimestamp(),
@@ -282,4 +293,212 @@ export async function notifyActivity(params: NotifyActivityParams): Promise<void
   } catch {
     // Non-blocking best-effort dispatch
   }
+}
+
+export interface SendInviteEmailResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  error?: string;
+}
+
+export async function sendUserInvitationEmail(params: {
+  email: string;
+  role: UserRole;
+  clientNames?: string[];
+  inviterName: string;
+  personalNote?: string;
+}): Promise<SendInviteEmailResult> {
+  try {
+    const user = auth.currentUser;
+    if (!user) return { ok: false, error: 'Authentication required.' };
+    const token = await user.getIdToken();
+    const res = await fetch('/api/notifications/invite', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        email: params.email.trim().toLowerCase(),
+        role: params.role,
+        clientNames: params.clientNames || [],
+        inviterName: params.inviterName,
+        personalNote: params.personalNote || '',
+      }),
+    });
+    const data = (await res.json()) as {
+      ok?: boolean;
+      skipped?: boolean;
+      reason?: string;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'Failed to send invite email.' };
+    }
+    return {
+      ok: true,
+      skipped: data.skipped,
+      reason: data.reason,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error sending invite email.',
+    };
+  }
+}
+
+export interface SendRoleBroadcastParams {
+  title: string;
+  message: string;
+  tone: BroadcastTone;
+  targetRoles: UserRole[];
+  targetUserUids?: string[];
+  linkTab?: AppTab;
+  sendInApp: boolean;
+  sendEmail: boolean;
+  sender: { uid: string; displayName: string; email: string };
+  users: CrmUser[];
+}
+
+export interface SendRoleBroadcastResult {
+  broadcastId: string;
+  inAppCount: number;
+  emailSentCount: number;
+  emailSkippedReason?: string;
+}
+
+export async function sendRoleBroadcast(params: SendRoleBroadcastParams): Promise<SendRoleBroadcastResult> {
+  const broadcastId = makeId('brd');
+  const title = clampStr(params.title, 160);
+  const message = clampStr(params.message, 2000);
+  const roleSet = new Set<UserRole>(params.targetRoles);
+  const explicitUidSet = new Set<string>(params.targetUserUids || []);
+
+  const matchedUsers = params.users.filter((u) => {
+    if (!u.active) return false;
+    if (explicitUidSet.size > 0 && explicitUidSet.has(u.uid)) return true;
+    return roleSet.has(u.role);
+  });
+
+  const priority: NotificationPriority =
+    params.tone === 'urgent' ? 'urgent' : params.tone === 'important' ? 'important' : 'normal';
+  const targetRoleSummary = params.targetRoles.join(', ').slice(0, 40) || 'Selected';
+
+  let inAppCount = 0;
+  if (params.sendInApp && matchedUsers.length > 0) {
+    const writes = await Promise.allSettled(
+      matchedUsers.map((recipient) => {
+        const notifId = makeId('ntf');
+        return setDoc(
+          doc(db, 'crm_notifications', notifId),
+          stripUndefined({
+            id: notifId,
+            recipientUid: recipient.uid,
+            title,
+            body: clampStr(message, 600),
+            read: false,
+            linkTab: params.linkTab || 'notifications',
+            category: 'announcement',
+            priority,
+            broadcastId,
+            targetRole: targetRoleSummary,
+            actorUid: params.sender.uid,
+            actorName: clampStr(params.sender.displayName || params.sender.email, 120),
+            createdAt: serverTimestamp(),
+          }),
+        );
+      }),
+    );
+    inAppCount = writes.filter((w) => w.status === 'fulfilled').length;
+  }
+
+  let emailSentCount = 0;
+  let emailSkippedReason: string | undefined;
+  if (params.sendEmail && matchedUsers.length > 0) {
+    const emails = Array.from(
+      new Set(
+        matchedUsers
+          .map((u) => u.email.trim().toLowerCase())
+          .filter((e) => e.includes('@')),
+      ),
+    );
+    if (emails.length > 0) {
+      const user = auth.currentUser;
+      if (user) {
+        try {
+          const token = await user.getIdToken();
+          const res = await fetch('/api/notifications/broadcast', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              title,
+              message,
+              tone: params.tone,
+              targetRoles: params.targetRoles,
+              recipientEmails: emails,
+              linkTab: params.linkTab || 'notifications',
+              senderName: params.sender.displayName || params.sender.email,
+            }),
+          });
+          const json = (await res.json()) as {
+            ok?: boolean;
+            count?: number;
+            skipped?: boolean;
+            reason?: string;
+            error?: string;
+          };
+          if (json.ok && !json.skipped) {
+            emailSentCount = typeof json.count === 'number' ? json.count : emails.length;
+          } else {
+            emailSkippedReason = json.reason || json.error || 'Email delivery skipped.';
+          }
+        } catch (err) {
+          emailSkippedReason = err instanceof Error ? err.message : 'Email request failed.';
+        }
+      }
+    }
+  }
+
+  await setDoc(
+    doc(db, 'crm_broadcasts', broadcastId),
+    stripUndefined({
+      id: broadcastId,
+      title,
+      message,
+      tone: params.tone,
+      targetRoles: params.targetRoles,
+      targetUserUids:
+        params.targetUserUids && params.targetUserUids.length > 0
+          ? params.targetUserUids.slice(0, 100)
+          : undefined,
+      linkTab: params.linkTab || 'notifications',
+      sendInApp: params.sendInApp,
+      sendEmail: params.sendEmail,
+      recipientCount: matchedUsers.length,
+      emailSentCount,
+      senderUid: params.sender.uid,
+      senderName: clampStr(params.sender.displayName || params.sender.email, 120),
+      senderEmail: clampStr(params.sender.email, 200),
+      createdAt: serverTimestamp(),
+    }),
+  );
+
+  await writeAuditLog({
+    action: 'SEND_ROLE_BROADCAST',
+    entityType: 'crm_broadcasts',
+    entityId: broadcastId,
+    summary: `Broadcast "${title}" sent to ${matchedUsers.length} user(s) [${params.targetRoles.join(', ')}]`,
+  });
+
+  return {
+    broadcastId,
+    inAppCount,
+    emailSentCount,
+    emailSkippedReason,
+  };
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   Briefcase,
   Building2,
   CheckSquare,
@@ -22,6 +23,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { collection, limit, onSnapshot, query } from 'firebase/firestore';
+import { db } from '../../config/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { useSiteConfig } from '../../context/SiteConfigContext';
 import { getCollectionCount, where } from '../../services/firestoreService';
@@ -55,6 +58,13 @@ export const NAV_ITEMS: NavItem[] = [
     label: 'iChat',
     section: 'Core',
     icon: MessageSquare,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  },
+  {
+    id: 'notifications',
+    label: 'Notifications',
+    section: 'Core',
+    icon: Bell,
     roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   },
   {
@@ -198,10 +208,30 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [logoBroken, setLogoBroken] = useState(false);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
+  const [unreadNotifsCount, setUnreadNotifsCount] = useState(0);
 
   useEffect(() => {
     setLogoBroken(false);
   }, [config.branding.logoUrl]);
+
+  useEffect(() => {
+    if (!profile?.uid) {
+      setUnreadNotifsCount(0);
+      return;
+    }
+    const q = query(
+      collection(db, 'crm_notifications'),
+      where('recipientUid', '==', profile.uid),
+      where('read', '==', false),
+      limit(50),
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => setUnreadNotifsCount(snap.size),
+      () => {},
+    );
+    return unsub;
+  }, [profile?.uid]);
 
   useEffect(() => {
     if (!profile || !isOwnerOrAdminRole(profile.role)) {
@@ -342,6 +372,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                       >
                         <Icon className="w-4 h-4 shrink-0" />
                         {!collapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+                        {!collapsed && item.id === 'notifications' && unreadNotifsCount > 0 && (
+                          <span className="ml-auto px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono text-[10px] font-semibold tabular-nums">
+                            {unreadNotifsCount > 49 ? '49+' : unreadNotifsCount}
+                          </span>
+                        )}
                         {!collapsed && item.id === 'approvals' && pendingApprovalsCount > 0 && (
                           <span className="ml-auto px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[10px] font-semibold tabular-nums">
                             {pendingApprovalsCount}
@@ -434,7 +469,12 @@ export const AppShell: React.FC<AppShellProps> = ({
                             }`}
                           >
                             <Icon className="w-4 h-4 shrink-0" />
-                            <span>{item.label}</span>
+                            <span className="flex-1 text-left">{item.label}</span>
+                            {item.id === 'notifications' && unreadNotifsCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono text-[10px] font-semibold tabular-nums">
+                                {unreadNotifsCount > 49 ? '49+' : unreadNotifsCount}
+                              </span>
+                            )}
                           </button>
                         );
                       })}

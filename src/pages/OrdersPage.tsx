@@ -264,8 +264,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       });
 
       void notifyActivity({
-        eventType: 'task_approval',
-        category: 'approval',
+        eventType: 'order_updated',
+        category: 'order',
+        priority: 'important',
         title: `Order ${order.orderNumber} accepted`,
         body: `${profile.displayName} accepted your order for "${order.serviceName}". Delivery is scheduled by ${formatDate(order.dueDate)}.`,
         linkTab: 'orders',
@@ -310,8 +311,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
         summary: `Marked order ${selectedOrder.orderNumber} (${selectedOrder.serviceName}) as Delivered.`,
       });
       void notifyActivity({
-        eventType: 'file_shared',
-        category: 'file',
+        eventType: 'order_updated',
+        category: 'order',
+        priority: 'important',
         title: `Order ${selectedOrder.orderNumber} delivered`,
         body: `${profile.displayName} delivered "${selectedOrder.serviceName}". Review deliverables in Orders.`,
         linkTab: 'orders',
@@ -433,8 +435,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       });
 
       void notifyActivity({
-        eventType: 'task_approval',
-        category: 'project',
+        eventType: 'order_updated',
+        category: 'order',
+        priority: nextStatus === 'Revision Requested' ? 'urgent' : 'important',
         title: `Order ${order.orderNumber}: ${nextStatus}`,
         body:
           nextStatus === 'Revision Requested'

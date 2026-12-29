@@ -508,10 +508,49 @@ async function bootstrap() {
     task_created: { badge: 'New Task', accent: '#4f46e5' },
     task_approval: { badge: 'Deliverable Review', accent: '#059669' },
     project_created: { badge: 'New Project', accent: '#0d9488' },
+    order_placed: { badge: 'New Order', accent: '#2563eb' },
+    order_updated: { badge: 'Order Update', accent: '#0d9488' },
+    approval_update: { badge: 'Approval Queue', accent: '#d97706' },
+    user_invited: { badge: 'Team & Onboarding', accent: '#4f46e5' },
     invoice_sent: { badge: 'Invoice', accent: '#b45309' },
     payment_recorded: { badge: 'Payment', accent: '#059669' },
     file_shared: { badge: 'Shared Asset', accent: '#334155' },
+    admin_broadcast: { badge: 'Announcement', accent: '#2563eb' },
   };
+
+  const ALLOWED_CTA_TABS = new Set([
+    'dashboard',
+    'ichat',
+    'notifications',
+    'leads',
+    'deals',
+    'services',
+    'orders',
+    'clients',
+    'projects',
+    'tasks',
+    'files',
+    'finance',
+    'approvals',
+    'team',
+    'settings',
+  ]);
+
+  function buildWorkspaceCtaUrl(rawTab: unknown): string {
+    const linkTab = sanitizeHeaderText(rawTab || 'dashboard', 30);
+    const tabSlug = ALLOWED_CTA_TABS.has(linkTab) ? linkTab : 'dashboard';
+    const appOrigin = sanitizeHeaderText(process.env.APP_URL || '', 300);
+    if (!appOrigin) return '';
+    try {
+      const parsed = new URL(appOrigin);
+      if (parsed.protocol === 'https:') {
+        return `${parsed.origin}/#/${tabSlug}`;
+      }
+    } catch {
+      return '';
+    }
+    return '';
+  }
 
   function checkNotifRateLimit(uid: string): boolean {
     const now = Date.now();
@@ -674,21 +713,7 @@ async function bootstrap() {
       return;
     }
 
-    const linkTab = sanitizeHeaderText(body.linkTab || 'dashboard', 30);
-    const allowedTabs = new Set(['dashboard', 'ichat', 'clients', 'projects', 'tasks', 'files', 'finance', 'settings']);
-    const tabSlug = allowedTabs.has(linkTab) ? linkTab : 'dashboard';
-    const appOrigin = sanitizeHeaderText(process.env.APP_URL || '', 300);
-    let ctaUrl = '';
-    if (appOrigin) {
-      try {
-        const parsed = new URL(appOrigin);
-        if (parsed.protocol === 'https:') {
-          ctaUrl = `${parsed.origin}/#/${tabSlug}`;
-        }
-      } catch {
-        ctaUrl = '';
-      }
-    }
+    const ctaUrl = buildWorkspaceCtaUrl(body.linkTab);
 
     const details = [
       { label: 'Triggered By', value: actorName },
@@ -722,6 +747,191 @@ async function bootstrap() {
         html,
       });
       res.json({ ok: true, messageId: info.messageId, count: recipients.length });
+    } catch (err) {
+      res.status(502).json({ ok: false, error: formatSmtpError(err, settings.host) });
+    }
+  });
+
+  // Branded invitation email when Owner/Admin pre-assigns a user role by email
+  app.post('/api/notifications/invite', requireAdmin, async (req, res) => {
+    const caller = res.locals.caller as VerifiedCaller;
+    if (!checkRateLimit(caller.uid)) {
+      res.status(429).json({ ok: false, error: 'Too many invitations sent recently. Try again shortly.' });
+      return;
+    }
+
+    const { settings, configured } = readSmtpSettings();
+    if (!configured) {
+      res.json({ ok: true, skipped: true, reason: 'SMTP not configured.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      email?: unknown;
+      role?: unknown;
+      clientNames?: unknown;
+      inviterName?: unknown;
+      personalNote?: unknown;
+    };
+    const email = sanitizeHeaderText(body.email, 200).toLowerCase();
+    if (!isValidEmail(email)) {
+      res.status(400).json({ ok: false, error: 'Please provide a valid email address.' });
+      return;
+    }
+
+    const validRoles = new Set(['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client']);
+    const roleRaw = sanitizeHeaderText(body.role || 'Client', 40);
+    const role = validRoles.has(roleRaw) ? roleRaw : 'Client';
+    const inviterName = sanitizeHeaderText(body.inviterName || caller.email, 100);
+    const personalNote = String(body.personalNote ?? '').trim().slice(0, 600);
+    const clientList = Array.isArray(body.clientNames)
+      ? body.clientNames
+          .slice(0, 8)
+          .map((c) => sanitizeHeaderText(c, 80))
+          .filter(Boolean)
+      : [];
+
+    const ctaUrl = buildWorkspaceCtaUrl('dashboard');
+    const summaryParts = [
+      `You have been invited by ${inviterName} to join ${settings.fromName} with the ${role} role.`,
+      personalNote ? `Note from ${inviterName}: "${personalNote}"` : '',
+      'Sign in using this exact email address (Google Sign-In or verified email) to unlock your workspace immediately.',
+    ].filter(Boolean);
+
+    const summary = summaryParts.join('\n\n');
+    const details = [
+      { label: 'Invited Email', value: email },
+      { label: 'Assigned Role', value: role },
+      { label: 'Linked Workspaces', value: clientList.length > 0 ? clientList.join(', ') : role === 'Client' ? 'Self-service ready' : 'Agency Workspace' },
+      { label: 'Invited By', value: inviterName },
+    ];
+
+    const title = `You're invited to ${settings.fromName}`;
+    const subject = sanitizeHeaderText(`[Workspace Invite] Join ${settings.fromName} as ${role}`, 160);
+    const html = buildNotificationEmailHtml({
+      agencyName: settings.fromName,
+      badge: 'Workspace Invite',
+      accentHex: '#4f46e5',
+      title,
+      summary,
+      actorName: inviterName,
+      details,
+      ctaUrl: ctaUrl || undefined,
+    });
+    const text = `${title}\n\n${summary}\n\nRole: ${role}${clientList.length > 0 ? `\nWorkspaces: ${clientList.join(', ')}` : ''}${ctaUrl ? `\nOpen workspace: ${ctaUrl}` : ''}`;
+
+    try {
+      const transporter = createTransporter(settings);
+      const info = await transporter.sendMail({
+        from: `"${settings.fromName.replace(/"/g, '')}" <${settings.fromEmail}>`,
+        to: email,
+        replyTo: caller.email,
+        subject,
+        text,
+        html,
+      });
+      res.json({ ok: true, messageId: info.messageId, count: 1 });
+    } catch (err) {
+      res.status(502).json({ ok: false, error: formatSmtpError(err, settings.host) });
+    }
+  });
+
+  // Role-targeted Admin Broadcast via SMTP (BCC batching for privacy)
+  app.post('/api/notifications/broadcast', requireAdmin, async (req, res) => {
+    const caller = res.locals.caller as VerifiedCaller;
+    if (!checkRateLimit(caller.uid)) {
+      res.status(429).json({ ok: false, error: 'Email rate limit reached. Try again shortly.' });
+      return;
+    }
+
+    const { settings, configured } = readSmtpSettings();
+    if (!configured) {
+      res.json({ ok: true, skipped: true, reason: 'SMTP not configured.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      title?: unknown;
+      message?: unknown;
+      tone?: unknown;
+      targetRoles?: unknown;
+      recipientEmails?: unknown;
+      linkTab?: unknown;
+      senderName?: unknown;
+    };
+
+    const title = sanitizeHeaderText(body.title, 150);
+    const message = String(body.message ?? '').trim().slice(0, 2000);
+    if (!title || !message) {
+      res.status(400).json({ ok: false, error: 'Broadcast title and message are required.' });
+      return;
+    }
+
+    const toneMap: Record<string, { badge: string; accent: string }> = {
+      update: { badge: 'Workspace Update', accent: '#2563eb' },
+      important: { badge: 'Important Notice', accent: '#d97706' },
+      urgent: { badge: 'Urgent Action', accent: '#dc2626' },
+      celebration: { badge: 'Milestone', accent: '#059669' },
+    };
+    const toneKey = sanitizeHeaderText(body.tone || 'update', 24);
+    const toneMeta = toneMap[toneKey] || toneMap.update;
+
+    const targetRoles = Array.isArray(body.targetRoles)
+      ? body.targetRoles.slice(0, 10).map((r) => sanitizeHeaderText(r, 40)).filter(Boolean)
+      : [];
+
+    const emailSet = new Set<string>();
+    if (Array.isArray(body.recipientEmails)) {
+      for (const raw of body.recipientEmails.slice(0, 100)) {
+        const cleaned = sanitizeHeaderText(raw, 200).toLowerCase();
+        if (isValidEmail(cleaned)) emailSet.add(cleaned);
+      }
+    }
+
+    const allRecipients = Array.from(emailSet);
+    if (allRecipients.length === 0) {
+      res.json({ ok: true, skipped: true, reason: 'No valid email recipients matched.' });
+      return;
+    }
+
+    const senderName = sanitizeHeaderText(body.senderName || caller.email, 100);
+    const ctaUrl = buildWorkspaceCtaUrl(body.linkTab || 'notifications');
+    const details = [
+      { label: 'Sent By', value: senderName },
+      { label: 'Audience', value: targetRoles.length > 0 ? targetRoles.join(', ') : 'Selected Members' },
+    ];
+
+    const subject = sanitizeHeaderText(`[${toneMeta.badge}] ${title}`, 160);
+    const html = buildNotificationEmailHtml({
+      agencyName: settings.fromName,
+      badge: toneMeta.badge,
+      accentHex: toneMeta.accent,
+      title,
+      summary: message,
+      actorName: senderName,
+      details,
+      ctaUrl: ctaUrl || undefined,
+    });
+    const text = `${toneMeta.badge}: ${title}\n\n${message}\n\nSent by: ${senderName}${ctaUrl ? `\nOpen workspace: ${ctaUrl}` : ''}`;
+
+    try {
+      const transporter = createTransporter(settings);
+      const chunkSize = 45;
+      let sentCount = 0;
+      for (let i = 0; i < allRecipients.length; i += chunkSize) {
+        const chunk = allRecipients.slice(i, i + chunkSize);
+        await transporter.sendMail({
+          from: `"${settings.fromName.replace(/"/g, '')}" <${settings.fromEmail}>`,
+          to: chunk.length === 1 ? chunk[0] : settings.fromEmail,
+          bcc: chunk.length > 1 ? chunk.join(', ') : undefined,
+          replyTo: caller.email,
+          subject,
+          text,
+          html,
+        });
+        sentCount += chunk.length;
+      }
+      res.json({ ok: true, count: sentCount });
     } catch (err) {
       res.status(502).json({ ok: false, error: formatSmtpError(err, settings.host) });
     }

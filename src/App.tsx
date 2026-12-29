@@ -21,6 +21,7 @@ import { FilesPage } from './pages/FilesPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
 import { TeamPage } from './pages/TeamPage';
 import { IChatPage } from './pages/IChatPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import { SheetsStudioPage } from './pages/SheetsStudioPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AdminControlPage } from './pages/AdminControlPage';
@@ -188,6 +189,11 @@ const WorkspaceRouter: React.FC = () => {
         return guardByCms('approvals', <ApprovalsPage searchQuery={searchQuery} />);
       case 'ichat':
         return guardByCms('ichat', <IChatPage />);
+      case 'notifications':
+        return guardByCms(
+          'notifications',
+          <NotificationsPage searchQuery={searchQuery} onNavigate={handleNavigate} />,
+        );
       case 'team':
         return guardByCms(
           'team',

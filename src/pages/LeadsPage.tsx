@@ -13,6 +13,7 @@ import {
   updateDocumentFields,
   writeAuditLog,
 } from '../services/firestoreService';
+import { notifyActivity } from '../services/notificationService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -159,6 +160,17 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ searchQuery }) => {
           entityId: id,
           summary: `Added lead ${form.name} (${form.companyName})`,
         });
+        void notifyActivity({
+          eventType: 'project_created',
+          category: 'team',
+          title: `New lead: ${clampStr(form.companyName || form.name, 90)}`,
+          body: `${profile.displayName} added lead ${form.name} (${form.companyName}, est. $${budget.toLocaleString()}/mo via ${form.source}).`,
+          linkTab: 'leads',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          notifyAgencyLeadership: true,
+          amountLabel: `$${budget.toLocaleString()}/mo`,
+        });
         showToast('Lead added', 'success');
       }
       setModalOpen(false);
@@ -200,6 +212,17 @@ export const LeadsPage: React.FC<LeadsPageProps> = ({ searchQuery }) => {
         entityType: 'crm_leads',
         entityId: lead.id,
         summary: `Converted lead ${lead.companyName} into deal ${dealId}`,
+      });
+      void notifyActivity({
+        eventType: 'project_created',
+        category: 'finance',
+        priority: 'important',
+        title: `Lead converted: ${clampStr(lead.companyName, 90)}`,
+        body: `${profile.displayName} converted ${lead.name} (${lead.companyName}) into an active sales pipeline deal.`,
+        linkTab: 'deals',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        notifyAgencyLeadership: true,
       });
       showToast('Converted to deal', 'success', `${lead.companyName} added to pipeline.`);
       await loadPage(false);

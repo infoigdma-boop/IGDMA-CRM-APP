@@ -63,6 +63,7 @@ export type AppTab =
   | 'approvals'
   | 'team'
   | 'ichat'
+  | 'notifications'
   | 'sheets'
   | 'admin'
   | 'settings';
@@ -425,8 +426,11 @@ export type NotificationCategory =
   | 'task'
   | 'approval'
   | 'project'
+  | 'order'
+  | 'team'
   | 'finance'
   | 'file'
+  | 'announcement'
   | 'system';
 
 export type NotificationEventKey =
@@ -434,9 +438,17 @@ export type NotificationEventKey =
   | 'task_created'
   | 'task_approval'
   | 'project_created'
+  | 'order_placed'
+  | 'order_updated'
+  | 'approval_update'
+  | 'user_invited'
   | 'invoice_sent'
   | 'payment_recorded'
-  | 'file_shared';
+  | 'file_shared'
+  | 'admin_broadcast';
+
+export type NotificationPriority = 'normal' | 'important' | 'urgent';
+export type BroadcastTone = 'update' | 'important' | 'urgent' | 'celebration';
 
 export interface NotificationSettings {
   emailEnabled: boolean;
@@ -452,9 +464,14 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
     task_created: true,
     task_approval: true,
     project_created: true,
+    order_placed: true,
+    order_updated: true,
+    approval_update: true,
+    user_invited: true,
     invoice_sent: true,
     payment_recorded: true,
     file_shared: true,
+    admin_broadcast: true,
   },
 };
 
@@ -466,8 +483,29 @@ export interface CrmNotification {
   read: boolean;
   linkTab?: AppTab;
   category?: NotificationCategory;
+  priority?: NotificationPriority;
+  broadcastId?: string;
+  targetRole?: string;
   actorUid?: string;
   actorName?: string;
+  createdAt: Timestamp | null;
+}
+
+export interface CrmBroadcast {
+  id: string;
+  title: string;
+  message: string;
+  tone: BroadcastTone;
+  targetRoles: UserRole[];
+  targetUserUids?: string[];
+  linkTab?: AppTab;
+  sendInApp: boolean;
+  sendEmail: boolean;
+  recipientCount: number;
+  emailSentCount: number;
+  senderUid: string;
+  senderName: string;
+  senderEmail: string;
   createdAt: Timestamp | null;
 }
 
@@ -588,6 +626,7 @@ export type AnnouncementTone = 'info' | 'success' | 'warning';
 export type AdminCmsTab =
   | 'branding'
   | 'announcement'
+  | 'notifications'
   | 'menus'
   | 'dashboard'
   | 'services'
@@ -869,21 +908,22 @@ export const ACCENT_PRESETS: Record<
 export const DEFAULT_MENU_ITEMS: MenuItemConfig[] = [
   { id: 'dashboard', label: 'Dashboard', section: 'Core', order: 0, visible: true, mobilePinned: true },
   { id: 'ichat', label: 'iChat', section: 'Core', order: 1, visible: true, mobilePinned: true },
-  { id: 'leads', label: 'Leads', section: 'Sales', order: 2, visible: true, mobilePinned: false },
-  { id: 'deals', label: 'Deals & Proposals', section: 'Sales', order: 3, visible: true, mobilePinned: false },
-  { id: 'services', label: 'Services', section: 'Sales', order: 4, visible: true, mobilePinned: false },
-  { id: 'orders', label: 'Orders', section: 'Sales', order: 5, visible: true, mobilePinned: false },
-  { id: 'clients', label: 'Clients', section: 'Delivery', order: 6, visible: true, mobilePinned: false },
-  { id: 'projects', label: 'Projects', section: 'Delivery', order: 7, visible: true, mobilePinned: true },
-  { id: 'tasks', label: 'Tasks', section: 'Delivery', order: 8, visible: true, mobilePinned: true },
-  { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 9, visible: true, mobilePinned: false },
-  { id: 'files', label: 'Files', section: 'Delivery', order: 10, visible: true, mobilePinned: false },
-  { id: 'finance', label: 'Finance', section: 'Operations', order: 11, visible: true, mobilePinned: false },
-  { id: 'approvals', label: 'Approvals', section: 'Operations', order: 12, visible: true, mobilePinned: false },
-  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 13, visible: true, mobilePinned: false },
-  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 14, visible: true, mobilePinned: false },
-  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 15, visible: true, mobilePinned: false },
-  { id: 'settings', label: 'Settings', section: 'Administration', order: 16, visible: true, mobilePinned: false },
+  { id: 'notifications', label: 'Notifications', section: 'Core', order: 2, visible: true, mobilePinned: false },
+  { id: 'leads', label: 'Leads', section: 'Sales', order: 3, visible: true, mobilePinned: false },
+  { id: 'deals', label: 'Deals & Proposals', section: 'Sales', order: 4, visible: true, mobilePinned: false },
+  { id: 'services', label: 'Services', section: 'Sales', order: 5, visible: true, mobilePinned: false },
+  { id: 'orders', label: 'Orders', section: 'Sales', order: 6, visible: true, mobilePinned: false },
+  { id: 'clients', label: 'Clients', section: 'Delivery', order: 7, visible: true, mobilePinned: false },
+  { id: 'projects', label: 'Projects', section: 'Delivery', order: 8, visible: true, mobilePinned: true },
+  { id: 'tasks', label: 'Tasks', section: 'Delivery', order: 9, visible: true, mobilePinned: true },
+  { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 10, visible: true, mobilePinned: false },
+  { id: 'files', label: 'Files', section: 'Delivery', order: 11, visible: true, mobilePinned: false },
+  { id: 'finance', label: 'Finance', section: 'Operations', order: 12, visible: true, mobilePinned: false },
+  { id: 'approvals', label: 'Approvals', section: 'Operations', order: 13, visible: true, mobilePinned: false },
+  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 14, visible: true, mobilePinned: false },
+  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 15, visible: true, mobilePinned: false },
+  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 16, visible: true, mobilePinned: false },
+  { id: 'settings', label: 'Settings', section: 'Administration', order: 17, visible: true, mobilePinned: false },
 ];
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
@@ -898,6 +938,7 @@ export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
 export const DEFAULT_PERMISSIONS: Partial<Record<AppTab, UserRole[]>> = {
   dashboard: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   ichat: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  notifications: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   leads: ['Owner', 'Admin', 'Manager', 'Sales'],
   deals: ['Owner', 'Admin', 'Manager', 'Sales'],
   services: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],

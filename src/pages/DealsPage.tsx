@@ -13,6 +13,7 @@ import {
   writeAuditLog,
 } from '../services/firestoreService';
 import { submitApprovalRequest } from '../services/approvalService';
+import { notifyActivity } from '../services/notificationService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -183,6 +184,17 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
           entityId: id,
           summary: `Created deal "${payload.title}"`,
         });
+        void notifyActivity({
+          eventType: 'project_created',
+          category: 'finance',
+          title: `New deal: ${clampStr(payload.title, 90)}`,
+          body: `${profile.displayName} opened deal "${payload.title}" (${payload.currency} ${payload.valueUsd.toLocaleString()} · ${payload.stage}).`,
+          linkTab: 'deals',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          notifyAgencyLeadership: true,
+          amountLabel: `${payload.currency} ${payload.valueUsd.toLocaleString()}`,
+        });
         showToast('Deal created', 'success');
       }
       setDealModal(false);
@@ -219,6 +231,20 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
       return;
     }
     await updateDocumentFields('crm_deals', deal.id, { stage, probability: probMap[stage] });
+    if (stage === 'Won' || stage === 'Lost' || stage === 'Proposal') {
+      void notifyActivity({
+        eventType: 'project_created',
+        category: 'finance',
+        priority: stage === 'Won' ? 'important' : 'normal',
+        title: `Deal ${stage}: ${clampStr(deal.title, 90)}`,
+        body: `${profile.displayName} moved deal "${deal.title}" (${deal.currency} ${deal.valueUsd.toLocaleString()}) to ${stage}.`,
+        linkTab: 'deals',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        notifyAgencyLeadership: true,
+        amountLabel: `${deal.currency} ${deal.valueUsd.toLocaleString()}`,
+      });
+    }
     showToast(`Moved to ${stage}`, 'success');
     await loadData();
   };

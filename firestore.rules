@@ -592,7 +592,10 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['id', 'recipientUid', 'title', 'body', 'read', 'createdAt'])
-        && data.keys().hasOnly(['id', 'recipientUid', 'title', 'body', 'read', 'linkTab', 'category', 'actorUid', 'actorName', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'recipientUid', 'title', 'body', 'read', 'linkTab',
+          'category', 'priority', 'broadcastId', 'targetRole', 'actorUid', 'actorName', 'createdAt'
+        ])
         && data.id is string && data.id.size() <= 128
         && data.recipientUid is string && data.recipientUid.size() <= 128
         && data.title is string && data.title.size() <= 160
@@ -600,8 +603,39 @@ service cloud.firestore {
         && data.read is bool
         && isOptStr(data, 'linkTab', 40)
         && isOptStr(data, 'category', 40)
+        && (!('priority' in data) || data.priority in ['normal', 'important', 'urgent'])
+        && isOptId(data, 'broadcastId')
+        && isOptStr(data, 'targetRole', 40)
         && isOptId(data, 'actorUid')
         && isOptStr(data, 'actorName', 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBroadcast(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'message', 'tone', 'targetRoles',
+          'sendInApp', 'sendEmail', 'recipientCount', 'emailSentCount',
+          'senderUid', 'senderName', 'senderEmail', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'message', 'tone', 'targetRoles', 'targetUserUids',
+          'linkTab', 'sendInApp', 'sendEmail', 'recipientCount', 'emailSentCount',
+          'senderUid', 'senderName', 'senderEmail', 'createdAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.title is string && data.title.size() <= 160
+        && data.message is string && data.message.size() <= 2000
+        && data.tone in ['update', 'important', 'urgent', 'celebration']
+        && isBoundedStrList(data.targetRoles, 10)
+        && (!('targetUserUids' in data) || isBoundedStrList(data.targetUserUids, 100))
+        && isOptStr(data, 'linkTab', 40)
+        && data.sendInApp is bool
+        && data.sendEmail is bool
+        && data.recipientCount is number && data.recipientCount >= 0
+        && data.emailSentCount is number && data.emailSentCount >= 0
+        && data.senderUid is string && data.senderUid.size() <= 128
+        && data.senderName is string && data.senderName.size() <= 120
+        && data.senderEmail is string && data.senderEmail.size() <= 200
         && data.createdAt is timestamp;
     }
 
@@ -1074,14 +1108,28 @@ service cloud.firestore {
           incoming().read == false &&
           incoming().actorUid == request.auth.uid &&
           incoming().recipientUid != request.auth.uid &&
-          incoming().category in ['chat', 'task', 'approval', 'file', 'project'] &&
+          incoming().category in ['chat', 'task', 'approval', 'file', 'project', 'order', 'team'] &&
           exists(/databases/$(database)/documents/crm_staff_public/$(incoming().recipientUid))
+        ) || (
+          incoming().recipientUid == request.auth.uid &&
+          incoming().category == 'team' &&
+          incoming().read == false
         )
       );
       allow update: if isValidId(notifId) && isVerified() && existing().recipientUid == request.auth.uid
         && isValidNotification(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
       allow delete: if isValidId(notifId) && isVerified() && existing().recipientUid == request.auth.uid;
+    }
+
+    match /crm_broadcasts/{broadcastId} {
+      allow get: if isValidId(broadcastId) && isOwnerOrAdmin();
+      allow list: if isOwnerOrAdmin();
+      allow create: if isValidId(broadcastId) && isOwnerOrAdmin()
+        && isValidBroadcast(incoming())
+        && incoming().senderUid == request.auth.uid;
+      allow update: if false;
+      allow delete: if isValidId(broadcastId) && isOwnerOrAdmin();
     }
 
     match /crm_approvals/{approvalId} {

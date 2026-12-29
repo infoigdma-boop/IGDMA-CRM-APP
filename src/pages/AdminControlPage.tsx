@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  Bell,
   Briefcase,
   Check,
   Database,
@@ -31,6 +32,7 @@ import { useSiteConfig } from '../context/SiteConfigContext';
 import { useToast } from '../components/ui/Toast';
 import { Modal } from '../components/ui/Modal';
 import { SmtpSettingsPanel } from '../components/admin/SmtpSettingsPanel';
+import { AdminNotificationComposer } from '../components/notifications/AdminNotificationComposer';
 import { seedMissingStarterData } from '../config/seedData';
 import {
   clampStr,
@@ -85,6 +87,7 @@ const SECTION_NAV: {
 }[] = [
   { id: 'branding', label: 'Identity & Branding', shortLabel: 'Branding', description: 'Logo, name, accent & billing defaults', icon: Palette },
   { id: 'announcement', label: 'Announcement & Hero', shortLabel: 'Banner', description: 'Top bar, dashboard headline & notices', icon: Megaphone },
+  { id: 'notifications', label: 'Notifications & Roles', shortLabel: 'Alerts', description: 'Send role-targeted updates & broadcast log', icon: Bell },
   { id: 'menus', label: 'Menus & Navigation', shortLabel: 'Menus', description: 'Rename, reorder, hide & pin tabs', icon: Menu },
   { id: 'dashboard', label: 'Dashboard Builder', shortLabel: 'Dashboard', description: 'Widget order, KPI labels & quick links', icon: LayoutDashboard },
   { id: 'services', label: 'Services & Templates', shortLabel: 'Services', description: 'Agency catalog rates & task blueprints', icon: Briefcase },
@@ -2047,6 +2050,11 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
                 </p>
               </div>
             </div>
+          )}
+
+          {/* SECTION: Notifications & Role Broadcasts */}
+          {section === 'notifications' && (
+            <AdminNotificationComposer onNavigate={onNavigate} />
           )}
 
           {/* SECTION 8: Email & SMTP */}

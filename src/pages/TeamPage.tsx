@@ -17,6 +17,7 @@ import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { UserDetailDrawer } from '../components/team/UserDetailDrawer';
 import { useToast } from '../components/ui/Toast';
+import { sendUserInvitationEmail } from '../services/notificationService';
 import {
   ALL_ROLES,
   isOwnerOrAdminRole,
@@ -61,10 +62,13 @@ export const TeamPage: React.FC<TeamPageProps> = ({
   const [selectedUserUid, setSelectedUserUid] = useState<string | null>(null);
 
   const [inviteModal, setInviteModal] = useState(false);
+  const [inviteSending, setInviteSending] = useState(false);
   const [inviteForm, setInviteForm] = useState({
     email: '',
     role: 'Team Member' as UserRole,
     clientIds: [] as string[],
+    sendInviteEmail: true,
+    personalNote: '',
   });
 
   const loadData = useCallback(async () => {
@@ -111,11 +115,17 @@ export const TeamPage: React.FC<TeamPageProps> = ({
     e.preventDefault();
     if (!profile || !isAdmin) return;
     const emailLower = inviteForm.email.trim().toLowerCase();
+    const selectedClientIds = inviteForm.role === 'Client' ? inviteForm.clientIds : [];
+    const clientNames = clients
+      .filter((c) => selectedClientIds.includes(c.id))
+      .map((c) => c.name);
+
+    setInviteSending(true);
     try {
       await createDocumentWithId('email_roles', emailLower, {
         email: emailLower,
         role: inviteForm.role,
-        clientIds: inviteForm.role === 'Client' ? inviteForm.clientIds : [],
+        clientIds: selectedClientIds,
         assignedBy: profile.uid,
         updatedAt: serverTimestamp(),
       });
@@ -125,12 +135,39 @@ export const TeamPage: React.FC<TeamPageProps> = ({
         entityId: emailLower,
         summary: `Pre-assigned ${inviteForm.role} to ${emailLower}`,
       });
+
+      let emailDesc = `${emailLower} will receive the ${inviteForm.role} role upon login.`;
+      if (inviteForm.sendInviteEmail) {
+        const mailRes = await sendUserInvitationEmail({
+          email: emailLower,
+          role: inviteForm.role,
+          clientNames,
+          inviterName: profile.displayName || profile.email,
+          personalNote: inviteForm.personalNote,
+        });
+        if (mailRes.ok && !mailRes.skipped) {
+          emailDesc = `Role assigned & invitation email sent to ${emailLower}.`;
+        } else if (mailRes.skipped) {
+          emailDesc = `Role saved (${mailRes.reason || 'SMTP not configured'} — email skipped).`;
+        } else if (!mailRes.ok) {
+          emailDesc = `Role saved, but email invite failed: ${mailRes.error || 'SMTP error'}`;
+        }
+      }
+
       setInviteModal(false);
-      setInviteForm({ email: '', role: 'Team Member', clientIds: [] });
-      showToast('Role pre-assigned', 'success', `${emailLower} will receive ${inviteForm.role} on login.`);
+      setInviteForm({
+        email: '',
+        role: 'Team Member',
+        clientIds: [],
+        sendInviteEmail: true,
+        personalNote: '',
+      });
+      showToast('User role & invite saved', 'success', emailDesc);
       await loadData();
     } catch (err) {
       showToast('Could not assign role', 'error', err instanceof Error ? err.message : undefined);
+    } finally {
+      setInviteSending(false);
     }
   };
 
@@ -554,7 +591,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
       <Modal
         open={inviteModal}
         onClose={() => setInviteModal(false)}
-        title="Pre-Assign Email Role"
+        title="Invite User & Assign Email Role"
         footer={
           <>
             <button
@@ -567,9 +604,14 @@ export const TeamPage: React.FC<TeamPageProps> = ({
             <button
               type="submit"
               form="invite-form"
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-accent text-white"
+              disabled={inviteSending}
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-accent text-white disabled:opacity-50"
             >
-              Save Role
+              {inviteSending
+                ? 'Saving & Sending...'
+                : inviteForm.sendInviteEmail
+                ? 'Save Role & Send Invite'
+                : 'Save Role'}
             </button>
           </>
         }
@@ -609,7 +651,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Assign Client Accounts
               </label>
-              <div className="space-y-1.5 max-h-40 overflow-y-auto">
+              <div className="space-y-1.5 max-h-36 overflow-y-auto">
                 {clients.map((c) => (
                   <label key={c.id} className="flex items-center gap-2 text-xs">
                     <input
@@ -630,6 +672,34 @@ export const TeamPage: React.FC<TeamPageProps> = ({
               </div>
             </div>
           )}
+          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={inviteForm.sendInviteEmail}
+                onChange={(e) =>
+                  setInviteForm((f) => ({ ...f, sendInviteEmail: e.target.checked }))
+                }
+                className="w-4 h-4 rounded accent-blue-600"
+              />
+              <span>Send branded invitation email now via SMTP</span>
+            </label>
+            {inviteForm.sendInviteEmail && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Personal Welcome Note (optional)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={inviteForm.personalNote}
+                  onChange={(e) => setInviteForm({ ...inviteForm, personalNote: e.target.value })}
+                  placeholder="Welcome aboard! Click Open Workspace to access your account."
+                  className="w-full p-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+            )}
+          </div>
         </form>
       </Modal>
     </div>

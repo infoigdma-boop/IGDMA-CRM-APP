@@ -432,8 +432,9 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
         summary: `Placed service order ${orderNumber} ("${finalName}", $${payload.priceUsd}).`,
       });
       void notifyActivity({
-        eventType: 'project_created',
-        category: 'project',
+        eventType: 'order_placed',
+        category: 'order',
+        priority: 'important',
         title: `Order ${orderNumber}: ${clampStr(finalName, 70)}`,
         body: `${profile.displayName} created service order ${orderNumber} for "${finalName}" ($${payload.priceUsd.toLocaleString()})${targetClient ? ` (${targetClient.name})` : ''}${spawned ? ` with ${spawned} tasks.` : '.'}`,
         linkTab: 'orders',

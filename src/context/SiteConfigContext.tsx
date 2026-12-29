@@ -140,6 +140,9 @@ function mergeWithDefaults(raw: Partial<AdminCmsConfig> | undefined): AdminCmsCo
       if (tab === 'approvals' && !Array.isArray(rawPerms[tab])) {
         for (const r of ALL_ROLES) roleSet.add(r);
       }
+      if (tab === 'notifications' && !Array.isArray(rawPerms[tab])) {
+        for (const r of ALL_ROLES) roleSet.add(r);
+      }
     }
     mergedPerms[tab] = Array.from(roleSet);
   }

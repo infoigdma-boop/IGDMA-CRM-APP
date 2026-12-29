@@ -151,12 +151,18 @@ export async function submitApprovalRequest(params: SubmitApprovalParams): Promi
     summary: `${params.requester.displayName} (${params.requester.role}) requested approval: ${clampStr(params.title, 160)}`,
   });
 
+  const isOrder = params.type === 'service_order';
   void notifyActivity({
-    eventType: params.type === 'client_project' || params.type === 'service_order' ? 'project_created' : 'task_approval',
-    category: 'approval',
-    title: `Approval needed: ${clampStr(params.title, 90)}`,
+    eventType: isOrder
+      ? 'order_placed'
+      : params.type === 'client_project'
+      ? 'project_created'
+      : 'approval_update',
+    category: isOrder ? 'order' : 'approval',
+    priority: 'important',
+    title: isOrder ? clampStr(params.title, 110) : `Approval needed: ${clampStr(params.title, 90)}`,
     body: `${params.requester.displayName} (${params.requester.role}) submitted a request waiting for Owner/Admin approval: ${clampStr(params.summary, 280)}`,
-    linkTab: 'approvals',
+    linkTab: isOrder ? 'orders' : 'approvals',
     actorUid: params.requester.uid,
     actorName: params.requester.displayName,
     notifyAgencyLeadership: true,
@@ -303,11 +309,12 @@ export async function approveRequest(
   });
 
   void notifyActivity({
-    eventType: 'task_approval',
-    category: 'approval',
+    eventType: req.type === 'service_order' ? 'order_updated' : 'approval_update',
+    category: req.type === 'service_order' ? 'order' : 'approval',
+    priority: 'important',
     title: `Approved: ${clampStr(req.title, 95)}`,
     body: `${reviewer.displayName} (${reviewer.role}) approved your request "${req.title}".${cleanNote ? ` Note: ${cleanNote}` : ''}`,
-    linkTab: req.type === 'client_project' || req.type === 'service_order' ? 'projects' : 'approvals',
+    linkTab: req.type === 'service_order' ? 'orders' : req.type === 'client_project' ? 'projects' : 'approvals',
     actorUid: reviewer.uid,
     actorName: reviewer.displayName,
     recipientUids: [req.requestedByUid],
@@ -370,11 +377,12 @@ export async function rejectRequest(
   });
 
   void notifyActivity({
-    eventType: 'task_approval',
-    category: 'approval',
+    eventType: req.type === 'service_order' ? 'order_updated' : 'approval_update',
+    category: req.type === 'service_order' ? 'order' : 'approval',
+    priority: 'urgent',
     title: `Not approved: ${clampStr(req.title, 90)}`,
     body: `${reviewer.displayName} (${reviewer.role}) declined "${req.title}". Reason: ${cleanNote}`,
-    linkTab: req.type === 'client_project' || req.type === 'service_order' ? 'projects' : 'approvals',
+    linkTab: req.type === 'service_order' ? 'orders' : req.type === 'client_project' ? 'projects' : 'approvals',
     actorUid: reviewer.uid,
     actorName: reviewer.displayName,
     recipientUids: [req.requestedByUid],

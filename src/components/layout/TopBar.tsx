@@ -7,13 +7,16 @@ import {
   CheckSquare,
   FolderOpen,
   LogOut,
+  Megaphone,
   Menu,
   MessageSquare,
   Moon,
   Receipt,
   Search,
+  ShoppingBag,
   Sun,
   Trash2,
+  UserPlus,
 } from 'lucide-react';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../../config/firebase';
@@ -51,6 +54,12 @@ function formatRelativeTime(val: unknown, fallbackDate: (v: unknown) => string):
 
 function categoryMeta(category?: NotificationCategory) {
   switch (category) {
+    case 'order':
+      return { Icon: ShoppingBag, cls: 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400' };
+    case 'team':
+      return { Icon: UserPlus, cls: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400' };
+    case 'announcement':
+      return { Icon: Megaphone, cls: 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400' };
     case 'chat':
       return { Icon: MessageSquare, cls: 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400' };
     case 'task':
@@ -350,6 +359,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
                             <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                              {n.priority === 'urgent' && (
+                                <span className="text-rose-600 dark:text-rose-400 mr-1">[Urgent]</span>
+                              )}
+                              {n.priority === 'important' && (
+                                <span className="text-amber-600 dark:text-amber-400 mr-1">[Important]</span>
+                              )}
                               {n.title}
                             </p>
                             {!n.read && (
@@ -360,7 +375,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                             {n.body}
                           </p>
                           <div className="flex items-center justify-between gap-2 mt-1.5">
-                            <span className="text-[11px] font-mono text-slate-400">
+                            <span className="text-[11px] font-mono tabular-nums text-slate-400">
                               {formatRelativeTime(n.createdAt, formatDate)}
                             </span>
                             <button
@@ -377,6 +392,18 @@ export const TopBar: React.FC<TopBarProps> = ({
                     );
                   })
                 )}
+              </div>
+              <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifOpen(false);
+                    onNavigate('notifications');
+                  }}
+                  className="w-full py-1 text-center text-xs font-semibold text-accent hover:underline"
+                >
+                  View All Notifications &amp; Activity
+                </button>
               </div>
             </div>
           )}

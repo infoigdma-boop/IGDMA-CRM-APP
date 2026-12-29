@@ -449,9 +449,38 @@
         "body": { "type": "string", "maxLength": 600 },
         "read": { "type": "boolean" },
         "linkTab": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "maxLength": 40 },
+        "priority": { "type": "string", "enum": ["normal", "important", "urgent"] },
+        "broadcastId": { "type": "string", "maxLength": 128 },
+        "targetRole": { "type": "string", "maxLength": 40 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "recipientUid", "title", "body", "read", "createdAt"]
+    },
+    "CrmBroadcast": {
+      "title": "CrmBroadcast",
+      "description": "Role-targeted announcement or update dispatched by Owner or Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "tone": { "type": "string", "enum": ["update", "important", "urgent", "celebration"] },
+        "targetRoles": { "type": "array" },
+        "targetUserUids": { "type": "array" },
+        "linkTab": { "type": "string", "maxLength": 40 },
+        "sendInApp": { "type": "boolean" },
+        "sendEmail": { "type": "boolean" },
+        "recipientCount": { "type": "number" },
+        "emailSentCount": { "type": "number" },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "senderEmail": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "message", "tone", "targetRoles", "sendInApp", "sendEmail", "recipientCount", "emailSentCount", "senderUid", "senderName", "senderEmail", "createdAt"]
     },
     "CrmAuditLog": {
       "title": "CrmAuditLog",
@@ -530,6 +559,7 @@
     "/crm_expenses/{expenseId}": { "schema": { "$ref": "#/entities/CrmExpense" }, "description": "Agency operating expenses." },
     "/crm_files/{fileId}": { "schema": { "$ref": "#/entities/CrmFile" }, "description": "Shared client file links." },
     "/crm_notifications/{notifId}": { "schema": { "$ref": "#/entities/CrmNotification" }, "description": "Per-user notifications." },
+    "/crm_broadcasts/{broadcastId}": { "schema": { "$ref": "#/entities/CrmBroadcast" }, "description": "Admin role-targeted broadcasts ledger." },
     "/crm_audit_log/{logId}": { "schema": { "$ref": "#/entities/CrmAuditLog" }, "description": "Append-only audit trail." },
     "/crm_approvals/{approvalId}": { "schema": { "$ref": "#/entities/CrmApprovalRequest" }, "description": "Owner & Admin approval requests for client projects and major changes." },
     "/ichat_rooms/{roomId}": { "schema": { "$ref": "#/entities/IChatRoom" }, "description": "iChat rooms." },

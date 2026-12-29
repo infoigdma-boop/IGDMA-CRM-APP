@@ -34,13 +34,18 @@ import {
 } from '../types/crm';
 
 const EMAIL_EVENT_OPTIONS: { key: NotificationEventKey; label: string; description: string }[] = [
+  { key: 'user_invited', label: 'User Invited & Joined', description: 'Email invites and verified account activations' },
+  { key: 'order_placed', label: 'New Service Orders', description: 'Client or staff marketplace orders placed' },
+  { key: 'order_updated', label: 'Order Status & Deliveries', description: 'Accepted, delivered, revision requested & completed' },
   { key: 'chat_message', label: 'New iChat Messages', description: 'Client messages & new support threads' },
   { key: 'task_created', label: 'New Project Tasks', description: 'Tasks added by team members or clients' },
   { key: 'task_approval', label: 'Deliverable Approvals', description: 'Client approvals & revision requests' },
+  { key: 'approval_update', label: 'Governance Approvals', description: 'Owner & Admin review decisions on major changes' },
   { key: 'project_created', label: 'New Projects', description: 'Project kickoffs and updates' },
   { key: 'invoice_sent', label: 'Invoices Issued', description: 'New and sent client invoices' },
   { key: 'payment_recorded', label: 'Payments Recorded', description: 'Payment confirmations & receipts' },
   { key: 'file_shared', label: 'Shared Files & Assets', description: 'New deliverables or links uploaded' },
+  { key: 'admin_broadcast', label: 'Admin Role Broadcasts', description: 'Role-targeted workspace updates & announcements' },
 ];
 
 export const SettingsPage: React.FC = () => {

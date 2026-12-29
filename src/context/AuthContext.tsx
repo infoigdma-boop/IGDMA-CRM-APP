@@ -19,7 +19,8 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../config/firebase';
-import { clampStr, stripUndefined, writeAuditLog } from '../services/firestoreService';
+import { clampStr, makeId, stripUndefined, writeAuditLog } from '../services/firestoreService';
+import { notifyActivity } from '../services/notificationService';
 import type { CrmUser, UserRole } from '../types/crm';
 
 interface AuthContextValue {
@@ -126,6 +127,42 @@ async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
     };
     await setDoc(userRef, stripUndefined(newProfile));
     finalProfile = { ...newProfile, createdAt: null, updatedAt: null };
+
+    // Welcome notification in user's Notification Center + alert Owner/Admin
+    try {
+      const welcomeId = makeId('ntf');
+      await setDoc(
+        doc(db, 'crm_notifications', welcomeId),
+        stripUndefined({
+          id: welcomeId,
+          recipientUid: user.uid,
+          title: `Welcome to IGDMA Workspace`,
+          body: `Your ${assignedRole} account (${emailLower || user.email}) is verified and active.`,
+          read: false,
+          linkTab: 'dashboard',
+          category: 'team',
+          priority: 'important',
+          actorUid: user.uid,
+          actorName: clampStr(newProfile.displayName, 120),
+          createdAt: serverTimestamp(),
+        }),
+      );
+    } catch {
+      // non-blocking
+    }
+    if (!isBootstrapOwner) {
+      void notifyActivity({
+        eventType: 'user_invited',
+        category: 'team',
+        priority: 'important',
+        title: `New ${assignedRole} joined: ${newProfile.displayName}`,
+        body: `${newProfile.displayName} (${emailLower || user.email}) verified their email and joined as ${assignedRole}.`,
+        linkTab: 'team',
+        actorUid: user.uid,
+        actorName: newProfile.displayName,
+        notifyAgencyLeadership: true,
+      });
+    }
   } else {
     const existingData = existingSnap.data() as CrmUser;
     const effectiveRole: UserRole = isBootstrapOwner ? 'Owner' : existingData.role || assignedRole;
