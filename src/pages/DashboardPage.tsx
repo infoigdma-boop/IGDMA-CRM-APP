@@ -11,11 +11,15 @@ import {
   Clock,
   Database,
   ExternalLink,
+  FileBarChart2,
+  FileText,
   FolderKanban,
+  Globe,
   Megaphone,
   Menu,
   MessageSquare,
   Palette,
+  Plus,
   Receipt,
   Rocket,
   ShieldCheck,
@@ -49,9 +53,11 @@ import {
   where,
   writeAuditLog,
 } from '../services/firestoreService';
+import { notifyActivity } from '../services/notificationService';
 import { KpiCard } from '../components/ui/KpiCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
+import { PublishReportModal, RequestReportModal } from '../components/dashboard/WorkReportModals';
 import {
   canViewFinanceRole,
   DEAL_STAGES,
@@ -68,9 +74,13 @@ import {
   type CrmOrder,
   type CrmPayment,
   type CrmProject,
+  type CrmProposal,
   type CrmTask,
   type CrmUser,
+  type CrmWebsiteAudit,
+  type CrmWorkReport,
   type DashboardWidgetId,
+  type ProposalStatus,
 } from '../types/crm';
 
 interface DashboardPageProps {
@@ -111,6 +121,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const [payments, setPayments] = useState<CrmPayment[]>([]);
   const [users, setUsers] = useState<CrmUser[]>([]);
   const [auditLogs, setAuditLogs] = useState<CrmAuditLog[]>([]);
+  const [pendingAuditsCount, setPendingAuditsCount] = useState<number>(0);
+  const [staffAudits, setStaffAudits] = useState<CrmWebsiteAudit[]>([]);
+  const [staffProposals, setStaffProposals] = useState<CrmProposal[]>([]);
+  const [workReports, setWorkReports] = useState<CrmWorkReport[]>([]);
+  const [clientAudits, setClientAudits] = useState<CrmWebsiteAudit[]>([]);
+  const [clientProposals, setClientProposals] = useState<CrmProposal[]>([]);
+  const [respondingProposalId, setRespondingProposalId] = useState<string | null>(null);
+  const [requestReportOpen, setRequestReportOpen] = useState(false);
+  const [publishReportOpen, setPublishReportOpen] = useState(false);
+  const [editingReport, setEditingReport] = useState<CrmWorkReport | null>(null);
 
   const loadDashboard = useCallback(async () => {
     if (!authReady || !profile) return;
@@ -138,6 +158,33 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             .catch(() => setOrders([])),
           listCollectionPage<CrmProject>('crm_projects', [], 75).then((r) => setProjects(r.items)),
           listCollectionPage<CrmTask>('crm_tasks', [], 100).then((r) => setTasks(r.items)),
+          listCollectionPage<CrmWebsiteAudit>('crm_website_audits', [], 12)
+            .then((r) =>
+              setStaffAudits(
+                [...r.items].sort(
+                  (a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0),
+                ),
+              ),
+            )
+            .catch(() => setStaffAudits([])),
+          listCollectionPage<CrmProposal>('crm_proposals', [], 12)
+            .then((r) =>
+              setStaffProposals(
+                [...r.items].sort(
+                  (a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0),
+                ),
+              ),
+            )
+            .catch(() => setStaffProposals([])),
+          listCollectionPage<CrmWorkReport>('crm_work_reports', [], 20)
+            .then((r) =>
+              setWorkReports(
+                [...r.items].sort(
+                  (a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0),
+                ),
+              ),
+            )
+            .catch(() => setWorkReports([])),
         ];
         if (canViewFinanceRole(profile.role)) {
           promises.push(
@@ -156,6 +203,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             getCollectionCount('crm_approvals', [where('status', '==', 'Pending')]).then((c) =>
               setPendingApprovalRequestsCount(c),
             ),
+            getCollectionCount('crm_website_audits', [where('status', '==', 'Pending Review')])
+              .then((c) => setPendingAuditsCount(c))
+              .catch(() => setPendingAuditsCount(0)),
             listCollectionPage<CrmUser>('crm_users', [], 100)
               .then((r) => setUsers(r.items))
               .catch(() => setUsers([])),
@@ -176,6 +226,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         await Promise.all(promises);
       } else if (clientIds.length > 0) {
         const sliceIds = clientIds.slice(0, 10);
+        const emailLower = (profile.email || '').trim().toLowerCase();
         await Promise.all([
           listCollectionPage<CrmClient>('crm_clients', [where('id', 'in', sliceIds)], 25).then((r) =>
             setClients(r.items),
@@ -201,7 +252,42 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           listCollectionPage<CrmPayment>('crm_payments', [where('clientId', 'in', sliceIds)], 50).then(
             (r) => setPayments(r.items),
           ),
+          emailLower
+            ? listCollectionPage<CrmWebsiteAudit>(
+                'crm_website_audits',
+                [where('emailLower', '==', emailLower)],
+                20,
+              )
+                .then((r) => setClientAudits(r.items))
+                .catch(() => setClientAudits([]))
+            : Promise.resolve(setClientAudits([])),
+          emailLower
+            ? listCollectionPage<CrmProposal>(
+                'crm_proposals',
+                [where('clientEmailLower', '==', emailLower)],
+                20,
+              )
+                .then((r) => setClientProposals(r.items))
+                .catch(() => setClientProposals([]))
+            : Promise.resolve(setClientProposals([])),
+          emailLower
+            ? listCollectionPage<CrmWorkReport>(
+                'crm_work_reports',
+                [where('clientEmailLower', '==', emailLower)],
+                20,
+              )
+                .then((r) =>
+                  setWorkReports(
+                    [...r.items].sort(
+                      (a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0),
+                    ),
+                  ),
+                )
+                .catch(() => setWorkReports([]))
+            : Promise.resolve(setWorkReports([])),
         ]);
+        setStaffAudits([]);
+        setStaffProposals([]);
         setUsers([]);
         setAuditLogs([]);
       } else {
@@ -211,8 +297,46 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         setTasks([]);
         setInvoices([]);
         setPayments([]);
+        setStaffAudits([]);
+        setStaffProposals([]);
         setUsers([]);
         setAuditLogs([]);
+        const emailLower = (profile.email || '').trim().toLowerCase();
+        if (emailLower) {
+          await Promise.all([
+            listCollectionPage<CrmWebsiteAudit>(
+              'crm_website_audits',
+              [where('emailLower', '==', emailLower)],
+              20,
+            )
+              .then((r) => setClientAudits(r.items))
+              .catch(() => setClientAudits([])),
+            listCollectionPage<CrmProposal>(
+              'crm_proposals',
+              [where('clientEmailLower', '==', emailLower)],
+              20,
+            )
+              .then((r) => setClientProposals(r.items))
+              .catch(() => setClientProposals([])),
+            listCollectionPage<CrmWorkReport>(
+              'crm_work_reports',
+              [where('clientEmailLower', '==', emailLower)],
+              20,
+            )
+              .then((r) =>
+                setWorkReports(
+                  [...r.items].sort(
+                    (a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0),
+                  ),
+                ),
+              )
+              .catch(() => setWorkReports([])),
+          ]);
+        } else {
+          setClientAudits([]);
+          setClientProposals([]);
+          setWorkReports([]);
+        }
       }
     } catch (err) {
       console.error('Dashboard load error:', err);
@@ -225,6 +349,44 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
+
+  const handleClientProposalDecision = async (proposal: CrmProposal, nextStatus: ProposalStatus) => {
+    if (!profile) return;
+    setRespondingProposalId(proposal.id);
+    try {
+      await updateDocumentFields('crm_proposals', proposal.id, {
+        status: nextStatus,
+        clientFeedback:
+          nextStatus === 'Accepted'
+            ? `Approved by ${profile.displayName}`
+            : `Revision requested by ${profile.displayName}`,
+        updatedAt: serverTimestamp(),
+      });
+      void notifyActivity({
+        eventType: 'approval_update',
+        category: 'finance',
+        priority: 'important',
+        title: `Proposal ${nextStatus}: ${proposal.title}`,
+        body: `${profile.displayName} (${profile.email}) marked proposal "${proposal.title}" (v${proposal.version}) as ${nextStatus}.`,
+        linkTab: 'proposals',
+        actorUid: profile.uid,
+        actorName: profile.displayName,
+        notifyAgencyLeadership: true,
+        projectName: proposal.title,
+        amountLabel: `$${proposal.totalUsd.toLocaleString()}`,
+      });
+      showToast(
+        nextStatus === 'Accepted' ? 'Proposal accepted' : 'Revision requested',
+        'success',
+        'Our agency team has been notified by email and bell alert.',
+      );
+      await loadDashboard();
+    } catch (err) {
+      showToast('Could not update proposal', 'error', err instanceof Error ? err.message : undefined);
+    } finally {
+      setRespondingProposalId(null);
+    }
+  };
 
   const handleSeedStarterData = async () => {
     if (!profile) return;
@@ -390,8 +552,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const showTaskChart = visibleWidgets.has('task_chart');
   const showRecentDeliverables = visibleWidgets.has('recent_deliverables');
 
+  const pendingReportRequests = workReports.filter((r) => r.status === 'Requested');
+  const openProposalsCount = staffProposals.filter(
+    (p) => p.status === 'Draft' || p.status === 'Sent' || p.status === 'Revision Requested',
+  ).length;
+  const effectivePendingAudits =
+    pendingAuditsCount || staffAudits.filter((a) => a.status === 'Pending Review').length;
+
   const hasAlerts =
-    (canSeed && (pendingApprovalRequestsCount > 0 || pendingOrders.length > 0)) ||
+    (isStaff && pendingReportRequests.length > 0) ||
+    (canSeed && (pendingApprovalRequestsCount > 0 || pendingOrders.length > 0 || effectivePendingAudits > 0)) ||
     (canViewFinance && overdueInvoices.length > 0);
 
   return (
@@ -452,6 +622,29 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               Users &amp; Roles
             </button>
           )}
+          {isStaff && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingReport(null);
+                setPublishReportOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              <FileBarChart2 className="w-3.5 h-3.5" />
+              Publish Report
+            </button>
+          )}
+          {!isStaff && (
+            <button
+              type="button"
+              onClick={() => setRequestReportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              <FileBarChart2 className="w-3.5 h-3.5" />
+              Request Report
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onNavigate('ichat')}
@@ -508,6 +701,57 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shrink-0 whitespace-nowrap"
               >
                 Open Orders
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {canSeed && effectivePendingAudits > 0 && (
+            <div className="bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-300 dark:border-indigo-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <Globe className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-semibold text-indigo-950 dark:text-indigo-100">
+                    {effectivePendingAudits} website audit{effectivePendingAudits === 1 ? '' : 's'} to review
+                  </p>
+                  <p className="text-xs text-indigo-800 dark:text-indigo-300 mt-0.5">
+                    Score websites and send custom proposals directly to leads.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('audits')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shrink-0 whitespace-nowrap"
+              >
+                Review Audits
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {isStaff && pendingReportRequests.length > 0 && (
+            <div className="bg-teal-50 dark:bg-teal-950/30 border border-teal-300 dark:border-teal-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <FileBarChart2 className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-semibold text-teal-950 dark:text-teal-100">
+                    {pendingReportRequests.length} report request{pendingReportRequests.length === 1 ? '' : 's'} pending
+                  </p>
+                  <p className="text-xs text-teal-800 dark:text-teal-300 mt-0.5">
+                    Clients requested work progress or KPI updates on their portal.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingReport(pendingReportRequests[0]);
+                  setPublishReportOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium shrink-0 whitespace-nowrap"
+              >
+                Fulfill
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -596,6 +840,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setRequestReportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-xs font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 whitespace-nowrap"
+            >
+              <FileBarChart2 className="w-3.5 h-3.5" />
+              Request Report
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate('ichat')}
               className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
             >
@@ -672,6 +924,176 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               />
             </>
           )}
+        </div>
+      )}
+
+      {/* 3b. Admin Main Dashboard: Website Audits, Proposals & Work Reports Hub */}
+      {isStaff && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          {/* Website Audits Panel */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  Website Audits
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {effectivePendingAudits} pending review · {staffAudits.length} recent
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('audits')}
+                className="text-xs font-medium text-accent hover:underline whitespace-nowrap shrink-0"
+              >
+                Open Queue
+              </button>
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 flex-1">
+              {staffAudits.slice(0, 5).map((aud) => (
+                <button
+                  key={aud.id}
+                  type="button"
+                  onClick={() => onNavigate('audits')}
+                  className="w-full px-5 py-3 flex items-start justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {aud.websiteUrl.replace(/^https?:\/\//i, '')}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {aud.contactName || aud.email}
+                      {typeof aud.auditScore === 'number' ? ` · ${aud.auditScore}/100` : ''}
+                    </p>
+                  </div>
+                  <div className="shrink-0">
+                    <StatusBadge status={aud.status} />
+                  </div>
+                </button>
+              ))}
+              {staffAudits.length === 0 && (
+                <p className="px-5 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No website audit requests yet. Leads from the landing page appear here automatically.
+                </p>
+              )}
+            </div>
+          </section>
+
+          {/* Proposals Panel */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  Proposals
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {openProposalsCount} active · {staffProposals.length} recent
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('proposals')}
+                className="text-xs font-medium text-accent hover:underline whitespace-nowrap shrink-0"
+              >
+                Manage All
+              </button>
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 flex-1">
+              {staffProposals.slice(0, 5).map((prop) => (
+                <button
+                  key={prop.id}
+                  type="button"
+                  onClick={() => onNavigate('proposals')}
+                  className="w-full px-5 py-3 flex items-start justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {prop.title}{' '}
+                      <span className="font-mono text-[10px] text-slate-400">v{prop.version}</span>
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 font-mono tabular-nums">
+                      {formatMoney(prop.totalUsd, 'USD')} · {prop.clientName || prop.clientEmail || 'Client'}
+                    </p>
+                  </div>
+                  <div className="shrink-0">
+                    <StatusBadge status={prop.status} />
+                  </div>
+                </button>
+              ))}
+              {staffProposals.length === 0 && (
+                <p className="px-5 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No proposals created yet. Convert any website audit or create one directly.
+                </p>
+              )}
+            </div>
+          </section>
+
+          {/* Work Reports & Client Requests Panel */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <FileBarChart2 className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                  Work Reports
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {pendingReportRequests.length} requested · {workReports.length} total
+                </p>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('reports')}
+                  className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-accent hover:underline whitespace-nowrap"
+                >
+                  View All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingReport(null);
+                    setPublishReportOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  New Report
+                </button>
+              </div>
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 flex-1">
+              {workReports.slice(0, 5).map((rpt) => (
+                <button
+                  key={rpt.id}
+                  type="button"
+                  onClick={() => {
+                    setEditingReport(rpt);
+                    setPublishReportOpen(true);
+                  }}
+                  className="w-full px-5 py-3 flex items-start justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {rpt.title}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {rpt.clientName || rpt.clientEmail} · {rpt.reportType}
+                    </p>
+                  </div>
+                  <div className="shrink-0">
+                    <StatusBadge status={rpt.status} />
+                  </div>
+                </button>
+              ))}
+              {workReports.length === 0 && (
+                <p className="px-5 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No work reports or client requests yet. Click &quot;New Report&quot; to share an update.
+                </p>
+              )}
+            </div>
+          </section>
         </div>
       )}
 
@@ -796,6 +1218,312 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 </ResponsiveContainer>
               </div>
             </div>
+          )}
+        </div>
+      )}
+
+      {/* Client Portal: Project Status Tracker, Work Reports & Report Requests */}
+      {!isStaff && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Project Status Tracker */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <FolderKanban className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    Project Status ({projects.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Live milestone progress and delivery timelines
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('projects')}
+                className="text-xs font-medium text-accent hover:underline whitespace-nowrap shrink-0"
+              >
+                All Projects
+              </button>
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 flex-1">
+              {projects.slice(0, 6).map((proj) => {
+                const projTasks = tasks.filter((t) => t.projectId === proj.id);
+                const doneCount = projTasks.filter((t) => t.status === 'Done').length;
+                const progressPct =
+                  proj.status === 'Completed'
+                    ? 100
+                    : projTasks.length > 0
+                    ? Math.round((doneCount / projTasks.length) * 100)
+                    : proj.status === 'Review'
+                    ? 85
+                    : proj.status === 'In Progress'
+                    ? 45
+                    : 10;
+                return (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    onClick={() =>
+                      onOpenProjectTasks ? onOpenProjectTasks(proj.id) : onNavigate('projects')
+                    }
+                    className="w-full p-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {proj.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                          Due {formatDate(proj.dueDate)} ·{' '}
+                          {projTasks.length > 0
+                            ? `${doneCount}/${projTasks.length} tasks done`
+                            : 'Kickoff / planning phase'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                          {progressPct}%
+                        </span>
+                        <StatusBadge status={proj.status} />
+                      </div>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          proj.status === 'Completed'
+                            ? 'bg-emerald-500'
+                            : proj.status === 'On Hold'
+                            ? 'bg-amber-500'
+                            : 'bg-blue-600'
+                        }`}
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+              {projects.length === 0 && (
+                <div className="px-5 py-8 text-center space-y-2">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    No active projects yet. Start a service order or create a project to track live progress here.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('projects')}
+                    className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    Open Projects
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Work Reports & Request a Report */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileBarChart2 className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    Work Reports ({workReports.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Published updates &amp; custom report requests
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('reports')}
+                  className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-accent hover:underline whitespace-nowrap"
+                >
+                  View All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRequestReportOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shrink-0 whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Request Report
+                </button>
+              </div>
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 flex-1">
+              {workReports.slice(0, 6).map((rpt) => (
+                <div key={rpt.id} className="p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {rpt.title}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {rpt.reportType}
+                        {rpt.periodLabel ? ` · ${rpt.periodLabel}` : ''}
+                        {rpt.projectName ? ` · ${rpt.projectName}` : ''}
+                      </p>
+                    </div>
+                    <StatusBadge status={rpt.status} />
+                  </div>
+                  {rpt.summary && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5">
+                      {rpt.summary}
+                    </p>
+                  )}
+                  {rpt.highlights && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                      <strong className="text-slate-700 dark:text-slate-200">Highlights:</strong>{' '}
+                      {rpt.highlights}
+                    </p>
+                  )}
+                  {!rpt.summary && rpt.requestNotes && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 italic leading-relaxed">
+                      Request note: {rpt.requestNotes}
+                    </p>
+                  )}
+                  {rpt.reportUrl && (
+                    <a
+                      href={rpt.reportUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline pt-0.5"
+                    >
+                      Open Full Report
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+              ))}
+              {workReports.length === 0 && (
+                <div className="px-5 py-8 text-center space-y-2.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Need a progress summary, SEO update, or ads ROI report? Request one anytime and your team will publish it right here.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setRequestReportOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium"
+                  >
+                    <FileBarChart2 className="w-3.5 h-3.5" />
+                    Request Your First Report
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Client Portal: Website Audits & Proposals */}
+      {!isStaff && (clientAudits.length > 0 || clientProposals.length > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {clientAudits.length > 0 && (
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    My Website Audits ({clientAudits.length})
+                  </h3>
+                </div>
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {clientAudits.map((aud) => (
+                  <div key={aud.id} className="p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <a
+                        href={aud.websiteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-semibold text-slate-900 dark:text-slate-100 hover:text-accent inline-flex items-center gap-1 break-all"
+                      >
+                        {aud.websiteUrl}
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                      </a>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {typeof aud.auditScore === 'number' && (
+                          <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                            {aud.auditScore}/100
+                          </span>
+                        )}
+                        <StatusBadge status={aud.status} />
+                      </div>
+                    </div>
+                    {aud.findingsSummary && (
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5">
+                        {aud.findingsSummary}
+                      </p>
+                    )}
+                    {aud.recommendations && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                        <strong className="text-slate-700 dark:text-slate-200">Next steps:</strong> {aud.recommendations}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {clientProposals.length > 0 && (
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Proposals for Review ({clientProposals.length})
+                  </h3>
+                </div>
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {clientProposals.map((prop) => (
+                  <div key={prop.id} className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {prop.title}{' '}
+                          <span className="font-mono text-[10px] text-slate-400">v{prop.version}</span>
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                          {formatMoney(prop.totalUsd, 'USD')}
+                          {prop.validUntil ? ` · Valid until ${formatDate(prop.validUntil)}` : ''}
+                        </p>
+                      </div>
+                      <StatusBadge status={prop.status} />
+                    </div>
+                    {prop.notes && (
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {prop.notes}
+                      </p>
+                    )}
+                    {prop.status === 'Sent' && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={respondingProposalId === prop.id}
+                          onClick={() => void handleClientProposalDecision(prop, 'Accepted')}
+                          className="px-3 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-60"
+                        >
+                          Accept Proposal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={respondingProposalId === prop.id}
+                          onClick={() => void handleClientProposalDecision(prop, 'Revision Requested')}
+                          className="px-3 h-8 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60"
+                        >
+                          Request Revision
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
         </div>
       )}
@@ -1109,7 +1837,33 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 pt-4">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-4">
+            <button
+              type="button"
+              onClick={() => onNavigate('audits')}
+              className="flex items-center gap-2.5 p-3 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left transition-colors min-h-[44px]"
+            >
+              <Globe className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  Website Audits
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">Review &amp; score</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('proposals')}
+              className="flex items-center gap-2.5 p-3 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left transition-colors min-h-[44px]"
+            >
+              <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  Proposals
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">Send &amp; version</p>
+              </div>
+            </button>
             <button
               type="button"
               onClick={() => onNavigate('admin', 'branding')}
@@ -1164,6 +1918,33 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </button>
           </div>
         </section>
+      )}
+
+      {/* Modals for Work Reports */}
+      {!isStaff && (
+        <RequestReportModal
+          open={requestReportOpen}
+          onClose={() => setRequestReportOpen(false)}
+          profile={profile}
+          projects={projects}
+          clients={clients}
+          onCreated={loadDashboard}
+        />
+      )}
+
+      {isStaff && (
+        <PublishReportModal
+          open={publishReportOpen}
+          onClose={() => {
+            setPublishReportOpen(false);
+            setEditingReport(null);
+          }}
+          profile={profile}
+          clients={clients}
+          projects={projects}
+          editingReport={editingReport}
+          onSaved={loadDashboard}
+        />
       )}
     </div>
   );

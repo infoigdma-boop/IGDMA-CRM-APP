@@ -307,14 +307,14 @@ service cloud.firestore {
         && data.hero.welcomeHeadline is string && data.hero.welcomeHeadline.size() <= 120
         && data.hero.welcomeSubtitle is string && data.hero.welcomeSubtitle.size() <= 240
         && data.hero.clientNotice is string && data.hero.clientNotice.size() <= 320
-        && data.menuItems is list && data.menuItems.size() <= 20
+        && data.menuItems is list && data.menuItems.size() <= 30
         && data.dashboard is map
         && data.dashboard.keys().hasAll(['widgets', 'kpiLabels', 'quickLinks'])
         && data.dashboard.keys().hasOnly(['widgets', 'kpiLabels', 'quickLinks'])
         && data.dashboard.widgets is list && data.dashboard.widgets.size() <= 12
         && data.dashboard.kpiLabels is map && data.dashboard.kpiLabels.size() <= 10
         && data.dashboard.quickLinks is list && data.dashboard.quickLinks.size() <= 12
-        && data.permissions is map && data.permissions.size() <= 20
+        && data.permissions is map && data.permissions.size() <= 30
         && (!('roleCapabilities' in data) || (data.roleCapabilities is map && data.roleCapabilities.size() <= 30))
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() <= 200;
@@ -451,16 +451,114 @@ service cloud.firestore {
 
     function isValidProposal(data) {
       return data.keys().hasAll(['id', 'dealId', 'version', 'title', 'lineItems', 'totalUsd', 'status', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'dealId', 'clientId', 'version', 'title', 'lineItems', 'totalUsd', 'status', 'clientFeedback', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'dealId', 'clientId', 'auditId', 'clientEmail', 'clientEmailLower',
+          'clientName', 'version', 'title', 'lineItems', 'totalUsd', 'status',
+          'notes', 'validUntil', 'clientFeedback', 'sentAt', 'updatedAt'
+        ])
         && data.id is string && data.id.size() <= 128
         && data.dealId is string && data.dealId.size() <= 128
         && isOptId(data, 'clientId')
+        && isOptId(data, 'auditId')
+        && isOptStr(data, 'clientEmail', 200)
+        && isOptStr(data, 'clientEmailLower', 200)
+        && isOptStr(data, 'clientName', 140)
         && data.version is number && data.version >= 1
         && data.title is string && data.title.size() <= 160
         && data.lineItems is list && data.lineItems.size() <= 50
         && data.totalUsd is number && data.totalUsd >= 0
         && data.status in ['Draft', 'Sent', 'Accepted', 'Revision Requested', 'Declined']
+        && isOptStr(data, 'notes', 3000)
+        && isOptStr(data, 'validUntil', 32)
         && isOptStr(data, 'clientFeedback', 2000)
+        && (!('sentAt' in data) || data.sentAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWebsiteAuditCreate(data) {
+      return data.keys().hasAll(['id', 'websiteUrl', 'email', 'emailLower', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'websiteUrl', 'email', 'emailLower', 'contactName',
+          'clientNotes', 'status', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() <= 128 && isValidId(data.id)
+        && data.websiteUrl is string && data.websiteUrl.size() >= 8 && data.websiteUrl.size() <= 300
+        && data.websiteUrl.matches('^https?://.+')
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 200
+        && data.email.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$')
+        && data.emailLower is string && data.emailLower.size() >= 5 && data.emailLower.size() <= 200
+        && data.emailLower == data.email.lower()
+        && isOptStr(data, 'contactName', 120)
+        && isOptStr(data, 'clientNotes', 1000)
+        && isOptStr(data, 'source', 60)
+        && data.status == 'Pending Review'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWebsiteAuditUpdate(data) {
+      return data.keys().hasAll(['id', 'websiteUrl', 'email', 'emailLower', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'websiteUrl', 'email', 'emailLower', 'contactName', 'clientNotes',
+          'status', 'auditScore', 'findingsSummary', 'recommendations',
+          'proposalId', 'clientId', 'reviewedByUid', 'reviewedByName', 'source',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() <= 128 && isValidId(data.id)
+        && data.websiteUrl is string && data.websiteUrl.size() >= 8 && data.websiteUrl.size() <= 300
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 200
+        && data.emailLower is string && data.emailLower.size() >= 5 && data.emailLower.size() <= 200
+        && isOptStr(data, 'contactName', 120)
+        && isOptStr(data, 'clientNotes', 1000)
+        && data.status in ['Pending Review', 'In Review', 'Audit Ready', 'Proposal Sent', 'Accepted', 'Archived']
+        && (!('auditScore' in data) || (data.auditScore is number && data.auditScore >= 0 && data.auditScore <= 100))
+        && isOptStr(data, 'findingsSummary', 3000)
+        && isOptStr(data, 'recommendations', 3000)
+        && isOptId(data, 'proposalId')
+        && isOptId(data, 'clientId')
+        && isOptId(data, 'reviewedByUid')
+        && isOptStr(data, 'reviewedByName', 120)
+        && isOptStr(data, 'source', 60)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkReport(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'reportType', 'clientEmail', 'clientEmailLower',
+          'status', 'requestedByUid', 'requestedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'reportType', 'periodLabel', 'projectId', 'projectName',
+          'clientId', 'clientName', 'clientEmail', 'clientEmailLower', 'requestNotes',
+          'summary', 'highlights', 'reportUrl', 'status', 'requestedByUid',
+          'requestedByName', 'preparedByUid', 'preparedByName', 'deliveredAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() <= 128 && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.reportType in [
+          'Project Status', 'Weekly Work Report', 'Monthly Performance',
+          'SEO & Traffic Report', 'Ads & ROI Report', 'Custom Deliverable'
+        ]
+        && isOptStr(data, 'periodLabel', 80)
+        && isOptId(data, 'projectId')
+        && isOptStr(data, 'projectName', 160)
+        && isOptId(data, 'clientId')
+        && isOptStr(data, 'clientName', 140)
+        && data.clientEmail is string && data.clientEmail.size() >= 5 && data.clientEmail.size() <= 200
+        && data.clientEmailLower is string && data.clientEmailLower.size() >= 5 && data.clientEmailLower.size() <= 200
+        && isOptStr(data, 'requestNotes', 1500)
+        && isOptStr(data, 'summary', 3000)
+        && isOptStr(data, 'highlights', 3000)
+        && isOptStr(data, 'reportUrl', 1000)
+        && data.status in ['Requested', 'In Progress', 'Ready', 'Delivered', 'Archived']
+        && data.requestedByUid is string && data.requestedByUid.size() <= 128
+        && data.requestedByName is string && data.requestedByName.size() <= 120
+        && isOptId(data, 'preparedByUid')
+        && isOptStr(data, 'preparedByName', 120)
+        && (!('deliveredAt' in data) || data.deliveredAt is timestamp)
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -992,17 +1090,82 @@ service cloud.firestore {
     }
 
     match /crm_proposals/{proposalId} {
-      allow get: if isValidId(proposalId) && (isStaff() || (isClient() && ('clientId' in existing()) && existing().clientId in callerClientIds()));
-      allow list: if isStaff() || (isClient() && ('clientId' in existing()) && existing().clientId in callerClientIds());
+      allow get: if isValidId(proposalId) && (
+        isStaff() || (
+          isClient() && (
+            (('clientId' in existing()) && existing().clientId in callerClientIds()) ||
+            (('clientEmailLower' in existing()) && existing().clientEmailLower == callerEmailLower())
+          )
+        )
+      );
+      allow list: if isStaff() || (
+        isClient() && (
+          (('clientId' in existing()) && existing().clientId in callerClientIds()) ||
+          (('clientEmailLower' in existing()) && existing().clientEmailLower == callerEmailLower())
+        )
+      );
       allow create: if isValidId(proposalId) && isSalesOrManager() && isValidProposal(incoming());
       allow update: if isValidId(proposalId) && isValidProposal(incoming()) && (
         isSalesOrManager() || (
-          isClient() &&
-          ('clientId' in existing()) && existing().clientId in callerClientIds() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'clientFeedback', 'updatedAt'])
+          isClient() && (
+            (('clientId' in existing()) && existing().clientId in callerClientIds()) ||
+            (('clientEmailLower' in existing()) && existing().clientEmailLower == callerEmailLower())
+          ) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'clientFeedback', 'updatedAt']) &&
+          incoming().status in ['Accepted', 'Revision Requested', 'Declined']
         )
       );
       allow delete: if isValidId(proposalId) && isSalesOrManager();
+    }
+
+    match /crm_website_audits/{auditId} {
+      allow get: if isValidId(auditId) && (
+        isStaff() || (
+          isClient() && (
+            existing().emailLower == callerEmailLower() ||
+            (('clientId' in existing()) && existing().clientId in callerClientIds())
+          )
+        )
+      );
+      allow list: if isStaff() || (
+        isClient() && (
+          existing().emailLower == callerEmailLower() ||
+          (('clientId' in existing()) && existing().clientId in callerClientIds())
+        )
+      );
+      // Public lead-capture form submission: strictly validated, forced Pending Review, no reads for anonymous visitors
+      allow create: if isValidId(auditId) && isValidWebsiteAuditCreate(incoming()) && incoming().id == auditId;
+      allow update: if isValidId(auditId) && isSalesOrManager() && isValidWebsiteAuditUpdate(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(auditId) && isOwnerOrAdmin();
+    }
+
+    match /crm_work_reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isStaff() || (
+          isClient() && (
+            existing().clientEmailLower == callerEmailLower() ||
+            (('clientId' in existing()) && existing().clientId in callerClientIds()) ||
+            existing().requestedByUid == request.auth.uid
+          )
+        )
+      );
+      allow list: if isStaff() || (
+        isClient() && (
+          existing().clientEmailLower == callerEmailLower() ||
+          (('clientId' in existing()) && existing().clientId in callerClientIds()) ||
+          existing().requestedByUid == request.auth.uid
+        )
+      );
+      allow create: if isValidId(reportId) && isValidWorkReport(incoming()) && incoming().id == reportId && (
+        isStaff() || (
+          isClient() &&
+          incoming().status == 'Requested' &&
+          incoming().requestedByUid == request.auth.uid &&
+          incoming().clientEmailLower == callerEmailLower()
+        )
+      );
+      allow update: if isValidId(reportId) && isStaff() && isValidWorkReport(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(reportId) && isOwnerOrAdmin();
     }
 
     // -------------------------------------------------------------------------

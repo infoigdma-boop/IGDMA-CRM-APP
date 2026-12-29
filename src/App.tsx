@@ -9,12 +9,15 @@ import { AuthPage } from './pages/AuthPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { LeadsPage } from './pages/LeadsPage';
+import { AuditsPage } from './pages/AuditsPage';
+import { ProposalsPage } from './pages/ProposalsPage';
 import { DealsPage } from './pages/DealsPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { ServicesPage } from './pages/ServicesPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { TasksPage } from './pages/TasksPage';
+import { WorkReportsPage } from './pages/WorkReportsPage';
 import { FinancePage } from './pages/FinancePage';
 import { TimeLogsPage } from './pages/TimeLogsPage';
 import { FilesPage } from './pages/FilesPage';
@@ -36,7 +39,15 @@ function parseHashTab(): AppTab {
 }
 
 const WorkspaceRouter: React.FC = () => {
-  const { firebaseUser, profile, loading, needsVerification } = useAuth();
+  const {
+    firebaseUser,
+    profile,
+    loading,
+    needsVerification,
+    profileError,
+    retryLoadProfile,
+    signOut,
+  } = useAuth();
   const { isTabAllowed } = useSiteConfig();
   const [activeTab, setActiveTab] = useState<AppTab>(() => parseHashTab());
   const [adminSection, setAdminSection] = useState<AdminCmsTab>('branding');
@@ -51,6 +62,26 @@ const WorkspaceRouter: React.FC = () => {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+
+  useEffect(() => {
+    if (!profile) return;
+    try {
+      const pendingSvcId = sessionStorage.getItem('igdma_pending_service_id');
+      if (pendingSvcId) {
+        setActiveTab('services');
+        if (window.location.hash !== '#/services') {
+          window.location.hash = '#/services';
+        }
+        return;
+      }
+      if (!window.location.hash || window.location.hash === '#' || window.location.hash === '#/') {
+        setActiveTab('dashboard');
+        window.location.hash = '#/dashboard';
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [profile]);
 
   const handleNavigate = (tab: AppTab, nextAdminSection?: AdminCmsTab) => {
     if (nextAdminSection) setAdminSection(nextAdminSection);
@@ -80,7 +111,43 @@ const WorkspaceRouter: React.FC = () => {
   }
 
   if (!profile) {
-    return <AuthPage />;
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center shadow-sm">
+          <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+            Could not open your workspace
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+            You are signed in as{' '}
+            <span className="font-medium text-slate-900 dark:text-slate-100">
+              {firebaseUser.email || firebaseUser.uid}
+            </span>
+            , but loading your profile failed.
+          </p>
+          {profileError && (
+            <div className="mt-4 p-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300 text-left break-words">
+              {profileError}
+            </div>
+          )}
+          <div className="mt-5 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void retryLoadProfile()}
+              className="w-full sm:w-auto px-4 h-10 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors"
+            >
+              Retry Loading Dashboard
+            </button>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="w-full sm:w-auto px-4 h-10 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const guardByCms = (tab: AppTab, node: React.ReactNode) => {
@@ -132,6 +199,10 @@ const WorkspaceRouter: React.FC = () => {
         );
       case 'leads':
         return guardByCms('leads', <LeadsPage searchQuery={searchQuery} />);
+      case 'audits':
+        return guardByCms('audits', <AuditsPage onNavigate={handleNavigate} />);
+      case 'proposals':
+        return guardByCms('proposals', <ProposalsPage onNavigate={handleNavigate} />);
       case 'deals':
         return guardByCms('deals', <DealsPage searchQuery={searchQuery} />);
       case 'services':
@@ -193,6 +264,8 @@ const WorkspaceRouter: React.FC = () => {
             onConsumeInitialProject={() => setPendingProjectId(null)}
           />,
         );
+      case 'reports':
+        return guardByCms('reports', <WorkReportsPage searchQuery={searchQuery} />);
       case 'timelogs':
         return guardByCms('timelogs', <TimeLogsPage />);
       case 'files':

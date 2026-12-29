@@ -15,6 +15,26 @@ export type BillingCycle = 'one-time' | 'monthly' | 'quarterly';
 export type LeadStatus = 'New' | 'Qualified' | 'Contacted' | 'Converted' | 'Disqualified';
 export type DealStage = 'New' | 'Contacted' | 'Meeting' | 'Proposal' | 'Negotiation' | 'Won' | 'Lost';
 export type ProposalStatus = 'Draft' | 'Sent' | 'Accepted' | 'Revision Requested' | 'Declined';
+export type WebsiteAuditStatus =
+  | 'Pending Review'
+  | 'In Review'
+  | 'Audit Ready'
+  | 'Proposal Sent'
+  | 'Accepted'
+  | 'Archived';
+export type WorkReportStatus =
+  | 'Requested'
+  | 'In Progress'
+  | 'Ready'
+  | 'Delivered'
+  | 'Archived';
+export type WorkReportType =
+  | 'Project Status'
+  | 'Weekly Work Report'
+  | 'Monthly Performance'
+  | 'SEO & Traffic Report'
+  | 'Ads & ROI Report'
+  | 'Custom Deliverable';
 export type ClientStatus = 'Onboarding' | 'Active' | 'Paused' | 'Churned';
 export type ProjectStatus = 'Planning' | 'In Progress' | 'Review' | 'Completed' | 'On Hold';
 export type ProjectApprovalStatus = 'Pending Approval' | 'Approved' | 'Rejected';
@@ -59,12 +79,15 @@ export type ChatRoomType = 'channel' | 'dm' | 'client';
 export type AppTab =
   | 'dashboard'
   | 'leads'
+  | 'audits'
+  | 'proposals'
   | 'deals'
   | 'clients'
   | 'services'
   | 'orders'
   | 'projects'
   | 'tasks'
+  | 'reports'
   | 'finance'
   | 'timelogs'
   | 'files'
@@ -276,12 +299,64 @@ export interface CrmProposal {
   id: string;
   dealId: string;
   clientId?: string;
+  auditId?: string;
+  clientEmail?: string;
+  clientEmailLower?: string;
+  clientName?: string;
   version: number;
   title: string;
   lineItems: LineItem[];
   totalUsd: number;
   status: ProposalStatus;
+  notes?: string;
+  validUntil?: string;
   clientFeedback?: string;
+  sentAt?: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface CrmWebsiteAudit {
+  id: string;
+  websiteUrl: string;
+  email: string;
+  emailLower: string;
+  contactName?: string;
+  clientNotes?: string;
+  status: WebsiteAuditStatus;
+  auditScore?: number;
+  findingsSummary?: string;
+  recommendations?: string;
+  proposalId?: string;
+  clientId?: string;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  source?: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface CrmWorkReport {
+  id: string;
+  title: string;
+  reportType: WorkReportType;
+  periodLabel?: string;
+  projectId?: string;
+  projectName?: string;
+  clientId?: string;
+  clientName?: string;
+  clientEmail: string;
+  clientEmailLower: string;
+  requestNotes?: string;
+  summary?: string;
+  highlights?: string;
+  reportUrl?: string;
+  status: WorkReportStatus;
+  requestedByUid: string;
+  requestedByName: string;
+  preparedByUid?: string;
+  preparedByName?: string;
+  deliveredAt?: Timestamp | null;
+  createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
 
@@ -600,6 +675,32 @@ export const LEAD_STATUSES: LeadStatus[] = [
   'Contacted',
   'Converted',
   'Disqualified',
+];
+
+export const WEBSITE_AUDIT_STATUSES: WebsiteAuditStatus[] = [
+  'Pending Review',
+  'In Review',
+  'Audit Ready',
+  'Proposal Sent',
+  'Accepted',
+  'Archived',
+];
+
+export const WORK_REPORT_STATUSES: WorkReportStatus[] = [
+  'Requested',
+  'In Progress',
+  'Ready',
+  'Delivered',
+  'Archived',
+];
+
+export const WORK_REPORT_TYPES: WorkReportType[] = [
+  'Project Status',
+  'Weekly Work Report',
+  'Monthly Performance',
+  'SEO & Traffic Report',
+  'Ads & ROI Report',
+  'Custom Deliverable',
 ];
 
 export const TASK_STATUSES: TaskStatus[] = ['To Do', 'In Progress', 'Client Review', 'Done'];
@@ -1039,20 +1140,23 @@ export const DEFAULT_MENU_ITEMS: MenuItemConfig[] = [
   { id: 'ichat', label: 'iChat', section: 'Core', order: 1, visible: true, mobilePinned: true },
   { id: 'notifications', label: 'Notifications', section: 'Core', order: 2, visible: true, mobilePinned: false },
   { id: 'leads', label: 'Leads', section: 'Sales', order: 3, visible: true, mobilePinned: false },
-  { id: 'deals', label: 'Deals & Proposals', section: 'Sales', order: 4, visible: true, mobilePinned: false },
-  { id: 'services', label: 'Services', section: 'Sales', order: 5, visible: true, mobilePinned: false },
-  { id: 'orders', label: 'Orders', section: 'Sales', order: 6, visible: true, mobilePinned: false },
-  { id: 'clients', label: 'Clients', section: 'Delivery', order: 7, visible: true, mobilePinned: false },
-  { id: 'projects', label: 'Projects', section: 'Delivery', order: 8, visible: true, mobilePinned: true },
-  { id: 'tasks', label: 'Tasks', section: 'Delivery', order: 9, visible: true, mobilePinned: true },
-  { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 10, visible: true, mobilePinned: false },
-  { id: 'files', label: 'Files', section: 'Delivery', order: 11, visible: true, mobilePinned: false },
-  { id: 'finance', label: 'Finance', section: 'Operations', order: 12, visible: true, mobilePinned: false },
-  { id: 'approvals', label: 'Approvals', section: 'Operations', order: 13, visible: true, mobilePinned: false },
-  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 14, visible: true, mobilePinned: false },
-  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 15, visible: true, mobilePinned: false },
-  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 16, visible: true, mobilePinned: false },
-  { id: 'settings', label: 'Settings', section: 'Administration', order: 17, visible: true, mobilePinned: false },
+  { id: 'audits', label: 'Website Audits', section: 'Sales', order: 4, visible: true, mobilePinned: false },
+  { id: 'proposals', label: 'Proposals', section: 'Sales', order: 5, visible: true, mobilePinned: false },
+  { id: 'deals', label: 'Deals', section: 'Sales', order: 6, visible: true, mobilePinned: false },
+  { id: 'services', label: 'Services', section: 'Sales', order: 7, visible: true, mobilePinned: false },
+  { id: 'orders', label: 'Orders', section: 'Sales', order: 8, visible: true, mobilePinned: false },
+  { id: 'clients', label: 'Clients', section: 'Delivery', order: 9, visible: true, mobilePinned: false },
+  { id: 'projects', label: 'Projects', section: 'Delivery', order: 10, visible: true, mobilePinned: true },
+  { id: 'tasks', label: 'Tasks', section: 'Delivery', order: 11, visible: true, mobilePinned: true },
+  { id: 'reports', label: 'Work Reports', section: 'Delivery', order: 12, visible: true, mobilePinned: false },
+  { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 13, visible: true, mobilePinned: false },
+  { id: 'files', label: 'Files', section: 'Delivery', order: 14, visible: true, mobilePinned: false },
+  { id: 'finance', label: 'Finance', section: 'Operations', order: 15, visible: true, mobilePinned: false },
+  { id: 'approvals', label: 'Approvals', section: 'Operations', order: 16, visible: true, mobilePinned: false },
+  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 17, visible: true, mobilePinned: false },
+  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 18, visible: true, mobilePinned: false },
+  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 19, visible: true, mobilePinned: false },
+  { id: 'settings', label: 'Settings', section: 'Administration', order: 20, visible: true, mobilePinned: false },
 ];
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
@@ -1069,12 +1173,15 @@ export const DEFAULT_PERMISSIONS: Partial<Record<AppTab, UserRole[]>> = {
   ichat: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   notifications: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   leads: ['Owner', 'Admin', 'Manager', 'Sales'],
+  audits: ['Owner', 'Admin', 'Manager', 'Sales'],
+  proposals: ['Owner', 'Admin', 'Manager', 'Sales'],
   deals: ['Owner', 'Admin', 'Manager', 'Sales'],
   services: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   orders: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   clients: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   projects: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   tasks: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  reports: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   timelogs: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance'],
   files: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   finance: ['Owner', 'Admin', 'Finance', 'Manager', 'Client'],

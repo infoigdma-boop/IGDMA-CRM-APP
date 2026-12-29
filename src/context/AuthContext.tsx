@@ -30,6 +30,7 @@ interface AuthContextValue {
   authReady: boolean;
   needsVerification: boolean;
   error: string | null;
+  profileError: string | null;
   clearError: () => void;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
@@ -38,10 +39,59 @@ interface AuthContextValue {
   refreshVerificationStatus: () => Promise<boolean>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  retryLoadProfile: () => Promise<void>;
   ensureClientWorkspace: () => Promise<string | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+function formatAuthError(err: unknown, fallback: string): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const raw = err instanceof Error ? err.message : fallback;
+
+  if (code === 'auth/popup-blocked' || raw.includes('popup-blocked')) {
+    return 'Google sign-in popup was blocked by your browser. Allow popups for this site and try again.';
+  }
+  if (code === 'auth/popup-closed-by-user' || raw.includes('popup-closed-by-user')) {
+    return 'Google sign-in popup was closed before finishing. Click "Continue with Google" to try again.';
+  }
+  if (code === 'auth/cancelled-popup-request' || raw.includes('cancelled-popup-request')) {
+    return 'Another sign-in window is already open. Finish or close it and try again.';
+  }
+  if (code === 'auth/unauthorized-domain' || raw.includes('unauthorized-domain')) {
+    return `This domain (${window.location.hostname}) is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/network-request-failed' || raw.includes('network-request-failed')) {
+    return 'Network error during sign-in. Check your internet connection and try again.';
+  }
+  if (code === 'auth/operation-not-allowed' || raw.includes('operation-not-allowed')) {
+    return 'This sign-in method is not enabled in Firebase Console → Authentication → Sign-in method.';
+  }
+  return raw.replace('Firebase: ', '');
+}
+
+function isRetryableFirestoreError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const msg = err instanceof Error ? err.message.toLowerCase() : '';
+  return (
+    code === 'permission-denied' ||
+    code === 'unavailable' ||
+    code === 'failed-precondition' ||
+    msg.includes('permission') ||
+    msg.includes('offline') ||
+    msg.includes('unavailable')
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 async function ensurePersonalClientWorkspace(
   user: User,
@@ -75,11 +125,30 @@ async function ensurePersonalClientWorkspace(
 }
 
 async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
+  // Ensure Firebase Auth ID token is ready before Firestore checks rules
+  try {
+    await user.getIdToken();
+  } catch {
+    // Proceed and let Firestore surface any real auth/network issue
+  }
+
   const emailLower = (user.email || '').trim().toLowerCase();
   const isBootstrapOwner = emailLower === BOOTSTRAP_ADMIN_EMAIL;
 
   const userRef = doc(db, 'crm_users', user.uid);
-  const existingSnap = await getDoc(userRef);
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(userRef);
+  } catch (err) {
+    if (!isRetryableFirestoreError(err)) throw err;
+    await sleep(450);
+    try {
+      await user.getIdToken(true);
+    } catch {
+      // ignore token force-refresh error; retry getDoc next
+    }
+    existingSnap = await getDoc(userRef);
+  }
 
   let assignedRole: UserRole = isBootstrapOwner ? 'Owner' : 'Client';
   let assignedClientIds: string[] = [];
@@ -125,8 +194,33 @@ async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    await setDoc(userRef, stripUndefined(newProfile));
-    finalProfile = { ...newProfile, createdAt: null, updatedAt: null };
+    try {
+      await setDoc(userRef, stripUndefined(newProfile));
+      finalProfile = { ...newProfile, createdAt: null, updatedAt: null };
+    } catch (createErr) {
+      if (!isRetryableFirestoreError(createErr)) throw createErr;
+      await sleep(450);
+      try {
+        await user.getIdToken(true);
+      } catch {
+        // ignore
+      }
+      // Handle race where another tab/listener created the doc first
+      const retrySnap = await getDoc(userRef);
+      if (retrySnap.exists()) {
+        const existingData = retrySnap.data() as CrmUser;
+        finalProfile = {
+          ...existingData,
+          uid: user.uid,
+          email: existingData.email || emailLower,
+          role: isBootstrapOwner ? 'Owner' : existingData.role || assignedRole,
+          clientIds: Array.isArray(existingData.clientIds) ? existingData.clientIds : [],
+        };
+      } else {
+        await setDoc(userRef, stripUndefined(newProfile));
+        finalProfile = { ...newProfile, createdAt: null, updatedAt: null };
+      }
+    }
 
     // Welcome notification in user's Notification Center + alert Owner/Admin
     try {
@@ -143,7 +237,7 @@ async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
           category: 'team',
           priority: 'important',
           actorUid: user.uid,
-          actorName: clampStr(newProfile.displayName, 120),
+          actorName: clampStr(finalProfile.displayName, 120),
           createdAt: serverTimestamp(),
         }),
       );
@@ -155,11 +249,11 @@ async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
         eventType: 'user_invited',
         category: 'team',
         priority: 'important',
-        title: `New ${assignedRole} joined: ${newProfile.displayName}`,
-        body: `${newProfile.displayName} (${emailLower || user.email}) verified their email and joined as ${assignedRole}.`,
+        title: `New ${assignedRole} joined: ${finalProfile.displayName}`,
+        body: `${finalProfile.displayName} (${emailLower || user.email}) verified their email and joined as ${assignedRole}.`,
         linkTab: 'team',
         actorUid: user.uid,
-        actorName: newProfile.displayName,
+        actorName: finalProfile.displayName,
         notifyAgencyLeadership: true,
       });
     }
@@ -247,86 +341,120 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true);
   const [authReady, setAuthReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const inFlightProfileLoad = React.useRef<{ uid: string; promise: Promise<void> } | null>(null);
 
   const loadProfileForUser = useCallback(async (user: User | null) => {
     if (!user) {
+      inFlightProfileLoad.current = null;
       setProfile(null);
+      setProfileError(null);
       setLoading(false);
       setAuthReady(true);
       return;
     }
     if (!user.emailVerified) {
+      inFlightProfileLoad.current = null;
       setProfile(null);
+      setProfileError(null);
       setLoading(false);
       setAuthReady(true);
       return;
     }
-    try {
-      const resolved = await resolveAndSyncUserProfile(user);
-      setProfile(resolved);
-      setError(null);
-    } catch (err) {
-      console.error('Failed to resolve user profile:', err);
-      setError(err instanceof Error ? err.message : 'Unable to load workspace profile.');
-      handleFirestoreError(err, OperationType.GET, `crm_users/${user.uid}`);
-    } finally {
-      setLoading(false);
-      setAuthReady(true);
+
+    if (inFlightProfileLoad.current?.uid === user.uid) {
+      await inFlightProfileLoad.current.promise;
+      return;
     }
+
+    setLoading(true);
+    setProfileError(null);
+
+    const run = (async () => {
+      try {
+        const resolved = await resolveAndSyncUserProfile(user);
+        setProfile(resolved);
+        setError(null);
+        setProfileError(null);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to load workspace profile.';
+        console.error('Failed to resolve user profile:', err);
+        setProfile(null);
+        setError(msg);
+        setProfileError(msg);
+        try {
+          handleFirestoreError(err, OperationType.GET, `crm_users/${user.uid}`);
+        } catch {
+          // Already logged structured Firestore context; keep app in recoverable state
+        }
+      } finally {
+        if (inFlightProfileLoad.current?.uid === user.uid) {
+          inFlightProfileLoad.current = null;
+        }
+        setLoading(false);
+        setAuthReady(true);
+      }
+    })();
+
+    inFlightProfileLoad.current = { uid: user.uid, promise: run };
+    await run;
   }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
-      setLoading(true);
-      void loadProfileForUser(user).catch(() => {
-        setLoading(false);
-        setAuthReady(true);
-      });
+      void loadProfileForUser(user);
     });
     return unsub;
   }, [loadProfileForUser]);
 
-  const clearError = () => setError(null);
+  const clearError = () => {
+    setError(null);
+    setProfileError(null);
+  };
 
   const signInWithGoogle = async () => {
     setError(null);
+    setProfileError(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      setFirebaseUser(cred.user);
       if (cred.user.emailVerified) {
+        await loadProfileForUser(cred.user);
         void writeAuditLog({
           action: 'LOGIN',
           entityType: 'auth',
           entityId: cred.user.uid,
           summary: `${cred.user.email || cred.user.uid} signed in via Google.`,
         });
+      } else {
+        setLoading(false);
+        setAuthReady(true);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-      setError(msg.replace('Firebase: ', ''));
+      setError(formatAuthError(err, 'Google sign-in failed.'));
       throw err;
     }
   };
 
   const signInWithEmail = async (email: string, password: string) => {
     setError(null);
+    setProfileError(null);
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : 'Email sign-in failed.';
-      if (raw.includes('operation-not-allowed')) {
-        setError(
-          'Email/Password sign-in is not yet enabled in Firebase Console. Use Google Sign-In or enable Email/Password under Authentication → Sign-in method.'
-        );
-      } else {
-        setError(raw.replace('Firebase: ', ''));
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      setFirebaseUser(cred.user);
+      if (cred.user.emailVerified) {
+        await loadProfileForUser(cred.user);
       }
+    } catch (err) {
+      setError(formatAuthError(err, 'Email sign-in failed.'));
       throw err;
     }
   };
 
   const signUpWithEmail = async (name: string, email: string, password: string) => {
     setError(null);
+    setProfileError(null);
     try {
       const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
       if (name.trim()) {
@@ -334,14 +462,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       await sendEmailVerification(cred.user);
     } catch (err) {
-      const raw = err instanceof Error ? err.message : 'Account creation failed.';
-      if (raw.includes('operation-not-allowed')) {
-        setError(
-          'Email/Password sign-up is not yet enabled in Firebase Console. Use Google Sign-In or enable Email/Password under Authentication → Sign-in method.'
-        );
-      } else {
-        setError(raw.replace('Firebase: ', ''));
-      }
+      setError(formatAuthError(err, 'Account creation failed.'));
       throw err;
     }
   };
@@ -365,6 +486,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOut = async () => {
     setError(null);
+    setProfileError(null);
+    inFlightProfileLoad.current = null;
     await firebaseSignOut(auth);
     setProfile(null);
   };
@@ -372,6 +495,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshProfile = async () => {
     if (!auth.currentUser) return;
     await loadProfileForUser(auth.currentUser);
+  };
+
+  const retryLoadProfile = async () => {
+    const user = auth.currentUser || firebaseUser;
+    if (!user) return;
+    inFlightProfileLoad.current = null;
+    await loadProfileForUser(user);
   };
 
   const ensureClientWorkspace = useCallback(async (): Promise<string | null> => {
@@ -414,6 +544,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authReady,
         needsVerification,
         error,
+        profileError,
         clearError,
         signInWithGoogle,
         signInWithEmail,
@@ -422,6 +553,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         refreshVerificationStatus,
         signOut,
         refreshProfile,
+        retryLoadProfile,
         ensureClientWorkspace,
       }}
     >

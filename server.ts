@@ -523,16 +523,20 @@ async function bootstrap() {
     'ichat',
     'notifications',
     'leads',
+    'audits',
+    'proposals',
     'deals',
     'services',
     'orders',
     'clients',
     'projects',
     'tasks',
+    'reports',
     'files',
     'finance',
     'approvals',
     'team',
+    'admin',
     'settings',
   ]);
 
@@ -1018,6 +1022,150 @@ async function bootstrap() {
         sentCount += chunk.length;
       }
       res.json({ ok: true, count: sentCount });
+    } catch (err) {
+      res.status(502).json({ ok: false, error: formatSmtpError(err, settings.host) });
+    }
+  });
+
+  // Rate-limited public email confirmation when a visitor requests a free Website Audit
+  const publicAuditRateBuckets = new Map<string, { count: number; resetAt: number }>();
+  function checkPublicAuditRateLimit(ip: string): boolean {
+    const now = Date.now();
+    const windowMs = 15 * 60 * 1000;
+    const key = ip || 'unknown';
+    const current = publicAuditRateBuckets.get(key);
+    if (!current || current.resetAt <= now) {
+      publicAuditRateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      return true;
+    }
+    if (current.count >= 5) return false;
+    current.count += 1;
+    return true;
+  }
+
+  app.post('/api/public/website-audit-email', async (req, res) => {
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    if (!checkPublicAuditRateLimit(ip)) {
+      res.status(429).json({ ok: false, error: 'Too many audit requests from this connection. Please try again shortly.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      websiteUrl?: unknown;
+      email?: unknown;
+      contactName?: unknown;
+      clientNotes?: unknown;
+      auditId?: unknown;
+    };
+
+    const email = sanitizeHeaderText(body.email, 200).toLowerCase();
+    const rawUrl = sanitizeHeaderText(body.websiteUrl, 300);
+    const contactName = sanitizeHeaderText(body.contactName || '', 120);
+    const clientNotes = String(body.clientNotes ?? '').trim().slice(0, 800);
+    const auditId = sanitizeHeaderText(body.auditId || '', 128);
+
+    if (!isValidEmail(email)) {
+      res.status(400).json({ ok: false, error: 'Please provide a valid email address.' });
+      return;
+    }
+
+    let safeUrl = '';
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        safeUrl = parsed.toString();
+      }
+    } catch {
+      safeUrl = '';
+    }
+    if (!safeUrl) {
+      res.status(400).json({ ok: false, error: 'Please provide a valid website URL starting with https:// or http://.' });
+      return;
+    }
+
+    const { settings, configured } = readSmtpSettings();
+    if (!configured) {
+      res.json({ ok: true, skipped: true, reason: 'SMTP not configured.' });
+      return;
+    }
+
+    const loginUrl = buildWorkspaceCtaUrl('dashboard');
+    const adminAuditsUrl = buildWorkspaceCtaUrl('audits');
+    const greeting = contactName ? `Hi ${contactName},` : 'Hi there,';
+
+    const clientHtml = buildNotificationEmailHtml({
+      agencyName: settings.fromName,
+      badge: 'Website Audit Received',
+      accentHex: '#2563eb',
+      title: 'Your Website Audit Request Is Confirmed',
+      summary: [
+        `${greeting}\nThank you for requesting a complimentary growth & SEO website audit from ${settings.fromName}. Our strategy team has queued your website for review.`,
+        `Track your live audit status & proposal:\nSign in to your Client Portal using this exact email address (${email}). Your audit status, findings, score, and custom proposal will appear directly on your dashboard.`,
+      ].join('\n\n'),
+      actorName: settings.fromName,
+      details: [
+        { label: 'Website URL', value: safeUrl },
+        { label: 'Account Email', value: email },
+        { label: 'Current Status', value: 'Pending Review' },
+        ...(auditId ? [{ label: 'Reference ID', value: auditId }] : []),
+        { label: 'Login Portal', value: loginUrl },
+      ],
+      ctaUrl: loginUrl,
+      ctaLabel: 'Sign In to Track Audit Status →',
+      showDirectLoginUrl: true,
+      footerNote: `Sent by ${settings.fromName} · Reply directly to this email if you want to share extra goals or analytics access.`,
+    });
+
+    const ownerHtml = buildNotificationEmailHtml({
+      agencyName: settings.fromName,
+      badge: 'New Audit Lead',
+      accentHex: '#059669',
+      title: `New Website Audit Request: ${safeUrl}`,
+      summary: [
+        `A prospective client submitted their website for a free audit on the public landing page.`,
+        clientNotes ? `Client notes: "${clientNotes}"` : '',
+        `Open Website Audits in the main dashboard menu to review, score the site, and send a custom proposal.`,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      actorName: contactName || email,
+      details: [
+        { label: 'Website URL', value: safeUrl },
+        { label: 'Prospect Email', value: email },
+        ...(contactName ? [{ label: 'Contact Name', value: contactName }] : []),
+        ...(auditId ? [{ label: 'Audit ID', value: auditId }] : []),
+      ],
+      ctaUrl: adminAuditsUrl,
+      ctaLabel: 'Open Website Audits →',
+      footerNote: `Automated website audit lead notification · ${settings.fromName}`,
+    });
+
+    try {
+      const transporter = createTransporter(settings);
+      await transporter.sendMail({
+        from: `"${settings.fromName.replace(/"/g, '')}" <${settings.fromEmail}>`,
+        to: email,
+        replyTo: settings.fromEmail,
+        subject: sanitizeHeaderText(`Your Website Audit Is Confirmed — ${settings.fromName}`, 160),
+        text: `${greeting}\n\nWe received your website audit request for ${safeUrl}.\n\nSign in at ${loginUrl} with ${email} to track your audit status and view your proposal.\n\nReference ID: ${auditId || 'N/A'}`,
+        html: clientHtml,
+      });
+
+      const ownerRecipients = Array.from(
+        new Set([BOOTSTRAP_ADMIN_EMAIL, settings.fromEmail].filter((addr) => isValidEmail(addr))),
+      );
+      if (ownerRecipients.length > 0) {
+        await transporter.sendMail({
+          from: `"${settings.fromName.replace(/"/g, '')}" <${settings.fromEmail}>`,
+          to: ownerRecipients.join(', '),
+          replyTo: email,
+          subject: sanitizeHeaderText(`[New Audit Lead] ${safeUrl}`, 160),
+          text: `New website audit request from ${contactName || email} (${email})\nWebsite: ${safeUrl}\nNotes: ${clientNotes || 'None'}\nReview at: ${adminAuditsUrl}`,
+          html: ownerHtml,
+        });
+      }
+
+      res.json({ ok: true, emailed: true });
     } catch (err) {
       res.status(502).json({ ok: false, error: formatSmtpError(err, settings.host) });
     }

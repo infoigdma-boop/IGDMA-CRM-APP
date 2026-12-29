@@ -162,6 +162,21 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
     void loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    if (loading || services.length === 0) return;
+    try {
+      const pendingId = sessionStorage.getItem('igdma_pending_service_id');
+      if (!pendingId) return;
+      const found = services.find((s) => s.id === pendingId && s.active);
+      sessionStorage.removeItem('igdma_pending_service_id');
+      if (found) {
+        setDetailService(found);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [loading, services]);
+
   const categories = useMemo(() => {
     const visible = canManage ? services : services.filter((s) => s.active);
     const set = new Set<string>();
