@@ -67,7 +67,7 @@ export const PaymentMethodsRulesCard: React.FC<PaymentMethodsRulesCardProps> = (
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Agency Payment Rules &amp; Terms
+                Agency Payment Rules &amp; Dual-Tier Terms
               </h3>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -86,15 +86,46 @@ export const PaymentMethodsRulesCard: React.FC<PaymentMethodsRulesCardProps> = (
           )}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-3.5 pt-3.5 border-t border-slate-100 dark:border-slate-800 text-xs">
+        {/* Highlighted Rule Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3.5 pt-3.5 border-t border-slate-100 dark:border-slate-800">
+          <div className="rounded-lg bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/40 p-2.5 text-xs">
+            <div className="flex items-center justify-between gap-1 mb-1">
+              <span className="font-semibold text-indigo-900 dark:text-indigo-200">
+                Monthly Retainer Services
+              </span>
+              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-200 dark:bg-indigo-800 text-indigo-800 dark:text-indigo-200 uppercase">
+                Month 1 Split (50 / 50)
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              Month 1: 50% deposit before work begins &amp; 50% after work completion. Following months continue regular monthly retainer.
+            </p>
+          </div>
+
+          <div className="rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/40 p-2.5 text-xs">
+            <div className="flex items-center justify-between gap-1 mb-1">
+              <span className="font-semibold text-emerald-900 dark:text-emerald-200">
+                All Other Services &amp; Projects
+              </span>
+              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-emerald-200 dark:bg-emerald-800 text-emerald-800 dark:text-emerald-200 uppercase">
+                Full Payment Focus
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              Primary focus on 100% Full Payment for priority scheduling. Optional 50% kickoff deposit / 50% final delivery milestone available.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
           <div>
-            <p className="text-[11px] text-slate-500">Payment Schedule</p>
+            <p className="text-[11px] text-slate-500">Default Project Schedule</p>
             <p className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
               {config.rules.milestonePlan}
             </p>
           </div>
           <div>
-            <p className="text-[11px] text-slate-500">Upfront Deposit</p>
+            <p className="text-[11px] text-slate-500">Kickoff Upfront Deposit</p>
             <p className="font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
               {config.rules.depositPercent}%
             </p>

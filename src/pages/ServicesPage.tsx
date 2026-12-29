@@ -27,9 +27,11 @@ import {
 } from '../services/firestoreService';
 import { notifyActivity } from '../services/notificationService';
 import { submitApprovalRequest } from '../services/approvalService';
-import { loadPaymentConfig } from '../services/paymentConfigService';
+import { calculateOrderDeposit, loadPaymentConfig } from '../services/paymentConfigService';
+import { createOrderKickoffChat } from '../services/ichatService';
 import { ServiceDetailModal } from '../components/services/ServiceDetailModal';
 import { ServiceEditorModal } from '../components/services/ServiceEditorModal';
+import { OrderKickoffModal } from '../components/services/OrderKickoffModal';
 import { Modal } from '../components/ui/Modal';
 import { useToast } from '../components/ui/Toast';
 import {
@@ -44,6 +46,7 @@ import {
   isStaffRole,
   PRIORITIES,
   type CrmClient,
+  type CrmOrder,
   type CrmService,
   type CrmServiceTemplate,
   type PaymentConfig,
@@ -56,6 +59,8 @@ interface ServicesPageProps {
   searchQuery?: string;
   onNavigateToProjects?: () => void;
   onNavigateToOrders?: () => void;
+  onNavigateToFinance?: () => void;
+  onOpenChatRoom?: (roomId: string) => void;
 }
 
 const BILLING_SHORT: Record<string, string> = {
@@ -68,6 +73,8 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
   searchQuery = '',
   onNavigateToProjects,
   onNavigateToOrders,
+  onNavigateToFinance,
+  onOpenChatRoom,
 }) => {
   const { profile, ensureClientWorkspace } = useAuth();
   const { hasCapability } = useSiteConfig();
@@ -103,6 +110,15 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
   const [tplService, setTplService] = useState<CrmService | null>(null);
   const [tplTasks, setTplTasks] = useState<ServiceTemplateTask[]>([]);
   const [tplSaving, setTplSaving] = useState(false);
+
+  // Fiverr-style Order Kickoff & Talk First Modal
+  const [kickoffOrder, setKickoffOrder] = useState<{
+    order: CrmOrder;
+    invoiceId?: string | null;
+    chatRoomId?: string | null;
+    depositAmount: number;
+    depositPercent: number;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     if (!profile) return;
@@ -338,6 +354,25 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
       ? `${payload.projectName} (${payload.selectedPackage.tier})`
       : payload.projectName;
 
+    const depositCalc = calculateOrderDeposit(
+      payload.service.billingCycle,
+      payload.priceUsd,
+      payload.requirements?.includes('Milestone Payment') ? 'milestone' : 'full',
+      paymentConfig.rules,
+    );
+
+    const invId = makeId('inv');
+    const invoiceNumber = `INV-${orderNumber.replace('ORD-', '')}`;
+    const defaultDueDays = Math.max(1, paymentConfig.rules.defaultDueDays || 7);
+    const invoiceDueDate = new Date(Date.now() + defaultDueDays * 86400000).toISOString().slice(0, 10);
+    const invoiceTotal = depositCalc.depositAmount;
+    const isMonthly = payload.service.billingCycle === 'monthly';
+    const lineDesc = isMonthly
+      ? `${payload.service.name} (Month 1: 50% Kickoff Deposit) — Order ${orderNumber}`
+      : depositCalc.depositPercent < 100
+        ? `${payload.service.name} (${depositCalc.depositPercent}% Milestone Kickoff Deposit) — Order ${orderNumber}`
+        : `${payload.service.name} (Full 100% Upfront Payment) — Order ${orderNumber}`;
+
     await createDocumentWithId('crm_projects', projectId, {
       id: projectId,
       clientId: resolvedClientId,
@@ -353,6 +388,31 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
       createdAt: serverTimestamp(),
     });
 
+    await createDocumentWithId('crm_invoices', invId, {
+      id: invId,
+      invoiceNumber,
+      clientId: resolvedClientId,
+      projectId,
+      currency: 'USD',
+      lineItems: [
+        {
+          id: makeId('li'),
+          description: clampStr(lineDesc, 160),
+          quantity: 1,
+          unitPrice: invoiceTotal,
+          total: invoiceTotal,
+        },
+      ],
+      subtotal: invoiceTotal,
+      taxRate: 0,
+      taxAmount: 0,
+      total: invoiceTotal,
+      status: 'Sent',
+      issueDate: startDate,
+      dueDate: invoiceDueDate,
+      createdAt: serverTimestamp(),
+    });
+
     await createDocumentWithId('crm_orders', orderId, {
       id: orderId,
       orderNumber,
@@ -362,6 +422,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
       billingCycle: payload.service.billingCycle,
       clientId: resolvedClientId,
       projectId,
+      invoiceId: invId,
       orderedByUid: profile.uid,
       orderedByName: clampStr(profile.displayName || profile.email, 120),
       orderedByEmail: clampStr(profile.email, 200),
@@ -404,7 +465,59 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
       }
     }
 
+    // If no template tasks spawned, auto-populate starter workflow tasks so the client immediately sees progress in dashboard
+    if (spawned === 0) {
+      const defaultTasks = [
+        { title: `Requirements & Scope Alignment (Talk First)`, offsetDays: 1, est: isStaff ? 4 : 0 },
+        { title: `Creative Strategy & Planning`, offsetDays: 3, est: isStaff ? 8 : 0 },
+        { title: `Execution & Initial Deliverable Production`, offsetDays: Math.max(4, dueDays - 2), est: isStaff ? 16 : 0 },
+        { title: `Review, QA & Deliverable Sign-Off`, offsetDays: dueDays, est: isStaff ? 4 : 0 },
+      ];
+      for (const dt of defaultTasks) {
+        const tId = makeId('tsk');
+        const taskDue = new Date(Date.now() + dt.offsetDays * 86400000).toISOString().slice(0, 10);
+        await createDocumentWithId('crm_tasks', tId, {
+          id: tId,
+          projectId,
+          clientId: resolvedClientId,
+          title: clampStr(dt.title, 200),
+          priority: 'Medium',
+          status: 'To Do',
+          estimatedHours: dt.est,
+          actualHours: 0,
+          dueDate: taskDue,
+          clientApprovalStatus: 'Pending',
+          createdBy: profile.uid,
+          updatedAt: serverTimestamp(),
+        });
+        spawned++;
+      }
+    }
+
     const targetClient = clients.find((c) => c.id === resolvedClientId);
+
+    let chatRoomId: string | null = null;
+    try {
+      chatRoomId = await createOrderKickoffChat({
+        orderId,
+        orderNumber,
+        serviceName: payload.service.name,
+        packageTier: payload.selectedPackage?.tier,
+        projectName: finalName,
+        priceUsd: payload.priceUsd,
+        depositAmount: depositCalc.depositAmount,
+        depositPercent: depositCalc.depositPercent,
+        deliveryDays: dueDays,
+        requirements: payload.requirements,
+        billingCycle: payload.service.billingCycle,
+        clientId: resolvedClientId,
+        clientName: targetClient?.name,
+        actorUid: profile.uid,
+        actorName: profile.displayName || profile.email,
+      });
+    } catch (chatErr) {
+      console.warn('Could not auto-create chat room for order:', chatErr);
+    }
 
     if (!isStaff && approvalId) {
       await submitApprovalRequest({
@@ -415,7 +528,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
         entityId: projectId,
         clientId: resolvedClientId,
         title: `Service order ${orderNumber}: ${clampStr(finalName, 110)}`,
-        summary: `${profile.displayName} placed order ${orderNumber} for "${finalName}" ($${payload.priceUsd.toLocaleString()}, ${dueDays}d delivery) — awaiting Owner/Admin approval.`,
+        summary: `${profile.displayName} placed order ${orderNumber} for "${finalName}" ($${payload.priceUsd.toLocaleString()}, ${dueDays}d delivery) — invoice ${invoiceNumber} created.`,
         proposedValues: {
           name: clampStr(finalName, 160),
           clientId: resolvedClientId,
@@ -434,14 +547,14 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
         action: 'CREATE_SERVICE_ORDER',
         entityType: 'crm_orders',
         entityId: orderId,
-        summary: `Placed service order ${orderNumber} ("${finalName}", $${payload.priceUsd}).`,
+        summary: `Placed service order ${orderNumber} ("${finalName}", $${payload.priceUsd}) with invoice ${invoiceNumber}.`,
       });
       void notifyActivity({
         eventType: 'order_placed',
         category: 'order',
         priority: 'important',
         title: `Order ${orderNumber}: ${clampStr(finalName, 70)}`,
-        body: `${profile.displayName} created service order ${orderNumber} for "${finalName}" ($${payload.priceUsd.toLocaleString()})${targetClient ? ` (${targetClient.name})` : ''}${spawned ? ` with ${spawned} tasks.` : '.'}`,
+        body: `${profile.displayName} created service order ${orderNumber} for "${finalName}" ($${payload.priceUsd.toLocaleString()}) with invoice ${invoiceNumber} and ${spawned} tasks.`,
         linkTab: 'orders',
         actorUid: profile.uid,
         actorName: profile.displayName,
@@ -456,17 +569,39 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
     showToast(
       isStaff ? `Order ${orderNumber} created` : `Order ${orderNumber} submitted`,
       'success',
-      !isStaff
-        ? 'Your order is queued for Owner/Admin approval and tracked under Orders.'
-        : spawned > 0
-        ? `Order tracked with linked project and ${spawned} starter tasks.`
-        : 'Tracked in Orders and Projects.'
+      `Invoice ${invoiceNumber} generated ($${depositCalc.depositAmount.toLocaleString()}) · Project & chat room ready.`,
     );
-    if (onNavigateToOrders) {
-      onNavigateToOrders();
-    } else {
-      onNavigateToProjects?.();
-    }
+
+    const createdOrderObj: CrmOrder = {
+      id: orderId,
+      orderNumber,
+      serviceId: payload.service.id,
+      serviceName: payload.service.name,
+      packageTier: payload.selectedPackage?.tier,
+      billingCycle: payload.service.billingCycle,
+      clientId: resolvedClientId,
+      projectId,
+      invoiceId: invId,
+      orderedByUid: profile.uid,
+      orderedByName: profile.displayName || profile.email,
+      orderedByEmail: profile.email,
+      priceUsd: payload.priceUsd,
+      deliveryDays: dueDays,
+      dueDate,
+      requirements: payload.requirements,
+      revisionsUsed: 0,
+      status: isStaff ? 'Accepted' : 'Pending Approval',
+      createdAt: null,
+      updatedAt: null,
+    };
+
+    setKickoffOrder({
+      order: createdOrderObj,
+      invoiceId: invId,
+      chatRoomId,
+      depositAmount: depositCalc.depositAmount,
+      depositPercent: depositCalc.depositPercent,
+    });
   };
 
   const openTemplateModal = (svc: CrmService) => {
@@ -979,6 +1114,42 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
         canOrderProject={canOrderProject}
         onClose={() => setDetailService(null)}
         onOrder={handleOrderService}
+      />
+
+      {/* Fiverr-Style Order Confirmation & Talk First Modal */}
+      <OrderKickoffModal
+        open={Boolean(kickoffOrder)}
+        order={kickoffOrder?.order || null}
+        invoiceId={kickoffOrder?.invoiceId}
+        chatRoomId={kickoffOrder?.chatRoomId}
+        depositAmount={kickoffOrder?.depositAmount || 0}
+        depositPercent={kickoffOrder?.depositPercent || 100}
+        paymentConfig={paymentConfig}
+        onClose={() => setKickoffOrder(null)}
+        onGoToChat={(roomId) => {
+          setKickoffOrder(null);
+          if (onOpenChatRoom) {
+            onOpenChatRoom(roomId);
+          } else {
+            onNavigateToProjects?.();
+          }
+        }}
+        onGoToFinance={() => {
+          setKickoffOrder(null);
+          if (onNavigateToFinance) {
+            onNavigateToFinance();
+          } else {
+            onNavigateToOrders?.();
+          }
+        }}
+        onGoToDashboard={() => {
+          setKickoffOrder(null);
+          if (onNavigateToProjects) {
+            onNavigateToProjects();
+          } else {
+            onNavigateToOrders?.();
+          }
+        }}
       />
 
       {/* Service Studio Editor Modal */}

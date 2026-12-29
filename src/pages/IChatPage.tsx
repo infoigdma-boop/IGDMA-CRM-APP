@@ -39,13 +39,21 @@ import {
 
 const QUICK_EMOJIS = ['👍', '✅', '❤️', '🔥', '👀'];
 
-export const IChatPage: React.FC = () => {
+interface IChatPageProps {
+  initialRoomId?: string | null;
+  onConsumeInitialRoom?: () => void;
+}
+
+export const IChatPage: React.FC<IChatPageProps> = ({
+  initialRoomId,
+  onConsumeInitialRoom,
+}) => {
   const { profile, authReady } = useAuth();
   const { hasCapability } = useSiteConfig();
   const { showToast } = useToast();
 
   const [rooms, setRooms] = useState<IChatRoom[]>([]);
-  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(initialRoomId || null);
   const [messages, setMessages] = useState<IChatMessage[]>([]);
   const [staff, setStaff] = useState<CrmStaffPublic[]>([]);
   const [clients, setClients] = useState<CrmClient[]>([]);
@@ -74,6 +82,14 @@ export const IChatPage: React.FC = () => {
   const hasClientAccounts = Boolean(profile && profile.clientIds && profile.clientIds.length > 0);
 
   useEffect(() => {
+    if (initialRoomId) {
+      setSelectedRoomId(initialRoomId);
+      setMobileShowChat(true);
+      onConsumeInitialRoom?.();
+    }
+  }, [initialRoomId, onConsumeInitialRoom]);
+
+  useEffect(() => {
     if (!authReady || !profile) return;
     const unsub = subscribeChatRooms(
       {
@@ -84,6 +100,9 @@ export const IChatPage: React.FC = () => {
       (items) => {
         setRooms(items);
         setSelectedRoomId((prev) => {
+          if (initialRoomId && items.some((r) => r.id === initialRoomId)) {
+            return initialRoomId;
+          }
           if (prev && items.some((r) => r.id === prev)) return prev;
           return items[0]?.id ?? null;
         });

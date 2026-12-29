@@ -637,6 +637,8 @@ export type PaymentMilestonePlan =
   | '30% Upfront / 70% Delivery'
   | 'Net Terms';
 
+export type ServicePaymentOption = 'full' | 'milestone';
+
 export interface PayoneerMethodConfig {
   enabled: boolean;
   label: string;
@@ -724,8 +726,8 @@ export const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
     instructions: 'Complete the Visa card transfer via the recipient tag or checkout link, then submit your approval reference code.',
   },
   rules: {
-    milestonePlan: '50% Upfront / 50% Delivery',
-    depositPercent: 50,
+    milestonePlan: 'Full Upfront',
+    depositPercent: 100,
     defaultDueDays: 7,
     gracePeriodDays: 3,
     lateFeePercent: 0,
@@ -734,7 +736,7 @@ export const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
     autoCreateInvoiceOnOrder: true,
     acceptedCurrencies: ['USD', 'EUR', 'GBP', 'BDT'],
     policySummary:
-      'A 50% upfront deposit is required to start project execution, with the remaining 50% due upon milestone delivery. Invoices are due within 7 days of issue. All client payment proofs are verified by Finance/Admin before marking invoices Paid.',
+      'Monthly Retainer Services: Month 1 is split into 50% upfront before kickoff and 50% after work completion (standard monthly retainer thereafter). All Other Services: Full upfront payment is prioritized to lock delivery schedule, with an optional 50/50 milestone payment available.',
   },
 };
 

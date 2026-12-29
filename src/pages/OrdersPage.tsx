@@ -6,6 +6,7 @@ import {
   PackageCheck,
   Receipt,
   RefreshCw,
+  ShieldCheck,
   ShoppingBag,
   Sparkles,
   Trash2,
@@ -384,8 +385,34 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       const dueDate = new Date(Date.now() + dueDays * 86400000).toISOString().slice(0, 10);
       const client = clientMap.get(order.clientId);
       const currency = client?.currency || 'USD';
-      const desc = `${order.serviceName}${order.packageTier ? ` (${order.packageTier} tier)` : ''} — Order ${order.orderNumber}`;
-      const total = Math.max(0, Number(order.priceUsd) || 0);
+
+      const isMonthly = order.billingCycle === 'monthly';
+      const hasMilestoneInRequirements = order.requirements?.includes('Milestone Payment');
+      const isMilestone =
+        hasMilestoneInRequirements ||
+        (!isMonthly &&
+          paymentConfig.rules.milestonePlan !== 'Full Upfront' &&
+          paymentConfig.rules.depositPercent < 100);
+
+      const rawTotal = Math.max(0, Number(order.priceUsd) || 0);
+      let desc = `${order.serviceName}${order.packageTier ? ` (${order.packageTier} tier)` : ''} — Order ${order.orderNumber}`;
+      let total = rawTotal;
+
+      if (isMonthly) {
+        // Agency rule: Month 1 gives 50% before and 50% after work
+        desc = `${order.serviceName} (Month 1 Kickoff: 50% Upfront Before Work) — Order ${order.orderNumber}`;
+        total = Math.round(rawTotal * 0.5 * 100) / 100;
+      } else if (isMilestone) {
+        const depPct =
+          paymentConfig.rules.depositPercent > 0 && paymentConfig.rules.depositPercent < 100
+            ? paymentConfig.rules.depositPercent
+            : 50;
+        desc = `${order.serviceName} (${depPct}% Kickoff Deposit) — Order ${order.orderNumber}`;
+        total = Math.round(rawTotal * (depPct / 100) * 100) / 100;
+      } else {
+        desc = `${order.serviceName} (Full 100% Upfront Payment) — Order ${order.orderNumber}`;
+        total = rawTotal;
+      }
 
       await createDocumentWithId('crm_invoices', invId, {
         id: invId,
@@ -845,24 +872,37 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-slate-900 dark:bg-accent text-white text-xs font-medium hover:opacity-90 disabled:opacity-50"
                   >
                     <Receipt className="w-3.5 h-3.5" />
-                    Create Invoice ({formatMoney(selectedOrder.priceUsd, 'USD')})
+                    {selectedOrder.billingCycle === 'monthly'
+                      ? `Create Month 1 Kickoff Invoice ($${Math.round(selectedOrder.priceUsd * 0.5).toLocaleString()} — 50%)`
+                      : selectedOrder.requirements?.includes('Milestone Payment')
+                        ? `Create Milestone Deposit Invoice ($${Math.round(selectedOrder.priceUsd * 0.5).toLocaleString()} — 50%)`
+                        : `Create Full Invoice (${formatMoney(selectedOrder.priceUsd, 'USD')})`}
                   </button>
                 )}
             </div>
 
             {/* Active Payment Rules & Accepted Methods */}
             {paymentConfig.rules.autoCreateInvoiceOnOrder && (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3 text-xs space-y-1">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3 text-xs space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-900 dark:text-slate-100">
-                    Payment Rule: {paymentConfig.rules.milestonePlan} ({paymentConfig.rules.depositPercent}% upfront)
+                  <span className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-accent" />
+                    {selectedOrder.billingCycle === 'monthly'
+                      ? 'Payment Rule: Monthly Retainer (Month 1: 50% Before Work & 50% After Work)'
+                      : selectedOrder.requirements?.includes('Milestone Payment')
+                        ? 'Payment Rule: Milestone Plan (50% Kickoff Deposit / 50% Delivery)'
+                        : 'Payment Rule: Full Payment Focus (100% Upfront Priority Queue)'}
                   </span>
                   <span className="text-[11px] text-slate-500">
                     Accepted: {getEnabledAgencyMethods(paymentConfig).join(' · ')}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                  {paymentConfig.rules.policySummary}
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                  {selectedOrder.billingCycle === 'monthly'
+                    ? 'Month 1 requires 50% kickoff deposit before work begins, and 50% after work is delivered. Regular monthly retainer billing continues from month 2 onwards.'
+                    : selectedOrder.requirements?.includes('Milestone Payment')
+                      ? 'Client selected 50% kickoff deposit before work starts, with 50% final balance upon delivery completion.'
+                      : 'Client selected 100% Full Payment for prioritized queue scheduling and immediate deliverable releases.'}
                 </p>
               </div>
             )}

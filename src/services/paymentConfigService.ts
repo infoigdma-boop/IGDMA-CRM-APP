@@ -8,10 +8,13 @@ import {
 import {
   ALL_CURRENCIES,
   DEFAULT_PAYMENT_CONFIG,
+  type AgencyPaymentRules,
+  type BillingCycle,
   type Currency,
   type PaymentConfig,
   type PaymentMethod,
   type PaymentMilestonePlan,
+  type ServicePaymentOption,
 } from '../types/crm';
 
 const VALID_PLANS: PaymentMilestonePlan[] = [
@@ -152,3 +155,61 @@ export function getEnabledAgencyMethods(config: PaymentConfig): PaymentMethod[] 
   if (config.visaTransfer.enabled) list.push('Visa Card Transfer');
   return list.length > 0 ? list : ['Payoneer', 'Bank Transfer', 'Visa Card Transfer'];
 }
+
+export function calculateOrderDeposit(
+  billingCycle: BillingCycle,
+  totalPrice: number,
+  option: ServicePaymentOption = 'full',
+  rules?: AgencyPaymentRules,
+): {
+  depositAmount: number;
+  remainingAmount: number;
+  depositPercent: number;
+  planLabel: string;
+  ruleExplanation: string;
+} {
+  const safeTotal = Math.max(0, Number(totalPrice) || 0);
+
+  // 1. Monthly based services: First month is 50% before work and 50% after work
+  if (billingCycle === 'monthly') {
+    const depositAmount = Math.round(safeTotal * 0.5 * 100) / 100;
+    const remainingAmount = Math.round((safeTotal - depositAmount) * 100) / 100;
+    return {
+      depositAmount,
+      remainingAmount,
+      depositPercent: 50,
+      planLabel: 'Month 1: 50% Before Work & 50% After Work',
+      ruleExplanation:
+        'Monthly Retainer Rule: For the 1st month, 50% is due before work to begin, and 50% is due after work completion. Subsequent months are billed as a standard monthly retainer.',
+    };
+  }
+
+  // 2. All other services (one-time / fixed packages / quarterly):
+  // Focus on Full Payment (100%), with optional milestone payment (50% upfront / 50% delivery)
+  if (option === 'milestone') {
+    const depositPercent =
+      rules?.depositPercent && rules.depositPercent > 0 && rules.depositPercent < 100
+        ? rules.depositPercent
+        : 50;
+    const depositAmount = Math.round(safeTotal * (depositPercent / 100) * 100) / 100;
+    const remainingAmount = Math.round((safeTotal - depositAmount) * 100) / 100;
+    return {
+      depositAmount,
+      remainingAmount,
+      depositPercent,
+      planLabel: `Milestone Payment (${depositPercent}% Deposit / ${100 - depositPercent}% Final Delivery)`,
+      ruleExplanation: `${depositPercent}% kickoff deposit before work begins, with remaining ${100 - depositPercent}% due upon final deliverable handoff.`,
+    };
+  }
+
+  // Default & Focused: Full Payment (100% Upfront)
+  return {
+    depositAmount: safeTotal,
+    remainingAmount: 0,
+    depositPercent: 100,
+    planLabel: 'Full Payment (Recommended — 100% Upfront)',
+    ruleExplanation:
+      'Full upfront payment prioritized to secure instant team scheduling, priority kickoff, and instant deliverable release.',
+  };
+}
+

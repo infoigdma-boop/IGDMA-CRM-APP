@@ -602,14 +602,36 @@ export const PaymentSettingsPanel: React.FC<PaymentSettingsPanelProps> = ({ onSa
             4. Agency Payment Rules &amp; Billing Policy
           </h4>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Enforced defaults across new invoices, service orders, and client payment submission.
+            Enforced defaults across new invoices, service orders, and client checkout submissions.
           </p>
+        </div>
+
+        {/* Dual-Tier Payment Policy Visual Helper */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40">
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-900 dark:text-indigo-200">
+              <span className="w-2 h-2 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+              <span>Monthly Recurring Services</span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+              <strong>Month 1:</strong> 50% before work starts &amp; 50% after work completion. Following months continue regular monthly retainer.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+              <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+              <span>All Other Services &amp; Projects</span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+              <strong>Focus on Full Payment (100%):</strong> Prioritized queue &amp; instant deliverable release, with 50/50 Milestone option.
+            </p>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Payment Split / Milestone Rule
+              Default Project Schedule
             </label>
             <select
               value={draft.rules.milestonePlan}

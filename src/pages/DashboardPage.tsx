@@ -5,16 +5,23 @@ import {
   ArrowRight,
   Briefcase,
   Building2,
+  Check,
+  CheckCircle2,
   CheckSquare,
+  Clock,
   Database,
   ExternalLink,
+  FolderKanban,
   Megaphone,
   Menu,
+  MessageSquare,
   Palette,
   Receipt,
+  Rocket,
   ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
+  Sparkles,
   Target,
   Users,
 } from 'lucide-react';
@@ -37,6 +44,8 @@ import {
 import {
   getCollectionCount,
   listCollectionPage,
+  serverTimestamp,
+  updateDocumentFields,
   where,
   writeAuditLog,
 } from '../services/firestoreService';
@@ -68,6 +77,8 @@ interface DashboardPageProps {
   onNavigate: (tab: AppTab, adminSection?: AdminCmsTab) => void;
   onOpenClient?: (clientId: string) => void;
   onOpenUser?: (uid: string) => void;
+  onOpenChatRoom?: (roomId: string) => void;
+  onOpenProjectTasks?: (projectId: string) => void;
 }
 
 const KNOWN_TABS = new Set<AppTab>(DEFAULT_MENU_ITEMS.map((m) => m.id));
@@ -76,6 +87,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onNavigate,
   onOpenClient,
   onOpenUser,
+  onOpenChatRoom,
+  onOpenProjectTasks,
 }) => {
   const { profile, authReady } = useAuth();
   const { formatMoney, formatDate } = useTheme();
@@ -238,6 +251,24 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       showToast('Failed to load starter data', 'error', err instanceof Error ? err.message : undefined);
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const handleApproveTask = async (task: CrmTask) => {
+    try {
+      await updateDocumentFields('crm_tasks', task.id, {
+        clientApprovalStatus: 'Approved',
+        status: 'Done',
+        updatedAt: serverTimestamp(),
+      });
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === task.id ? { ...t, clientApprovalStatus: 'Approved', status: 'Done' } : t,
+        ),
+      );
+      showToast('Deliverable approved', 'success', `Task "${task.title}" marked as Completed.`);
+    } catch {
+      showToast('Could not update deliverable approval', 'error');
     }
   };
 

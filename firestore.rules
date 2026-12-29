@@ -1142,7 +1142,13 @@ service cloud.firestore {
       );
       allow list: if isFinanceOrAdmin() || callerRole() == 'Manager' ||
         (isClient() && (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid)));
-      allow create: if isValidId(invoiceId) && isFinanceOrAdmin() && isValidInvoice(incoming());
+      allow create: if isValidId(invoiceId) && isValidInvoice(incoming()) && (
+        isFinanceOrAdmin() || (
+          isClient() &&
+          (incoming().clientId in callerClientIds() || incoming().clientId == ('cli_' + request.auth.uid)) &&
+          (incoming().status == 'Draft' || incoming().status == 'Sent')
+        )
+      );
       allow update: if isValidId(invoiceId) && isFinanceOrAdmin() && isValidInvoice(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(invoiceId) && isFinanceOrAdmin();
     }

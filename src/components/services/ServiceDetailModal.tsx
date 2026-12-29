@@ -4,18 +4,24 @@ import {
   Clock,
   RefreshCw,
   Rocket,
+  ShieldCheck,
   Sparkles,
   Tag,
 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { getCategoryVisual } from '../../config/serviceMarketplace';
-import { getEnabledAgencyMethods } from '../../services/paymentConfigService';
-import type {
-  CrmClient,
-  CrmService,
-  CrmServiceTemplate,
-  PaymentConfig,
-  ServicePackageTier,
+import {
+  calculateOrderDeposit,
+  getEnabledAgencyMethods,
+} from '../../services/paymentConfigService';
+import {
+  DEFAULT_PAYMENT_CONFIG,
+  type CrmClient,
+  type CrmService,
+  type CrmServiceTemplate,
+  type PaymentConfig,
+  type ServicePackageTier,
+  type ServicePaymentOption,
 } from '../../types/crm';
 
 interface ServiceDetailModalProps {
@@ -63,6 +69,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
   const [spawnTemplate, setSpawnTemplate] = useState(true);
   const [ordering, setOrdering] = useState(false);
   const [imgBroken, setImgBroken] = useState(false);
+  const [paymentOption, setPaymentOption] = useState<ServicePaymentOption>('full');
 
   useEffect(() => {
     if (!service) return;
@@ -72,6 +79,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
     setRequirements('');
     setSpawnTemplate(isStaff && Boolean(template?.tasks?.length));
     setImgBroken(false);
+    setPaymentOption('full');
   }, [service, clients, isStaff, template]);
 
   if (!service) return null;
@@ -83,17 +91,35 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
   const displayRevisions = activePkg ? activePkg.revisions : service.revisions || 'Standard';
   const visual = getCategoryVisual(service.category);
 
+  const depositCalc = calculateOrderDeposit(
+    service.billingCycle,
+    displayPrice,
+    paymentOption,
+    paymentConfig?.rules,
+  );
+
   const handleSubmitOrder = async () => {
     if (!projectName.trim()) return;
     if (isStaff && !clientId) return;
     setOrdering(true);
     try {
+      const paymentPlanNote =
+        service.billingCycle === 'monthly'
+          ? `[Payment Rule]: Monthly Retainer — Month 1: 50% before work kickoff ($${depositCalc.depositAmount.toLocaleString()}) & 50% after work completion ($${depositCalc.remainingAmount.toLocaleString()}). Subsequent months billed as standard monthly retainer.`
+          : paymentOption === 'full'
+            ? `[Payment Rule]: Full Upfront Payment (100% Focused — $${displayPrice.toLocaleString()}) for priority delivery & instant deliverable handoff.`
+            : `[Payment Rule]: Milestone Payment (${depositCalc.depositPercent}% Kickoff Deposit — $${depositCalc.depositAmount.toLocaleString()} / ${100 - depositCalc.depositPercent}% Final Delivery — $${depositCalc.remainingAmount.toLocaleString()}).`;
+
+      const finalRequirements = requirements.trim()
+        ? `${requirements.trim()}\n\n${paymentPlanNote}`
+        : paymentPlanNote;
+
       await onOrder({
         service,
         selectedPackage: activePkg,
         clientId,
         projectName: projectName.trim(),
-        requirements: requirements.trim() || undefined,
+        requirements: finalRequirements,
         priceUsd: displayPrice,
         deliveryDays: displayDays,
         spawnTemplate: isStaff && spawnTemplate,
@@ -330,31 +356,128 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
                     Auto-create {template.tasks.length} starter tasks from blueprint
                   </label>
                 )}
-                {paymentConfig && paymentConfig.rules.autoCreateInvoiceOnOrder && (
-                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 p-2.5 text-[11px] space-y-1 text-slate-600 dark:text-slate-300">
-                    <p className="font-semibold text-slate-900 dark:text-slate-100">
-                      Payment Terms: {paymentConfig.rules.milestonePlan}
-                    </p>
-                    <p>
-                      {paymentConfig.rules.depositPercent > 0
-                        ? `${paymentConfig.rules.depositPercent}% upfront ($${Math.round((displayPrice * paymentConfig.rules.depositPercent) / 100).toLocaleString()}) · `
-                        : ''}
-                      Net {paymentConfig.rules.defaultDueDays}d due · {getEnabledAgencyMethods(paymentConfig).join(', ')}
+                {/* Payment Policy Breakdown: Monthly 50/50 vs Other Services Full / Milestone */}
+                {service.billingCycle === 'monthly' ? (
+                  <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/60 dark:bg-indigo-950/30 p-3 space-y-2">
+                    <div className="flex items-center gap-1.5 text-indigo-950 dark:text-indigo-200 font-semibold text-xs">
+                      <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <span>Monthly Service Payment Rule (Month 1 Split)</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="rounded-lg bg-white/90 dark:bg-slate-900/90 p-2 border border-indigo-100 dark:border-indigo-900/40">
+                        <span className="text-[10px] text-slate-500 block uppercase tracking-wider font-semibold">
+                          1st Month Kickoff (50%)
+                        </span>
+                        <span className="font-bold font-mono text-slate-900 dark:text-slate-100 text-sm">
+                          ${depositCalc.depositAmount.toLocaleString()}
+                        </span>
+                        <span className="text-[10px] text-slate-500 block mt-0.5">
+                          Due before work starts
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-white/90 dark:bg-slate-900/90 p-2 border border-indigo-100 dark:border-indigo-900/40">
+                        <span className="text-[10px] text-slate-500 block uppercase tracking-wider font-semibold">
+                          1st Month Completion (50%)
+                        </span>
+                        <span className="font-bold font-mono text-slate-900 dark:text-slate-100 text-sm">
+                          ${depositCalc.remainingAmount.toLocaleString()}
+                        </span>
+                        <span className="text-[10px] text-slate-500 block mt-0.5">
+                          Due after work delivered
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-[10.5px] text-slate-600 dark:text-slate-400 leading-snug">
+                      Subsequent months are billed as standard monthly retainers. Accepted via {getEnabledAgencyMethods(paymentConfig || DEFAULT_PAYMENT_CONFIG).join(', ')}.
                     </p>
                   </div>
+                ) : (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        Payment Option
+                      </label>
+                      <span className="text-[10px] text-slate-500">
+                        {getEnabledAgencyMethods(paymentConfig || DEFAULT_PAYMENT_CONFIG).join(' · ')}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {/* Option A: Full Payment (Primary Focus & Recommended) */}
+                      <button
+                        type="button"
+                        onClick={() => setPaymentOption('full')}
+                        className={`p-2.5 rounded-lg border text-left transition-all relative ${
+                          paymentOption === 'full'
+                            ? 'border-accent bg-accent-soft/30 ring-1 ring-accent'
+                            : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
+                        }`}
+                      >
+                        <span className="inline-block px-1.5 py-0.5 rounded bg-accent text-white text-[9px] font-bold uppercase tracking-wider mb-1">
+                          Recommended · Full Focus
+                        </span>
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            Full Payment (100%)
+                          </p>
+                          <span className="text-xs font-bold font-mono text-slate-900 dark:text-slate-100">
+                            ${displayPrice.toLocaleString()}
+                          </span>
+                        </div>
+                        <p className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          100% upfront · Priority queue &amp; instant deliverable release
+                        </p>
+                      </button>
+
+                      {/* Option B: Milestone Payment */}
+                      <button
+                        type="button"
+                        onClick={() => setPaymentOption('milestone')}
+                        className={`p-2.5 rounded-lg border text-left transition-all ${
+                          paymentOption === 'milestone'
+                            ? 'border-accent bg-accent-soft/30 ring-1 ring-accent'
+                            : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
+                        }`}
+                      >
+                        <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[9px] font-bold uppercase tracking-wider mb-1">
+                          Milestone Split
+                        </span>
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            50% Deposit / 50% Done
+                          </p>
+                          <span className="text-xs font-bold font-mono text-slate-900 dark:text-slate-100">
+                            ${depositCalc.depositAmount.toLocaleString()}
+                          </span>
+                        </div>
+                        <p className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          50% kickoff deposit · 50% upon final delivery review
+                        </p>
+                      </button>
+                    </div>
+                  </div>
                 )}
+
                 <button
                   type="button"
                   disabled={ordering || (isStaff && !clientId) || !projectName.trim()}
                   onClick={() => void handleSubmitOrder()}
-                  className="w-full h-10 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  className="w-full h-10 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
                 >
                   <Rocket className="w-4 h-4" />
                   {ordering
                     ? 'Launching...'
-                    : isStaff
-                      ? `Launch Project ($${displayPrice.toLocaleString()})`
-                      : `Order Service ($${displayPrice.toLocaleString()})`}
+                    : service.billingCycle === 'monthly'
+                      ? (isStaff
+                          ? `Launch Retainer ($${depositCalc.depositAmount.toLocaleString()} 1st Mo. Deposit)`
+                          : `Order Retainer ($${depositCalc.depositAmount.toLocaleString()} 1st Mo. Deposit)`)
+                      : paymentOption === 'full'
+                        ? (isStaff
+                            ? `Launch Project ($${displayPrice.toLocaleString()} Full Payment)`
+                            : `Order Service ($${displayPrice.toLocaleString()} Full Payment)`)
+                        : (isStaff
+                            ? `Launch Project ($${depositCalc.depositAmount.toLocaleString()} 50% Deposit)`
+                            : `Order Service ($${depositCalc.depositAmount.toLocaleString()} 50% Deposit)`)}
                 </button>
               </div>
             ) : (

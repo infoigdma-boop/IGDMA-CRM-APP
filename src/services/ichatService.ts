@@ -274,3 +274,84 @@ export async function updateRoomMembership(roomId: string, userUid: string, add:
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+export async function createOrderKickoffChat(params: {
+  orderId: string;
+  orderNumber: string;
+  serviceName: string;
+  packageTier?: string;
+  projectName: string;
+  priceUsd: number;
+  depositAmount: number;
+  depositPercent: number;
+  deliveryDays: number;
+  requirements?: string;
+  billingCycle: string;
+  clientId: string;
+  clientName?: string;
+  actorUid: string;
+  actorName: string;
+  existingRoomId?: string;
+}): Promise<string> {
+  const roomId = params.existingRoomId || makeId('cl');
+  const roomName = clampStr(`Order ${params.orderNumber} · ${params.serviceName}`, 120);
+
+  if (!params.existingRoomId) {
+    try {
+      await setDoc(
+        doc(db, 'ichat_rooms', roomId),
+        stripUndefined({
+          id: roomId,
+          name: roomName,
+          type: 'client',
+          clientId: params.clientId,
+          memberUids: [params.actorUid],
+          lastMessageText: `Order ${params.orderNumber} initiated — Talk first then close the deal!`,
+          lastMessageAt: serverTimestamp(),
+          createdBy: params.actorUid,
+        })
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `ichat_rooms/${roomId}`);
+    }
+  }
+
+  const msgId = makeId('msg');
+  const kickoffText = [
+    `🎯 NEW SERVICE ORDER PLACED (${params.orderNumber})`,
+    `📦 Service: ${params.serviceName}${params.packageTier ? ` (${params.packageTier} Tier)` : ''}`,
+    `📁 Project: ${params.projectName}`,
+    `💵 Total Price: $${params.priceUsd.toLocaleString()} USD`,
+    params.billingCycle === 'monthly'
+      ? `💳 Payment Terms: Monthly Retainer — Month 1 (50% Kickoff Deposit: $${params.depositAmount.toLocaleString()} / 50% Delivery Balance: $${(params.priceUsd - params.depositAmount).toLocaleString()})`
+      : `💳 Payment Terms: ${params.depositPercent === 100 ? `Full 100% Upfront ($${params.priceUsd.toLocaleString()})` : `Milestone Split (${params.depositPercent}% Deposit: $${params.depositAmount.toLocaleString()})`}`,
+    `⏱ Delivery Target: ${params.deliveryDays > 0 ? `${params.deliveryDays} Days` : 'Standard Ongoing'}`,
+    params.requirements ? `📝 Client Brief / Requirements:\n${params.requirements}` : '',
+    `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+    `💬 Fiverr-Style Collaboration Note:\n"Order initiated! As with top platforms like Fiverr & Upwork, let's talk through all deliverables, brand assets, and milestone expectations first right here in chat to align before closing the deal and starting delivery!"`,
+  ].filter(Boolean).join('\n\n');
+
+  try {
+    await setDoc(
+      doc(db, 'ichat_rooms', roomId, 'messages', msgId),
+      stripUndefined({
+        id: msgId,
+        senderUid: params.actorUid,
+        senderName: clampStr(params.actorName, 120),
+        text: clampStr(kickoffText, 4000),
+        reactions: {},
+        readBy: [params.actorUid],
+        edited: false,
+        createdAt: serverTimestamp(),
+      })
+    );
+    await updateDoc(doc(db, 'ichat_rooms', roomId), {
+      lastMessageText: clampStr(`Order ${params.orderNumber}: Talk first then close the deal`, 400),
+      lastMessageAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `ichat_rooms/${roomId}/messages/${msgId}`);
+  }
+
+  return roomId;
+}

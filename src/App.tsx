@@ -44,6 +44,7 @@ const WorkspaceRouter: React.FC = () => {
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
   const [pendingClientId, setPendingClientId] = useState<string | null>(null);
   const [pendingUserUid, setPendingUserUid] = useState<string | null>(null);
+  const [pendingChatRoomId, setPendingChatRoomId] = useState<string | null>(null);
 
   useEffect(() => {
     const onHash = () => setActiveTab(parseHashTab());
@@ -119,6 +120,14 @@ const WorkspaceRouter: React.FC = () => {
               setPendingUserUid(uid);
               handleNavigate('team');
             }}
+            onOpenChatRoom={(roomId) => {
+              setPendingChatRoomId(roomId);
+              handleNavigate('ichat');
+            }}
+            onOpenProjectTasks={(projectId) => {
+              setPendingProjectId(projectId);
+              handleNavigate('tasks');
+            }}
           />
         );
       case 'leads':
@@ -132,6 +141,11 @@ const WorkspaceRouter: React.FC = () => {
             searchQuery={searchQuery}
             onNavigateToProjects={() => handleNavigate('projects')}
             onNavigateToOrders={() => handleNavigate('orders')}
+            onNavigateToFinance={() => handleNavigate('finance')}
+            onOpenChatRoom={(roomId) => {
+              setPendingChatRoomId(roomId);
+              handleNavigate('ichat');
+            }}
           />,
         );
       case 'orders':
@@ -188,7 +202,13 @@ const WorkspaceRouter: React.FC = () => {
       case 'approvals':
         return guardByCms('approvals', <ApprovalsPage searchQuery={searchQuery} />);
       case 'ichat':
-        return guardByCms('ichat', <IChatPage />);
+        return guardByCms(
+          'ichat',
+          <IChatPage
+            initialRoomId={pendingChatRoomId}
+            onConsumeInitialRoom={() => setPendingChatRoomId(null)}
+          />,
+        );
       case 'notifications':
         return guardByCms(
           'notifications',
