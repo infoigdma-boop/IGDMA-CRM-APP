@@ -1,0 +1,98 @@
+name: Build IGDMA Client (Android APK)
+
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'android-client/**'
+      - 'index.html'
+      - 'package.json'
+      - '.github/workflows/build-client-apk.yml'
+  workflow_dispatch:
+    inputs:
+      apk_version:
+        description: 'Client Android APK version name (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+        type: string
+      version_code:
+        description: 'Android integer versionCode (increment for updates)'
+        required: true
+        default: '1'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install web dependencies & build Client-Only bundle
+        run: |
+          npm install
+          npm run build:client-apk
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.5
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
+
+      - name: Prepare Android signing keystore
+        run: |
+          KS_PATH="android-client/app/release.keystore"
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$KS_PATH"
+          else
+            keytool -genkeypair -v \
+              -keystore "$KS_PATH" \
+              -alias "${{ secrets.ANDROID_KEY_ALIAS || 'igdmaClient' }}" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'igdmaClient2026' }}" \
+              -keypass "${{ secrets.ANDROID_KEY_PASSWORD || 'igdmaClient2026' }}" \
+              -dname "CN=IGDMA Client, O=IGDMA Agency, C=US"
+          fi
+
+      - name: Build signed Client Android APK
+        working-directory: android-client
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'igdmaClient2026' }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'igdmaClient' }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'igdmaClient2026' }}
+        run: |
+          VER="${{ inputs.apk_version || '1.0.0' }}"
+          CODE="${{ inputs.version_code || '1' }}"
+          gradle assembleRelease -PappVersionName="$VER" -PappVersionCode="$CODE" --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "IGDMA-Client-v${VER}.apk"
+          ls -lh "IGDMA-Client-v${VER}.apk"
+
+      - name: Upload Client Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IGDMA-Client-Android-v${{ inputs.apk_version || '1.0.0' }}
+          path: android-client/IGDMA-Client-v*.apk
+          retention-days: 30
+
+      - name: Attach Client APK to dedicated Release (client-apk-v*)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: client-apk-v${{ inputs.apk_version || '1.0.0' }}
+          name: IGDMA Client Android v${{ inputs.apk_version || '1.0.0' }}
+          body: 'IGDMA Client Portal Android APK (Client-only login, Projects, Work Diary screenshots, Proposals, Invoices, and iChat).'
+          make_latest: 'false'
+          files: android-client/IGDMA-Client-v*.apk

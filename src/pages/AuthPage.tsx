@@ -23,6 +23,7 @@ import { db } from '../config/firebase';
 import { useAuth } from '../context/AuthContext';
 import { clampStr, makeId } from '../services/firestoreService';
 import { getCategoryVisual } from '../config/serviceMarketplace';
+import { IS_CLIENT_APK } from '../config/appMode';
 import { DEFAULT_LOGO_URL, type CrmService } from '../types/crm';
 
 export const PENDING_SERVICE_STORAGE_KEY = 'igdma_pending_service_id';
@@ -45,7 +46,7 @@ function normalizeWebsiteUrl(raw: string): string | null {
 }
 
 export const AuthPage: React.FC = () => {
-  const { signInWithGoogle, signInWithEmail, signUpWithEmail, error, clearError } = useAuth();
+  const { signInWithGoogle, signInWithEmail, signUpWithEmail, resetPassword, error, clearError } = useAuth();
 
   // Public services catalog
   const [publicServices, setPublicServices] = useState<CrmService[]>([]);
@@ -62,6 +63,7 @@ export const AuthPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showEmailForm, setShowEmailForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
 
   // Free Website Audit hero form
   const [auditUrl, setAuditUrl] = useState('');
@@ -245,10 +247,182 @@ export const AuthPage: React.FC = () => {
     }
   };
 
+  const handlePasswordReset = async () => {
+    clearError();
+    setResetSentMsg(null);
+    if (!email.trim()) {
+      setResetSentMsg('Enter your client email address first, then tap Reset Password.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await resetPassword(email);
+      setResetSentMsg(`Password reset email sent to ${email.trim()}. Open the newest link to set your password.`);
+    } catch {
+      // error surfaced via context
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  if (IS_CLIENT_APK) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-center px-4 py-8">
+        <div className="w-full max-w-md mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5">
+          <div className="flex flex-col items-center text-center gap-2">
+            <img
+              src={DEFAULT_LOGO_URL}
+              alt="IGDMA Client Portal"
+              className="h-12 w-auto max-w-[72px] object-contain"
+            />
+            <div>
+              <h1 className="font-display text-xl font-bold tracking-tight">IGDMA Client Portal</h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Track your projects, Work Diary screenshots, proposals, invoices, and iChat directly from Android.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+            <button
+              type="button"
+              onClick={() => {
+                clearError();
+                setResetSentMsg(null);
+                setMode('signin');
+              }}
+              className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors ${
+                mode === 'signin'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Client Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearError();
+                setResetSentMsg(null);
+                setMode('signup');
+              }}
+              className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors ${
+                mode === 'signup'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Create Client Account
+            </button>
+          </div>
+
+          {error && (
+            <div className="p-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
+              {error}
+            </div>
+          )}
+
+          {resetSentMsg && (
+            <div className="p-3 rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 text-xs text-blue-700 dark:text-blue-300 leading-relaxed">
+              {resetSentMsg}
+            </div>
+          )}
+
+          <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3.5">
+            {mode === 'signup' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Full Name / Company
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Your Name"
+                    className="w-full h-11 pl-9 pr-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Client Email
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="client@company.com"
+                  className="w-full h-11 pl-9 pr-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Password
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  className="w-full h-11 pl-9 pr-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full h-11 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+            >
+              {submitting
+                ? 'Please wait...'
+                : mode === 'signin'
+                  ? 'Sign In to Client Portal'
+                  : 'Create Client Account'}
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </form>
+
+          {mode === 'signin' && (
+            <div className="flex items-center justify-between pt-1 text-xs">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handlePasswordReset()}
+                className="text-blue-600 dark:text-blue-400 font-medium hover:underline"
+              >
+                Forgot / Set Password
+              </button>
+              <span className="text-[11px] text-slate-400">Client Portal Only</span>
+            </div>
+          )}
+
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center leading-relaxed border-t border-slate-200 dark:border-slate-800 pt-3">
+            Previously used Google login on the web? Enter your email above and tap <strong>Forgot / Set Password</strong> once to create your mobile login password.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">

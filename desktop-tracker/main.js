@@ -186,7 +186,7 @@ function loadActiveApp() {
 
 function createWindowIcon() {
   try {
-    const appIconPath = path.join(__dirname, 'build', 'icon.png');
+    const appIconPath = path.join(__dirname, 'assets', 'icon.png');
     if (fs.existsSync(appIconPath)) {
       const img = nativeImage.createFromPath(appIconPath);
       if (!img.isEmpty()) return img;
@@ -628,13 +628,14 @@ ipcMain.handle('auth:googleLoopback', async (_event, options = {}) => {
     });
 
     server.listen(PORT, '127.0.0.1', () => {
+      const nonceParam = responseType.includes('id_token') ? `&nonce=${encodeURIComponent(nonce)}` : '';
       const authUrl =
         'https://accounts.google.com/o/oauth2/v2/auth' +
         `?client_id=${encodeURIComponent(clientId)}` +
         `&redirect_uri=${encodeURIComponent(redirectUri)}` +
         `&response_type=${encodeURIComponent(responseType)}` +
         `&scope=${encodeURIComponent(scopes)}` +
-        `&nonce=${encodeURIComponent(nonce)}` +
+        nonceParam +
         `&state=${encodeURIComponent(state)}` +
         '&prompt=select_account';
       shell.openExternal(authUrl);

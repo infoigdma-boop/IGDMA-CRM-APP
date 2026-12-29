@@ -1,12 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  linkWithCredential,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   reload,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
+  updatePassword,
   updateProfile,
   type User,
 } from 'firebase/auth';
@@ -41,6 +46,8 @@ interface AuthContextValue {
   refreshProfile: () => Promise<void>;
   retryLoadProfile: () => Promise<void>;
   ensureClientWorkspace: () => Promise<string | null>;
+  setDesktopPassword: (newPassword: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -533,6 +540,74 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return personalId;
   }, [profile]);
 
+  const setDesktopPassword = useCallback(async (newPassword: string): Promise<void> => {
+    const user = auth.currentUser;
+    if (!user || !user.email) {
+      throw new Error('You must be signed in to set a desktop tracker password.');
+    }
+    if (newPassword.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
+
+    const applyPassword = async (u: User) => {
+      const hasPasswordProvider = u.providerData.some((p) => p.providerId === 'password');
+      if (hasPasswordProvider) {
+        await updatePassword(u, newPassword);
+      } else {
+        try {
+          await linkWithCredential(u, EmailAuthProvider.credential(u.email!, newPassword));
+        } catch (err) {
+          const code =
+            typeof err === 'object' && err !== null && 'code' in err
+              ? String((err as { code?: unknown }).code || '')
+              : '';
+          if (code === 'auth/provider-already-linked' || code === 'auth/credential-already-in-use') {
+            await updatePassword(u, newPassword);
+          } else {
+            throw err;
+          }
+        }
+      }
+    };
+
+    try {
+      await applyPassword(user);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/requires-recent-login') {
+        await reauthenticateWithPopup(user, googleProvider);
+        await applyPassword(user);
+      } else {
+        throw new Error(formatAuthError(err, 'Unable to update password.'));
+      }
+    }
+
+    void writeAuditLog({
+      action: 'DESKTOP_PASSWORD_SET',
+      entityType: 'auth',
+      entityId: user.uid,
+      summary: `${user.email} configured desktop tracker password directly in CRM.`,
+    });
+  }, []);
+
+  const resetPassword = useCallback(async (email: string): Promise<void> => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      throw new Error('Enter your email address first.');
+    }
+    setError(null);
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+    } catch (err) {
+      const msg = formatAuthError(err, 'Unable to send password reset email.');
+      setError(msg);
+      throw new Error(msg);
+    }
+  }, []);
+
   const needsVerification = Boolean(firebaseUser && !firebaseUser.emailVerified);
 
   return (
@@ -555,6 +630,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         refreshProfile,
         retryLoadProfile,
         ensureClientWorkspace,
+        setDesktopPassword,
+        resetPassword,
       }}
     >
       {children}

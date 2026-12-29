@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+def versionNameProp = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : '1.0.0'
+def versionCodeProp = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toString().toInteger() : 1
+
+android {
+    namespace 'com.igdma.client'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.igdma.client"
+        minSdk 24
+        targetSdk 34
+        versionCode versionCodeProp
+        versionName versionNameProp
+    }
+
+    signingConfigs {
+        release {
+            def ksFile = file("release.keystore")
+            if (ksFile.exists()) {
+                storeFile ksFile
+                storePassword System.getenv("KEYSTORE_PASSWORD") ?: "igdmaClient2026"
+                keyAlias System.getenv("KEY_ALIAS") ?: "igdmaClient"
+                keyPassword System.getenv("KEY_PASSWORD") ?: "igdmaClient2026"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (file("release.keystore").exists()) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+            }
+        }
+        debug {
+            applicationIdSuffix ""
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.activity:activity:1.8.2'
+    implementation 'androidx.core:core:1.12.0'
+    implementation 'androidx.webkit:webkit:1.10.0'
+}

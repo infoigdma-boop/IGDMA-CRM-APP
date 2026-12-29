@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { SiteConfigProvider, useSiteConfig } from './context/SiteConfigContext';
 import { ToastProvider } from './components/ui/Toast';
+import { CLIENT_APK_ALLOWED_TABS, IS_CLIENT_APK } from './config/appMode';
 import { DEFAULT_LOGO_URL } from './types/crm';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { AppShell, NAV_ITEMS } from './components/layout/AppShell';
@@ -162,8 +163,54 @@ const WorkspaceRouter: React.FC = () => {
     );
   }
 
+  if (IS_CLIENT_APK && profile.role !== 'Client') {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center shadow-sm space-y-4">
+          <img
+            src={DEFAULT_LOGO_URL}
+            alt="IGDMA"
+            className="h-12 w-auto max-w-[72px] object-contain mx-auto"
+          />
+          <div>
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+              Client Portal App Only
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+              You are signed in as{' '}
+              <span className="font-medium text-slate-900 dark:text-slate-100">
+                {profile.email}
+              </span>{' '}
+              ({profile.role}). This Android APK is restricted to <strong>Client</strong> accounts only.
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+              Agency staff and admins should use the web CRM or <strong>iTracker</strong> on Windows.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+            <a
+              href="https://app.igdma.com"
+              target="_blank"
+              rel="noreferrer"
+              className="flex-1 h-10 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium inline-flex items-center justify-center"
+            >
+              Open Web CRM
+            </a>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="flex-1 h-10 px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const guardByCms = (tab: AppTab, node: React.ReactNode) => {
-    if (!isTabAllowed(tab, profile.role)) {
+    if ((IS_CLIENT_APK && !CLIENT_APK_ALLOWED_TABS.has(tab)) || !isTabAllowed(tab, profile.role)) {
       return (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center max-w-md mx-auto mt-10">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">

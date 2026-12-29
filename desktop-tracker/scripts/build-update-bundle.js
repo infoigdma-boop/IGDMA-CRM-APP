@@ -21,9 +21,16 @@ function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+function sha256File(filePath) {
+  const hash = crypto.createHash('sha256');
+  const data = fs.readFileSync(filePath);
+  hash.update(data);
+  return { hex: hash.digest('hex'), size: data.length };
+}
+
 function main() {
   const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8'));
-  const version = String(pkg.version || '1.0.0');
+  const version = String(pkg.version || '1.0.4');
   const repoSlug = process.env.GITHUB_REPOSITORY || '';
   const releaseNotes = process.env.UPDATE_NOTES || `iTracker v${version} update`;
 
@@ -54,9 +61,19 @@ function main() {
   const bundleJson = JSON.stringify(bundleObj);
   const bundleHash = sha256(Buffer.from(bundleJson, 'utf8'));
   const bundleFileName = `itracker-bundle-${version}.json`;
-  const exeFileName = `iTracker-${version}.exe`;
+  const appZipFileName = `iTracker-app-${version}.zip`;
+  const appZipPath = path.join(RELEASE_DIR, appZipFileName);
+  const launcherExeName = 'iTracker-Launcher.exe';
 
   fs.writeFileSync(path.join(RELEASE_DIR, bundleFileName), bundleJson, 'utf8');
+
+  let appZipSha256 = '';
+  let appZipSizeBytes = 0;
+  if (fs.existsSync(appZipPath)) {
+    const zipMeta = sha256File(appZipPath);
+    appZipSha256 = zipMeta.hex;
+    appZipSizeBytes = zipMeta.size;
+  }
 
   const baseReleaseUrl = repoSlug
     ? `https://github.com/${repoSlug}/releases/download/v${version}`
@@ -71,7 +88,11 @@ function main() {
     bundleSha256: bundleHash,
     bundleSizeBytes: Buffer.byteLength(bundleJson, 'utf8'),
     bundleUrl: baseReleaseUrl ? `${baseReleaseUrl}/${bundleFileName}` : '',
-    exeUrl: baseReleaseUrl ? `${baseReleaseUrl}/${exeFileName}` : '',
+    appZipFileName,
+    appZipSha256,
+    appZipSizeBytes,
+    appZipUrl: baseReleaseUrl && appZipSizeBytes > 0 ? `${baseReleaseUrl}/${appZipFileName}` : '',
+    exeUrl: baseReleaseUrl ? `${baseReleaseUrl}/${launcherExeName}` : '',
     minShellVersion: '1.0.3',
   };
 
@@ -82,7 +103,9 @@ function main() {
   );
 
   console.log(
-    `Built safe update bundle ${bundleFileName} (${Math.round(manifest.bundleSizeBytes / 1024)} KB) and update-manifest.json`
+    `Built safe update bundle ${bundleFileName} (${Math.round(manifest.bundleSizeBytes / 1024)} KB)` +
+      (appZipSizeBytes > 0 ? ` + app zip (${Math.round(appZipSizeBytes / (1024 * 1024))} MB)` : '') +
+      ' and update-manifest.json'
   );
 }
 

@@ -34,7 +34,7 @@ const DRIVE_EXPIRY_KEY = 'itracker_drive_expiry_ms';
 const $ = (id) => document.getElementById(id);
 
 let appConfig = null;
-let appVersion = '1.0.3';
+let appVersion = '1.0.4';
 let auth = null;
 let db = null;
 let pendingUpdateManifest = null;
@@ -1068,18 +1068,30 @@ function wireEvents() {
     }
   });
 
+  let resetCooldownUntil = 0;
   $('reset-password-btn').addEventListener('click', async () => {
     const email = $('login-email').value.trim();
     if (!email) {
       showToast('Enter your email address above first.');
       return;
     }
+    const now = Date.now();
+    if (now < resetCooldownUntil) {
+      const waitSec = Math.ceil((resetCooldownUntil - now) / 1000);
+      showToast(`Wait ${waitSec}s — open the newest email only, or set password inside CRM → Work Diary.`);
+      return;
+    }
+    const btn = $('reset-password-btn');
+    btn.disabled = true;
     try {
       await sendPasswordResetEmail(auth, email);
-      showToast(`Password setup/reset email sent to ${email}.`);
+      resetCooldownUntil = Date.now() + 30000;
+      showToast(`Reset link sent to ${email}. Open only the newest email (or set password directly in CRM → Work Diary).`);
     } catch (err) {
-      $('login-error').textContent = err.message;
+      $('login-error').textContent = `${err.message} — Tip: You can also set your iTracker password directly in the CRM under Work Diary → iTracker (.exe).`;
       $('login-error').classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -1303,7 +1315,7 @@ async function boot() {
   applySavedTheme();
   const info = await window.igdmaTracker.getAppInfo();
   appConfig = info.firebaseConfig;
-  appVersion = info.version || '1.0.3';
+  appVersion = info.version || '1.0.4';
   $('version-label').textContent = `v${appVersion} · Portable`;
 
   updaterStatus = await window.igdmaTracker.updaterGetStatus().catch(() => null);

@@ -1,7 +1,7 @@
 {
   "name": "itracker",
   "productName": "iTracker",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "iTracker — Lightweight portable Windows time tracker with safe updates and automatic crash rollback.",
   "main": "main.js",
   "author": "IGDMA Agency",
@@ -11,7 +11,7 @@
     "build:renderer": "esbuild src/renderer.js --bundle --outfile=renderer/bundle.js --platform=browser --format=iife --target=es2020 --minify",
     "build:bundle": "node scripts/build-update-bundle.js",
     "start": "npm run build:renderer && electron .",
-    "dist:win": "npm run build:renderer && npm run build:bundle && electron-builder --win portable --x64",
+    "dist:win": "npm run build:renderer && electron-builder --win dir --x64 && npm run build:bundle",
     "release:patch": "npm version patch --no-git-tag-version && npm run dist:win",
     "release:minor": "npm version minor --no-git-tag-version && npm run dist:win",
     "release:major": "npm version major --no-git-tag-version && npm run dist:win"
@@ -25,7 +25,7 @@
   "build": {
     "appId": "com.igdma.itracker",
     "productName": "iTracker",
-    "icon": "build/icon.ico",
+    "icon": "assets/icon.ico",
     "asar": true,
     "compression": "maximum",
     "electronLanguages": [
@@ -39,24 +39,21 @@
       "updater.js",
       "preload.js",
       "firebase-config.json",
-      "build/icon.png",
+      "assets/icon.png",
       "renderer/**/*",
       "package.json",
       "!node_modules/**"
     ],
     "win": {
-      "icon": "build/icon.ico",
+      "icon": "assets/icon.ico",
       "target": [
         {
-          "target": "portable",
+          "target": "dir",
           "arch": [
             "x64"
           ]
         }
       ]
-    },
-    "portable": {
-      "artifactName": "iTracker-${version}.exe"
     }
   }
 }

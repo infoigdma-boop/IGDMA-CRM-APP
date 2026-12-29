@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+android-client/app/src/main/assets/
+android-client/app/build/
+android-client/.gradle/
+android-client/**/*.keystore
+android-client/**/*.jks
+android-client/*.apk

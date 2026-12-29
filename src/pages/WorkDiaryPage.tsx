@@ -9,11 +9,13 @@ import {
   Download,
   ExternalLink,
   Flag,
+  KeyRound,
   Monitor,
   Trash2,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { IS_CLIENT_APK } from '../config/appMode';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../components/ui/Toast';
 import { Modal } from '../components/ui/Modal';
@@ -57,7 +59,7 @@ function toJsDate(ts: { toDate?: () => Date } | null | undefined): Date | null {
 }
 
 export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
-  const { profile } = useAuth();
+  const { firebaseUser, profile, setDesktopPassword } = useAuth();
   const { formatMoney } = useTheme();
   const { showToast } = useToast();
 
@@ -79,6 +81,37 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
 
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [desktopPwd, setDesktopPwd] = useState('');
+  const [desktopPwdConfirm, setDesktopPwdConfirm] = useState('');
+  const [savingDesktopPwd, setSavingDesktopPwd] = useState(false);
+  const [desktopPwdError, setDesktopPwdError] = useState<string | null>(null);
+  const [desktopPwdSuccess, setDesktopPwdSuccess] = useState(false);
+
+  const handleSaveDesktopPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDesktopPwdError(null);
+    setDesktopPwdSuccess(false);
+    if (desktopPwd.length < 6) {
+      setDesktopPwdError('Password must be at least 6 characters.');
+      return;
+    }
+    if (desktopPwd !== desktopPwdConfirm) {
+      setDesktopPwdError('Passwords do not match.');
+      return;
+    }
+    setSavingDesktopPwd(true);
+    try {
+      await setDesktopPassword(desktopPwd);
+      setDesktopPwd('');
+      setDesktopPwdConfirm('');
+      setDesktopPwdSuccess(true);
+      showToast('iTracker password saved! You can sign in to the desktop app now.');
+    } catch (err) {
+      setDesktopPwdError(err instanceof Error ? err.message : 'Unable to save password.');
+    } finally {
+      setSavingDesktopPwd(false);
+    }
+  };
 
   const loadDiary = useCallback(async () => {
     if (!profile) return;
@@ -349,7 +382,7 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
             </p>
           </div>
         </div>
-        {isStaff && (
+        {!IS_CLIENT_APK && isStaff && (
           <div className="flex items-center gap-2 shrink-0">
             {isAdmin && onNavigate && (
               <button
@@ -753,35 +786,94 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
         description="Install iTracker to capture 6–9 randomized screenshots/hour, activity %, active app titles, and auto-pause after 10 minutes idle."
       >
         <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+          {isStaff && (
+            <form
+              onSubmit={(e) => void handleSaveDesktopPassword(e)}
+              className="rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 p-4 space-y-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <KeyRound className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-slate-900 dark:text-slate-100">
+                    Set Your iTracker Login Password (Instant — No Email Link Needed)
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                    If you normally sign in with Google or an email reset link expired, set your password for{' '}
+                    <span className="font-mono font-semibold">{firebaseUser?.email || profile?.email}</span> right here and log straight into <strong>iTracker</strong>.
+                  </p>
+                </div>
+              </div>
+
+              {desktopPwdError && (
+                <div className="p-2.5 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[11px]">
+                  {desktopPwdError}
+                </div>
+              )}
+
+              {desktopPwdSuccess && (
+                <div className="p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-[11px]">
+                  Password saved! Open <strong>iTracker</strong> and sign in with{' '}
+                  <span className="font-mono font-semibold">{firebaseUser?.email || profile?.email}</span> and your new password.
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={desktopPwd}
+                  onChange={(e) => setDesktopPwd(e.target.value)}
+                  placeholder="New password (min 6 chars)"
+                  className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={desktopPwdConfirm}
+                  onChange={(e) => setDesktopPwdConfirm(e.target.value)}
+                  placeholder="Confirm password"
+                  className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingDesktopPwd}
+                className="px-3.5 h-8 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-60"
+              >
+                {savingDesktopPwd ? 'Saving Password...' : 'Save iTracker Password'}
+              </button>
+            </form>
+          )}
+
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2">
             <p className="font-semibold text-slate-900 dark:text-slate-100">
-              Option 1: One-Click GitHub Versioned Release (Recommended)
+              Option 1: Tiny Launcher (.exe ~160 KB) — Auto-Downloads Main App (Recommended)
             </p>
             <p>
-              Push this repository to GitHub. Run{' '}
-              <strong>Actions → Build iTracker (Windows) → Run workflow</strong> and choose your update type (
-              <span className="font-mono">patch</span>, <span className="font-mono">minor</span>, or{' '}
-              <span className="font-mono">major</span>) to build{' '}
-              <span className="font-mono font-semibold">iTracker-Setup-&lt;version&gt;.exe</span> and publish it under{' '}
-              <strong>Artifacts</strong> (and Releases on version tags like <span className="font-mono">v1.0.1</span>).
+              Push changes to GitHub so <strong>Actions → Build iTracker (Windows)</strong> publishes the release. Then download just the tiny{' '}
+              <span className="font-mono font-semibold">iTracker-Launcher.exe</span> (~160 KB) from <strong>Releases</strong> (or{' '}
+              <strong>Actions → Artifacts → iTracker-Launcher-v&lt;version&gt;</strong>). When you run it, it downloads and launches the main{' '}
+              <strong>iTracker</strong> app automatically, asks before installing future updates, and rolls back to your previous working copy if an update crashes.
             </p>
           </div>
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2">
             <p className="font-semibold text-slate-900 dark:text-slate-100">
-              Option 2: Build a Versioned .exe on Your Windows PC
+              Option 2: Build on Your Windows PC
             </p>
             <pre className="p-3 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] overflow-x-auto">
 {`cd desktop-tracker
 npm install
-npm run dist:win        # build current version
-npm run release:patch   # bump 1.0.0 -> 1.0.1 & build
-npm run release:minor   # bump 1.0.0 -> 1.1.0 & build
-npm run release:major   # bump 1.0.0 -> 2.0.0 & build`}
+npm run dist:win        # build main app folder + update bundle
+npm run release:patch   # bump version & rebuild
+npm run release:minor   # minor version & rebuild
+npm run release:major   # major version & rebuild`}
             </pre>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Your installer will appear in{' '}
-              <span className="font-mono">desktop-tracker/release/iTracker-Setup-&lt;version&gt;.exe</span>.
+              The unpacked app appears in <span className="font-mono">desktop-tracker/release/win-unpacked/</span>.
             </p>
           </div>
 
