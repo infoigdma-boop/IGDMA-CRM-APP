@@ -34,9 +34,12 @@ const DRIVE_EXPIRY_KEY = 'itracker_drive_expiry_ms';
 const $ = (id) => document.getElementById(id);
 
 let appConfig = null;
-let appVersion = '1.0.0';
+let appVersion = '1.0.3';
 let auth = null;
 let db = null;
+let pendingUpdateManifest = null;
+let updaterStatus = null;
+let bootCompleted = false;
 
 // Google Drive state (stored on each team member's own free 15 GB Drive — drive.file scope only)
 let driveAccessToken = '';
@@ -1124,33 +1127,49 @@ function wireEvents() {
   });
 
   $('check-update-btn').addEventListener('click', async () => {
-    const manifestUrl = appConfig?.updateManifestUrl;
-    if (!manifestUrl) {
-      showToast(`You are running iTracker v${appVersion}. Push a new version tag or run Build iTracker to update.`);
-      return;
-    }
+    await runSafeUpdateCheck(true);
+  });
+
+  $('rollback-dismiss-btn').addEventListener('click', async () => {
+    $('rollback-banner').classList.add('hidden');
+    await window.igdmaTracker.updaterClearNotice().catch(() => {});
+  });
+
+  $('update-apply-btn').addEventListener('click', async () => {
+    if (!pendingUpdateManifest) return;
+    const btn = $('update-apply-btn');
+    btn.disabled = true;
+    btn.textContent = 'Installing safely...';
     try {
-      const res = await fetch(manifestUrl, { cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const latest = String(data.version || '').replace(/^v/i, '');
-      const compare = (a, b) => {
-        const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
-        const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
-        for (let i = 0; i < 3; i++) {
-          if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
-        }
-        return 0;
-      };
-      if (latest && compare(latest, appVersion) > 0) {
-        showToast(`Update available: iTracker v${latest} (current v${appVersion}). Opening download...`);
-        if (data.downloadUrl) window.igdmaTracker.openExternal(data.downloadUrl);
-      } else {
-        showToast(`iTracker v${appVersion} is up to date.`);
-      }
+      await window.igdmaTracker.updaterApplyBundle(pendingUpdateManifest);
+      showToast(`Switching to v${pendingUpdateManifest.version} (previous version backed up)...`);
     } catch (err) {
-      showToast(`Current version: v${appVersion}. Unable to reach update feed (${err.message}).`);
+      showToast(`Update aborted safely: ${err.message}`);
+      btn.disabled = false;
+      btn.textContent = 'Update Now';
     }
+  });
+
+  $('update-exe-btn').addEventListener('click', () => {
+    if (pendingUpdateManifest?.exeUrl) {
+      window.igdmaTracker.openExternal(pendingUpdateManifest.exeUrl);
+    }
+    $('update-modal').classList.add('hidden');
+  });
+
+  $('update-later-btn').addEventListener('click', async () => {
+    if (pendingUpdateManifest?.latestVersion) {
+      await window.igdmaTracker.updaterDismissVersion(pendingUpdateManifest.latestVersion).catch(() => {});
+    }
+    $('update-modal').classList.add('hidden');
+    showToast(`Staying on working version v${appVersion}.`);
+  });
+
+  $('update-rollback-btn').addEventListener('click', async () => {
+    const btn = $('update-rollback-btn');
+    btn.disabled = true;
+    btn.textContent = 'Restoring previous version...';
+    await window.igdmaTracker.updaterRollbackManual().catch(() => {});
   });
 
   $('refresh-projects-btn').addEventListener('click', async () => {
@@ -1190,12 +1209,105 @@ function wireEvents() {
   });
 }
 
+function renderRollbackBanner(status) {
+  const banner = $('rollback-banner');
+  const textEl = $('rollback-banner-text');
+  if (!banner || !textEl) return;
+  if (status?.rollbackNotice?.fromVersion) {
+    textEl.textContent = `Update v${status.rollbackNotice.fromVersion} failed and was rolled back safely. You are running v${status.rollbackNotice.toVersion}.`;
+    banner.classList.remove('hidden');
+  } else {
+    banner.classList.add('hidden');
+  }
+}
+
+function showUpdateModal(result) {
+  pendingUpdateManifest = {
+    version: result.latestVersion,
+    latestVersion: result.latestVersion,
+    bundleUrl: result.bundleUrl,
+    bundleSha256: result.bundleSha256,
+    exeUrl: result.exeUrl,
+  };
+  const sizeKb = result.bundleSizeBytes ? Math.round(result.bundleSizeBytes / 1024) : 0;
+  $('update-title').textContent = `Update to iTracker v${result.latestVersion}?`;
+  $('update-summary-text').textContent = result.wasBlocked
+    ? `v${result.latestVersion} previously had a problem and was rolled back. You are safely on v${result.currentVersion}. Only retry if a fix was released.`
+    : `Current working version: v${result.currentVersion}. ${sizeKb ? `Tiny ${sizeKb} KB update.` : ''} Your working version is kept as a backup — if the update crashes, iTracker restores it automatically.`;
+
+  const notesBox = $('update-notes-box');
+  if (result.notes) {
+    notesBox.textContent = result.notes;
+    notesBox.classList.remove('hidden');
+  } else {
+    notesBox.classList.add('hidden');
+  }
+
+  const applyBtn = $('update-apply-btn');
+  applyBtn.disabled = false;
+  applyBtn.textContent = result.wasBlocked ? 'Retry Update Safely' : 'Update Now';
+  applyBtn.classList.toggle('hidden', !result.supportsHotBundle);
+
+  const exeBtn = $('update-exe-btn');
+  exeBtn.classList.toggle('hidden', !result.exeUrl);
+
+  const rollbackBtn = $('update-rollback-btn');
+  if (updaterStatus?.canRollback && updaterStatus.rollbackTargetVersion) {
+    rollbackBtn.disabled = false;
+    rollbackBtn.textContent = `Restore v${updaterStatus.rollbackTargetVersion}`;
+    rollbackBtn.classList.remove('hidden');
+  } else {
+    rollbackBtn.classList.add('hidden');
+  }
+
+  $('update-modal').classList.remove('hidden');
+}
+
+async function runSafeUpdateCheck(manual = false) {
+  try {
+    updaterStatus = await window.igdmaTracker.updaterGetStatus();
+    const res = await window.igdmaTracker.updaterCheck({ manual });
+    if (res.status === 'update_available') {
+      showUpdateModal(res);
+      return;
+    }
+    if (manual) {
+      if (res.status === 'up_to_date' && updaterStatus?.canRollback && updaterStatus.rollbackTargetVersion) {
+        showToast(`${res.message} (Backup v${updaterStatus.rollbackTargetVersion} available.)`);
+      } else {
+        showToast(res.message || `iTracker v${appVersion} is up to date.`);
+      }
+    }
+  } catch (err) {
+    if (manual) {
+      showToast(`Current version: v${appVersion}. Could not reach update feed (${err.message}).`);
+    }
+  }
+}
+
+// Report fatal startup errors back to main process so unverified updates roll back automatically
+window.addEventListener('error', (event) => {
+  if (!bootCompleted && window.igdmaTracker?.updaterReportFatalError) {
+    window.igdmaTracker.updaterReportFatalError(event.message || 'Startup script error');
+  }
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  if (!bootCompleted && window.igdmaTracker?.updaterReportFatalError) {
+    const reason = event.reason?.message || String(event.reason || 'Startup rejection');
+    window.igdmaTracker.updaterReportFatalError(reason);
+  }
+});
+
 async function boot() {
   applySavedTheme();
   const info = await window.igdmaTracker.getAppInfo();
   appConfig = info.firebaseConfig;
-  appVersion = info.version || '1.0.0';
-  $('version-label').textContent = `v${appVersion} · ${info.platform === 'win32' ? 'Windows' : info.platform}`;
+  appVersion = info.version || '1.0.3';
+  $('version-label').textContent = `v${appVersion} · Portable`;
+
+  updaterStatus = await window.igdmaTracker.updaterGetStatus().catch(() => null);
+  renderRollbackBanner(updaterStatus);
 
   const fbApp = initializeApp({
     apiKey: appConfig.apiKey,
@@ -1215,9 +1327,24 @@ async function boot() {
   onAuthStateChanged(auth, (user) => {
     resolveProfileAndRoute(user);
   });
+
+  // Mark this version healthy so auto-rollback watchdog clears
+  bootCompleted = true;
+  const health = await window.igdmaTracker.updaterMarkHealthy().catch(() => null);
+  if (health?.justUpdated) {
+    showToast(`Updated safely to iTracker v${health.version}. Previous version backed up.`);
+  }
+
+  // Quietly check for updates after startup — asks user before applying anything
+  setTimeout(() => {
+    runSafeUpdateCheck(false);
+  }, 4000);
 }
 
 boot().catch((err) => {
   console.error('Boot failed:', err);
+  if (window.igdmaTracker?.updaterReportFatalError) {
+    window.igdmaTracker.updaterReportFatalError(err.message || 'Boot failed');
+  }
   showToast(`Initialization failed: ${err.message}`);
 });

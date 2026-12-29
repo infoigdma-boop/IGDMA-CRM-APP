@@ -370,6 +370,26 @@ body {
   margin: 0 0 10px;
 }
 
+.alert-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: rgba(217, 119, 6, 0.3);
+  margin: 0;
+}
+
+.rollback-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.rollback-banner .link-btn {
+  color: var(--warn);
+  flex-shrink: 0;
+}
+
 .toast {
   border-radius: 8px;
   padding: 8px 11px;
@@ -398,6 +418,12 @@ body {
   background: var(--warn-soft);
   color: var(--warn);
   border-color: rgba(217, 119, 6, 0.25);
+}
+
+.badge-info {
+  background: var(--info-soft);
+  color: var(--accent);
+  border-color: rgba(59, 130, 246, 0.25);
 }
 
 .badge-neutral {

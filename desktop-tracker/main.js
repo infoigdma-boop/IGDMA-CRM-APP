@@ -4,12 +4,24 @@ const fs = require('fs');
 const http = require('http');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const firebaseConfig = require('./firebase-config.json');
+const builtinFirebaseConfig = require('./firebase-config.json');
+const { createSafeUpdater } = require('./updater');
 
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
 let isTrackingActive = false;
+let updater = null;
+let bootWatchdogTimer = null;
+let isRollingBack = false;
+
+function getConfig() {
+  return updater ? updater.getActiveConfig() : builtinFirebaseConfig;
+}
+
+function getBuiltinRendererDir() {
+  return path.join(__dirname, 'renderer');
+}
 
 // Privacy-safe activity sampler (mouse movement & OS idle presence counts only — zero keylogging)
 let sampleTimer = null;
@@ -29,11 +41,21 @@ function getQueueDir() {
 // Use bundled agency logo for window & system tray (falls back to generated cobalt icon if missing)
 function createTrayIcon() {
   try {
-    const logoPath = path.join(__dirname, 'renderer', 'logo.png');
-    if (fs.existsSync(logoPath)) {
-      const img = nativeImage.createFromPath(logoPath);
-      if (!img.isEmpty()) {
-        return img.resize({ width: 32, height: 32, quality: 'best' });
+    const activeDir = updater ? updater.getActiveRendererDir() : '';
+    const builtinDir = getBuiltinRendererDir();
+    const candidates = [
+      activeDir ? path.join(activeDir, 'tray-icon.png') : '',
+      path.join(builtinDir, 'tray-icon.png'),
+      activeDir ? path.join(activeDir, 'logo.png') : '',
+      path.join(builtinDir, 'logo.png'),
+    ].filter(Boolean);
+
+    for (const logoPath of candidates) {
+      if (fs.existsSync(logoPath)) {
+        const img = nativeImage.createFromPath(logoPath);
+        if (!img.isEmpty()) {
+          return img.resize({ width: 32, height: 32, quality: 'best' });
+        }
       }
     }
   } catch {
@@ -92,24 +114,23 @@ function updateTrayMenu() {
     {
       label: 'Open Tracker',
       click: () => {
-        if (mainWindow) {
-          mainWindow.show();
-          mainWindow.focus();
-        }
+        showOrCreateWindow();
       },
     },
     {
       label: isTrackingActive ? 'Pause Tracking' : 'Start Tracking',
       click: () => {
-        if (mainWindow) {
+        if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('tracker:trayToggle');
+        } else {
+          showOrCreateWindow();
         }
       },
     },
     {
       label: 'Open Work Diary',
       click: () => {
-        shell.openExternal(firebaseConfig.crmBaseUrl || 'https://app.igdma.com');
+        shell.openExternal(getConfig().crmBaseUrl || 'https://app.igdma.com');
       },
     },
     { type: 'separator' },
@@ -124,6 +145,58 @@ function updateTrayMenu() {
   tray.setContextMenu(menu);
 }
 
+function clearBootWatchdog() {
+  if (bootWatchdogTimer) {
+    clearTimeout(bootWatchdogTimer);
+    bootWatchdogTimer = null;
+  }
+}
+
+function triggerAutoRollback(reason) {
+  if (!updater || isRollingBack) return;
+  if (!updater.needsBootWatchdog()) return;
+  isRollingBack = true;
+  clearBootWatchdog();
+  try {
+    updater.rollbackToPrevious(reason);
+    updateTrayMenu();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      loadActiveApp();
+    } else {
+      createWindow();
+    }
+  } finally {
+    isRollingBack = false;
+  }
+}
+
+function loadActiveApp() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  clearBootWatchdog();
+  const targetDir = updater ? updater.getActiveRendererDir() : getBuiltinRendererDir();
+  const indexPath = path.join(targetDir, 'index.html');
+  mainWindow.loadFile(indexPath);
+
+  if (updater && updater.needsBootWatchdog()) {
+    bootWatchdogTimer = setTimeout(() => {
+      triggerAutoRollback('New update took too long to start safely.');
+    }, 20000);
+  }
+}
+
+function createWindowIcon() {
+  try {
+    const appIconPath = path.join(__dirname, 'build', 'icon.png');
+    if (fs.existsSync(appIconPath)) {
+      const img = nativeImage.createFromPath(appIconPath);
+      if (!img.isEmpty()) return img;
+    }
+  } catch {
+    // Fall back to tray icon
+  }
+  return createTrayIcon();
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 410,
@@ -133,7 +206,7 @@ function createWindow() {
     title: 'iTracker',
     backgroundColor: '#0B1120',
     autoHideMenuBar: true,
-    icon: createTrayIcon(),
+    icon: createWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -142,14 +215,42 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
+    if (errorCode === -3) return; // Aborted navigation
+    if (updater) updater.logCrash(`did-fail-load (${errorCode}): ${errorDescription}`);
+    triggerAutoRollback(`Failed to load updated screen (${errorDescription}).`);
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    if (updater) updater.logCrash(`render-process-gone: ${details?.reason || 'unknown'}`);
+    if (details?.reason !== 'clean-exit') {
+      triggerAutoRollback(`Updated screen crashed (${details?.reason || 'unknown'}).`);
+    }
+  });
+
+  loadActiveApp();
 
   mainWindow.on('close', (event) => {
-    if (!isQuitting && isTrackingActive) {
+    if (!isQuitting && isTrackingActive && mainWindow && !mainWindow.isDestroyed()) {
       event.preventDefault();
       mainWindow.hide();
     }
   });
+
+  mainWindow.on('closed', () => {
+    clearBootWatchdog();
+    mainWindow = null;
+  });
+}
+
+function showOrCreateWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
 }
 
 function startActivitySampler() {
@@ -336,10 +437,61 @@ ipcMain.handle('tracker:openExternal', (_event, url) => {
 });
 
 ipcMain.handle('tracker:getAppInfo', () => ({
-  version: app.getVersion(),
+  version: updater ? updater.getActiveVersion() : app.getVersion(),
+  shellVersion: app.getVersion(),
   platform: process.platform,
-  firebaseConfig,
+  firebaseConfig: getConfig(),
 }));
+
+// Safe updater & rollback IPC handlers
+ipcMain.handle('updater:getStatus', () => {
+  return updater ? updater.getStatus() : null;
+});
+
+ipcMain.handle('updater:markHealthy', () => {
+  clearBootWatchdog();
+  return updater ? updater.markHealthy() : { ok: true, version: app.getVersion(), justUpdated: false };
+});
+
+ipcMain.handle('updater:reportFatalError', (_event, message) => {
+  if (updater) updater.logCrash(`Renderer fatal error: ${message}`);
+  triggerAutoRollback(String(message || 'Renderer failed to initialize.'));
+  return true;
+});
+
+ipcMain.handle('updater:check', async (_event, options = {}) => {
+  if (!updater) throw new Error('Updater unavailable.');
+  return updater.checkForUpdate(options);
+});
+
+ipcMain.handle('updater:applyBundle', async (_event, manifest) => {
+  if (!updater) throw new Error('Updater unavailable.');
+  const result = await updater.downloadAndActivateBundle(manifest);
+  updateTrayMenu();
+  // Safely reload into the staged update (watchdog auto-rolls back if anything fails)
+  setTimeout(() => {
+    loadActiveApp();
+  }, 250);
+  return result;
+});
+
+ipcMain.handle('updater:rollbackManual', () => {
+  if (!updater) return null;
+  const status = updater.rollbackToPrevious('Restored previous working version manually.', false);
+  updateTrayMenu();
+  setTimeout(() => {
+    loadActiveApp();
+  }, 150);
+  return status;
+});
+
+ipcMain.handle('updater:dismissVersion', (_event, version) => {
+  return updater ? updater.dismissVersion(version) : true;
+});
+
+ipcMain.handle('updater:clearNotice', () => {
+  return updater ? updater.clearRollbackNotice() : true;
+});
 
 // Offline queue IPC handlers
 ipcMain.handle('queue:save', (_event, item) => {
@@ -392,9 +544,10 @@ ipcMain.handle('queue:remove', (_event, id) => {
 ipcMain.handle('auth:googleLoopback', async (_event, options = {}) => {
   const driveOnly = Boolean(options && options.driveOnly);
   const includeDrive = driveOnly || options?.includeDrive !== false;
+  const activeCfg = getConfig();
   const clientId = driveOnly
-    ? (firebaseConfig.driveOAuthClientId || firebaseConfig.oAuthClientId)
-    : firebaseConfig.oAuthClientId;
+    ? (activeCfg.driveOAuthClientId || activeCfg.oAuthClientId)
+    : activeCfg.oAuthClientId;
   if (!clientId) throw new Error('OAuth client ID is not configured.');
 
   const PORT = 42813;
@@ -489,25 +642,36 @@ ipcMain.handle('auth:googleLoopback', async (_event, options = {}) => {
   });
 });
 
+// Catch unexpected exceptions silently instead of showing blocking Windows error dialogs
+process.on('uncaughtException', (err) => {
+  if (updater) updater.logCrash(`uncaughtException: ${err?.stack || err?.message || err}`);
+  triggerAutoRollback(err?.message || 'Unexpected main-process error.');
+});
+
+process.on('unhandledRejection', (reason) => {
+  const msg = reason?.stack || reason?.message || String(reason);
+  if (updater) updater.logCrash(`unhandledRejection: ${msg}`);
+});
+
 // Single instance lock
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    showOrCreateWindow();
   });
 
   app.whenReady().then(() => {
+    updater = createSafeUpdater({
+      app,
+      builtinRendererDir: getBuiltinRendererDir(),
+      builtinConfig: builtinFirebaseConfig,
+      shellVersion: app.getVersion(),
+    });
     tray = new Tray(createTrayIcon());
     tray.on('click', () => {
-      if (mainWindow) {
-        mainWindow.isVisible() ? mainWindow.focus() : mainWindow.show();
-      }
+      showOrCreateWindow();
     });
     updateTrayMenu();
     createWindow();
@@ -515,6 +679,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    clearBootWatchdog();
     stopActivitySampler();
   });
 

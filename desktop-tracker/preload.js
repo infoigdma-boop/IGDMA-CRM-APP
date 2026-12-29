@@ -14,6 +14,14 @@ contextBridge.exposeInMainWorld('igdmaTracker', {
   queueList: () => ipcRenderer.invoke('queue:list'),
   queueReadImage: (id) => ipcRenderer.invoke('queue:readImage', id),
   queueRemove: (id) => ipcRenderer.invoke('queue:remove', id),
+  updaterGetStatus: () => ipcRenderer.invoke('updater:getStatus'),
+  updaterMarkHealthy: () => ipcRenderer.invoke('updater:markHealthy'),
+  updaterReportFatalError: (message) => ipcRenderer.invoke('updater:reportFatalError', String(message || '')),
+  updaterCheck: (options) => ipcRenderer.invoke('updater:check', options || {}),
+  updaterApplyBundle: (manifest) => ipcRenderer.invoke('updater:applyBundle', manifest),
+  updaterRollbackManual: () => ipcRenderer.invoke('updater:rollbackManual'),
+  updaterDismissVersion: (version) => ipcRenderer.invoke('updater:dismissVersion', version),
+  updaterClearNotice: () => ipcRenderer.invoke('updater:clearNotice'),
   onTrayToggle: (callback) => {
     const handler = () => callback();
     ipcRenderer.on('tracker:trayToggle', handler);

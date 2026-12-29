@@ -23,7 +23,7 @@
           <img src="./logo.png" alt="iTracker" class="brand-logo" />
           <div class="brand-text">
             <span class="brand-title">iTracker</span>
-            <span class="brand-sub" id="version-label">v1.0.0 · Windows</span>
+            <span class="brand-sub" id="version-label">v1.0.3 · Portable</span>
           </div>
         </div>
         <div class="topbar-actions">
@@ -45,6 +45,12 @@
 
       <!-- Global inline toast / feedback -->
       <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- Automatic crash rollback banner -->
+      <div id="rollback-banner" class="alert alert-warn rollback-banner hidden" role="alert">
+        <div id="rollback-banner-text"></div>
+        <button id="rollback-dismiss-btn" class="link-btn" type="button">Dismiss</button>
+      </div>
 
       <!-- Loading view -->
       <main id="view-loading" class="view center-view">
@@ -258,6 +264,24 @@
             <button id="idle-discard-resume-btn" class="btn btn-primary" type="button">Discard Idle Time &amp; Resume</button>
             <button id="idle-keep-paused-btn" class="btn btn-secondary" type="button">Stay Paused</button>
             <button id="idle-stop-btn" class="btn btn-ghost" type="button">Stop &amp; Save Session</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Safe Update Prompt Modal (asks user before applying & supports instant rollback) -->
+      <div id="update-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="update-title">
+        <div class="modal-card">
+          <span class="badge badge-info">Update Available</span>
+          <h2 id="update-title" class="heading">iTracker update ready</h2>
+          <p class="muted" id="update-summary-text">
+            A new version is available. Your current working version is backed up automatically — if the update crashes, iTracker rolls back safely.
+          </p>
+          <div id="update-notes-box" class="alert alert-info hidden"></div>
+          <div class="stack">
+            <button id="update-apply-btn" class="btn btn-primary" type="button">Update Now</button>
+            <button id="update-exe-btn" class="btn btn-secondary hidden" type="button">Download Portable .exe</button>
+            <button id="update-later-btn" class="btn btn-ghost" type="button">Keep Current Version</button>
+            <button id="update-rollback-btn" class="btn btn-ghost hidden" type="button">Restore Previous Working Version</button>
           </div>
         </div>
       </div>
