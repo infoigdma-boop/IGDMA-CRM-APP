@@ -138,7 +138,13 @@ function mergeWithDefaults(raw: Partial<AdminCmsConfig> | undefined): AdminCmsCo
       if (tab === 'services') {
         for (const r of ALL_ROLES) roleSet.add(r);
       }
-      if (tab === 'projects' || tab === 'tasks') {
+      if (
+        tab === 'projects' ||
+        tab === 'tasks' ||
+        tab === 'reports' ||
+        tab === 'proposals' ||
+        tab === 'audits'
+      ) {
         roleSet.add('Client');
       }
       if (tab === 'approvals' && !Array.isArray(rawPerms[tab])) {

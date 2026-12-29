@@ -41,6 +41,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useSiteConfig } from '../context/SiteConfigContext';
+import { getEffectiveClientIds } from '../utils/clientScope';
+import { openSafeExternalUrl } from '../utils/androidBridge';
 import {
   isStarterDataInitialized,
   seedStarterData,
@@ -140,7 +142,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       setInitialized(initStatus);
 
       const isStaff = isStaffRole(profile.role);
-      const clientIds = profile.clientIds || [];
+      const clientIds = getEffectiveClientIds(profile);
 
       if (isStaff) {
         const promises: Promise<unknown>[] = [
@@ -440,14 +442,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       onNavigate(clean as AppTab);
       return;
     }
-    try {
-      const parsed = new URL(clean);
-      if (parsed.protocol === 'https:') {
-        window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
-      }
-    } catch {
-      onNavigate('dashboard');
+    if (clean.startsWith('https://')) {
+      openSafeExternalUrl(clean);
+      return;
     }
+    onNavigate('dashboard');
   };
 
   const visibleWidgets = useMemo(
@@ -820,28 +819,28 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('services')}
-              className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium whitespace-nowrap"
             >
               Browse Services
             </button>
             <button
               type="button"
               onClick={() => onNavigate('orders')}
-              className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               My Orders
             </button>
             <button
               type="button"
               onClick={() => onNavigate('projects')}
-              className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               New Project
             </button>
             <button
               type="button"
               onClick={() => setRequestReportOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-xs font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-xs font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 whitespace-nowrap"
             >
               <FileBarChart2 className="w-3.5 h-3.5" />
               Request Report
@@ -849,7 +848,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('ichat')}
-              className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               Start Chat
             </button>

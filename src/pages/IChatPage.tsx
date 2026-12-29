@@ -28,6 +28,7 @@ import { listCollectionPage, where } from '../services/firestoreService';
 import { notifyActivity } from '../services/notificationService';
 import { Modal } from '../components/ui/Modal';
 import { useToast } from '../components/ui/Toast';
+import { getEffectiveClientIds } from '../utils/clientScope';
 import {
   isStaffRole,
   type ChatRoomType,
@@ -79,7 +80,8 @@ export const IChatPage: React.FC<IChatPageProps> = ({
 
   const isStaff = profile ? isStaffRole(profile.role) : false;
   const canStartChat = profile ? hasCapability('start_chat', profile.role) : false;
-  const hasClientAccounts = Boolean(profile && profile.clientIds && profile.clientIds.length > 0);
+  const effectiveClientIds = getEffectiveClientIds(profile);
+  const hasClientAccounts = effectiveClientIds.length > 0;
 
   useEffect(() => {
     if (initialRoomId) {
@@ -95,7 +97,7 @@ export const IChatPage: React.FC<IChatPageProps> = ({
       {
         uid: profile.uid,
         role: profile.role,
-        clientIds: profile.clientIds || [],
+        clientIds: effectiveClientIds,
       },
       (items) => {
         setRooms(items);
@@ -122,10 +124,10 @@ export const IChatPage: React.FC<IChatPageProps> = ({
       void listCollectionPage<CrmClient>('crm_clients', [], 50)
         .then((res) => setClients(res.items))
         .catch(() => {});
-    } else if (profile.clientIds.length > 0) {
+    } else if (effectiveClientIds.length > 0) {
       void listCollectionPage<CrmClient>(
         'crm_clients',
-        [where('id', 'in', profile.clientIds.slice(0, 10))],
+        [where('id', 'in', effectiveClientIds)],
         25
       )
         .then((res) => setClients(res.items))
@@ -166,7 +168,7 @@ export const IChatPage: React.FC<IChatPageProps> = ({
       name: '',
       type: defaultType,
       dmTargetUid: '',
-      clientId: clients[0]?.id || profile?.clientIds?.[0] || '',
+      clientId: clients[0]?.id || getEffectiveClientIds(profile)[0] || '',
     });
     setNewRoomModal(true);
   };

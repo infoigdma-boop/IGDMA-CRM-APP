@@ -3,13 +3,17 @@ import {
   ArrowRight,
   Building2,
   CheckCircle2,
+  Camera,
   Clock,
   CreditCard,
+  Eye,
+  EyeOff,
   Globe,
   Layers,
   Lock,
   Mail,
   MessageSquare,
+  Receipt,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -61,6 +65,7 @@ export const AuthPage: React.FC = () => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [showEmailForm, setShowEmailForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
@@ -80,6 +85,10 @@ export const AuthPage: React.FC = () => {
   } | null>(null);
 
   useEffect(() => {
+    if (IS_CLIENT_APK) {
+      setServicesLoading(false);
+      return;
+    }
     let active = true;
     const loadAllActiveServices = async () => {
       setServicesLoading(true);
@@ -272,153 +281,226 @@ export const AuthPage: React.FC = () => {
 
   if (IS_CLIENT_APK) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-center px-4 py-8">
-        <div className="w-full max-w-md mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5">
-          <div className="flex flex-col items-center text-center gap-2">
-            <img
-              src={DEFAULT_LOGO_URL}
-              alt="IGDMA Client Portal"
-              className="h-12 w-auto max-w-[72px] object-contain"
-            />
-            <div>
-              <h1 className="font-display text-xl font-bold tracking-tight">IGDMA Client Portal</h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Track your projects, Work Diary screenshots, proposals, invoices, and iChat directly from Android.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-            <button
-              type="button"
-              onClick={() => {
-                clearError();
-                setResetSentMsg(null);
-                setMode('signin');
-              }}
-              className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors ${
-                mode === 'signin'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Client Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                clearError();
-                setResetSentMsg(null);
-                setMode('signup');
-              }}
-              className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors ${
-                mode === 'signup'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Create Client Account
-            </button>
-          </div>
-
-          {error && (
-            <div className="p-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
-              {error}
-            </div>
-          )}
-
-          {resetSentMsg && (
-            <div className="p-3 rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 text-xs text-blue-700 dark:text-blue-300 leading-relaxed">
-              {resetSentMsg}
-            </div>
-          )}
-
-          <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3.5">
-            {mode === 'signup' && (
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Full Name / Company
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Your Name"
-                    className="w-full h-11 pl-9 pr-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+      <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col safe-top safe-bottom">
+        <div className="w-full max-w-md mx-auto flex-1 flex flex-col justify-center px-4 py-6 space-y-5">
+          {/* Branded iClient Welcome Card (Deep Navy Hero Surface) */}
+          <section className="rounded-3xl bg-slate-900 text-white p-6 shadow-sm space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-white p-1.5 flex items-center justify-center shrink-0">
+                  <img
+                    src={DEFAULT_LOGO_URL}
+                    alt="iClient"
+                    className="w-full h-full object-contain"
                   />
                 </div>
+                <div className="min-w-0">
+                  <h1 className="font-display text-xl font-bold tracking-tight leading-none text-white">
+                    iClient
+                  </h1>
+                  <p className="text-xs text-slate-300 mt-1 truncate">
+                    IGDMA Client Portal
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <h2 className="font-display text-2xl font-bold tracking-tight leading-tight text-balance text-white">
+                Your agency workspace, ready in your pocket.
+              </h2>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                Inspect live Work Diary screenshots, approve deliverables, review proposals, and message your delivery team directly.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 pt-1 border-t border-white/10">
+              <div className="pt-2.5 space-y-1">
+                <Camera className="w-4 h-4 text-sky-400" />
+                <p className="text-xs font-semibold text-white leading-snug">Work Diary</p>
+                <p className="text-[11px] text-slate-400 leading-tight">Exact logs &amp; proof</p>
+              </div>
+              <div className="pt-2.5 space-y-1">
+                <MessageSquare className="w-4 h-4 text-sky-400" />
+                <p className="text-xs font-semibold text-white leading-snug">Direct iChat</p>
+                <p className="text-[11px] text-slate-400 leading-tight">Live team thread</p>
+              </div>
+              <div className="pt-2.5 space-y-1">
+                <Receipt className="w-4 h-4 text-sky-400" />
+                <p className="text-xs font-semibold text-white leading-snug">Billing &amp; Reports</p>
+                <p className="text-[11px] text-slate-400 leading-tight">Invoices &amp; PDFs</p>
+              </div>
+            </div>
+          </section>
+
+          {/* Crisp Light Sign-In / Sign-Up Surface */}
+          <section className="rounded-3xl bg-white border border-slate-200 p-5 sm:p-6 shadow-sm space-y-4">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-2xl">
+              <button
+                type="button"
+                onClick={() => {
+                  clearError();
+                  setResetSentMsg(null);
+                  setMode('signin');
+                }}
+                className={`flex-1 min-h-[44px] px-3 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap ${
+                  mode === 'signin'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Client Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearError();
+                  setResetSentMsg(null);
+                  setMode('signup');
+                }}
+                className={`flex-1 min-h-[44px] px-3 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap ${
+                  mode === 'signup'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-2xl border border-rose-200 bg-rose-50 text-xs text-rose-700 leading-relaxed"
+              >
+                {error}
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Client Email
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="client@company.com"
-                  className="w-full h-11 pl-9 pr-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  className="w-full h-11 pl-9 pr-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full h-11 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
-            >
-              {submitting
-                ? 'Please wait...'
-                : mode === 'signin'
-                  ? 'Sign In to Client Portal'
-                  : 'Create Client Account'}
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
-
-          {mode === 'signin' && (
-            <div className="flex items-center justify-between pt-1 text-xs">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handlePasswordReset()}
-                className="text-blue-600 dark:text-blue-400 font-medium hover:underline"
+            {resetSentMsg && (
+              <div
+                role="status"
+                className="p-3.5 rounded-2xl border border-blue-200 bg-blue-50 text-xs text-blue-800 leading-relaxed"
               >
-                Forgot / Set Password
-              </button>
-              <span className="text-[11px] text-slate-400">Client Portal Only</span>
-            </div>
-          )}
+                {resetSentMsg}
+              </div>
+            )}
 
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center leading-relaxed border-t border-slate-200 dark:border-slate-800 pt-3">
-            Previously used Google login on the web? Enter your email above and tap <strong>Forgot / Set Password</strong> once to create your mobile login password.
-          </p>
+            <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3.5">
+              {mode === 'signup' && (
+                <div>
+                  <label
+                    htmlFor="iclient-name"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Full Name or Company
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="iclient-name"
+                      type="text"
+                      required
+                      autoComplete="name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Alex Rivera · Acme Studio"
+                      className="w-full h-12 pl-10 pr-4 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="iclient-email"
+                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                >
+                  Client Email
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="iclient-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="client@company.com"
+                    className="w-full h-12 pl-10 pr-4 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="iclient-password"
+                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                >
+                  Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="iclient-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    className="w-full h-12 pl-10 pr-12 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full h-12 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-all disabled:opacity-60"
+              >
+                <span>
+                  {submitting
+                    ? 'Connecting...'
+                    : mode === 'signin'
+                      ? 'Sign In to iClient'
+                      : 'Create Client Account'}
+                </span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </form>
+
+            {mode === 'signin' && (
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handlePasswordReset()}
+                  className="min-h-[44px] px-1 text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline text-left"
+                >
+                  Forgot or Set Password
+                </button>
+                <span className="text-xs text-slate-500">
+                  Client Access Only
+                </span>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-500 leading-relaxed pt-3 border-t border-slate-100">
+              Used Google Sign-In on desktop before? Enter your client email above and tap{' '}
+              <strong className="font-semibold text-slate-700">Forgot or Set Password</strong> once to set your mobile password.
+            </p>
+          </section>
         </div>
       </div>
     );

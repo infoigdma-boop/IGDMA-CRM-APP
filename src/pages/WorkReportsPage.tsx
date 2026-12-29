@@ -22,6 +22,7 @@ import {
   where,
   writeAuditLog,
 } from '../services/firestoreService';
+import { getEffectiveClientIds } from '../utils/clientScope';
 import {
   isOwnerOrAdminRole,
   isStaffRole,
@@ -76,7 +77,7 @@ export const WorkReportsPage: React.FC<WorkReportsPageProps> = ({ searchQuery = 
         setClients(cliRes.items);
         setProjects(projRes.items);
       } else {
-        const primaryClientId = profile.clientIds?.[0] ?? null;
+        const clientIds = getEffectiveClientIds(profile);
         const [byEmail, byUid, byClient, projRes, cliRes] = await Promise.all([
           emailLower
             ? listCollectionPage<CrmWorkReport>(
@@ -90,25 +91,25 @@ export const WorkReportsPage: React.FC<WorkReportsPageProps> = ({ searchQuery = 
             [where('requestedByUid', '==', profile.uid)],
             50,
           ),
-          primaryClientId
+          clientIds.length > 0
             ? listCollectionPage<CrmWorkReport>(
                 'crm_work_reports',
-                [where('clientId', '==', primaryClientId)],
+                [where('clientId', 'in', clientIds)],
                 50,
               )
             : Promise.resolve({ items: [] as CrmWorkReport[] }),
-          primaryClientId
+          clientIds.length > 0
             ? listCollectionPage<CrmProject>(
                 'crm_projects',
-                [where('clientId', '==', primaryClientId)],
+                [where('clientId', 'in', clientIds)],
                 50,
               )
             : Promise.resolve({ items: [] as CrmProject[] }),
-          primaryClientId
+          clientIds.length > 0
             ? listCollectionPage<CrmClient>(
                 'crm_clients',
-                [where('id', '==', primaryClientId)],
-                10,
+                [where('id', 'in', clientIds)],
+                25,
               ).catch(() => ({ items: [] as CrmClient[] }))
             : Promise.resolve({ items: [] as CrmClient[] }),
         ]);

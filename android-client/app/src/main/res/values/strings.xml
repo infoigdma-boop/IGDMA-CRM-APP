@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">IGDMA Client</string>
+    <string name="app_name">iClient</string>
+    <string name="offline_title">Connection Unavailable</string>
+    <string name="offline_message">iClient needs an active internet connection to sync your projects, Work Diary, and messages. Please check Wi-Fi or mobile data and try again.</string>
+    <string name="offline_retry">Retry Connection</string>
 </resources>

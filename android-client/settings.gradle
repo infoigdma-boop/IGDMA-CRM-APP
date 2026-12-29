@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "IGDMAClient"
+rootProject.name = "iClient"
 include ':app'

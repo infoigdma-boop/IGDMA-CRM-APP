@@ -25,6 +25,7 @@ import {
   writeAuditLog,
 } from '../../services/firestoreService';
 import { useToast } from '../ui/Toast';
+import { getEffectiveClientIds } from '../../utils/clientScope';
 import {
   isOwnerOrAdminRole,
   isStaffRole,
@@ -134,13 +135,14 @@ export const ProfileEditorPanel: React.FC = () => {
   }, [profile]);
 
   useEffect(() => {
-    if (!profile || isStaffRole(profile.role) || profile.clientIds.length === 0) {
+    const sliceIds = getEffectiveClientIds(profile);
+    if (!profile || isStaffRole(profile.role) || sliceIds.length === 0) {
       setLinkedClients([]);
       return;
     }
     void listCollectionPage<CrmClient>(
       'crm_clients',
-      [where('id', 'in', profile.clientIds.slice(0, 10))],
+      [where('id', 'in', sliceIds)],
       10
     )
       .then((res) => setLinkedClients(res.items))

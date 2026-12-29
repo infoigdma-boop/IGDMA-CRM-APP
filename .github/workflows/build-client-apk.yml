@@ -1,24 +1,26 @@
-name: Build IGDMA Client (Android APK)
+name: Build iClient (Android APK)
 
 on:
   push:
     paths:
       - 'src/**'
       - 'android-client/**'
+      - 'public/**'
       - 'index.html'
       - 'package.json'
+      - 'vite.config.ts'
       - '.github/workflows/build-client-apk.yml'
   workflow_dispatch:
     inputs:
       apk_version:
-        description: 'Client Android APK version name (e.g. 1.0.0)'
+        description: 'iClient Android APK version name (e.g. 1.1.0)'
         required: true
-        default: '1.0.0'
+        default: '1.1.0'
         type: string
       version_code:
         description: 'Android integer versionCode (increment for updates)'
         required: true
-        default: '1'
+        default: '2'
         type: string
 
 permissions:
@@ -37,7 +39,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install web dependencies & build Client-Only bundle
+      - name: Install web dependencies & build iClient bundle
         run: |
           npm install --legacy-peer-deps
           npm run build:client-apk
@@ -74,34 +76,34 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass "${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'igdmaClient2026' }}" \
               -keypass "${{ secrets.ANDROID_KEY_PASSWORD || 'igdmaClient2026' }}" \
-              -dname "CN=IGDMA Client, O=IGDMA Agency, C=US"
+              -dname "CN=iClient, O=IGDMA Agency, C=US"
           fi
 
-      - name: Build signed Client Android APK
+      - name: Build signed iClient Android APK
         working-directory: android-client
         env:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'igdmaClient2026' }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'igdmaClient' }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'igdmaClient2026' }}
         run: |
-          VER="${{ inputs.apk_version || '1.0.0' }}"
-          CODE="${{ inputs.version_code || '1' }}"
+          VER="${{ inputs.apk_version || '1.1.0' }}"
+          CODE="${{ inputs.version_code || '2' }}"
           gradle assembleRelease -PappVersionName="$VER" -PappVersionCode="$CODE" --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk "IGDMA-Client-v${VER}.apk"
-          ls -lh "IGDMA-Client-v${VER}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "iClient-v${VER}.apk"
+          ls -lh "iClient-v${VER}.apk"
 
-      - name: Upload Client Android APK artifact
+      - name: Upload iClient APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: IGDMA-Client-Android-v${{ inputs.apk_version || '1.0.0' }}
-          path: android-client/IGDMA-Client-v*.apk
+          name: iClient-Android-v${{ inputs.apk_version || '1.1.0' }}
+          path: android-client/iClient-v*.apk
           retention-days: 30
 
-      - name: Attach Client APK to dedicated Release (client-apk-v*)
+      - name: Attach iClient APK to dedicated Release (client-apk-v*)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: client-apk-v${{ inputs.apk_version || '1.0.0' }}
-          name: IGDMA Client Android v${{ inputs.apk_version || '1.0.0' }}
-          body: 'IGDMA Client Portal Android APK (Client-only login, Projects, Work Diary screenshots, Proposals, Invoices, and iChat).'
+          tag_name: client-apk-v${{ inputs.apk_version || '1.1.0' }}
+          name: iClient Android v${{ inputs.apk_version || '1.1.0' }}
+          body: 'iClient Android Portal APK (Client-only login, 5-tab thumb navigation, Projects, Work Diary screenshots, Work Reports, Proposals, Invoices, and iChat).'
           make_latest: 'false'
-          files: android-client/IGDMA-Client-v*.apk
+          files: android-client/iClient-v*.apk

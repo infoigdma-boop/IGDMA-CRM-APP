@@ -31,6 +31,7 @@ import { KpiCard } from '../components/ui/KpiCard';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
+import { getEffectiveClientIds } from '../utils/clientScope';
 import {
   ALL_CURRENCIES,
   canViewFinanceRole,
@@ -152,39 +153,41 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
           setAuditLogs([]);
         }
         await Promise.all(jobs);
-      } else if (profile.clientIds.length > 0) {
-        const sliceIds = profile.clientIds.slice(0, 10);
-        await Promise.all([
-          listCollectionPage<CrmClient>('crm_clients', [where('id', 'in', sliceIds)], 25).then((r) =>
-            setClients(r.items),
-          ),
-          listCollectionPage<CrmProject>('crm_projects', [where('clientId', 'in', sliceIds)], 50).then((r) =>
-            setProjects(r.items),
-          ),
-          listCollectionPage<CrmTask>('crm_tasks', [where('clientId', 'in', sliceIds)], 100).then((r) =>
-            setTasks(r.items),
-          ),
-          listCollectionPage<CrmInvoice>('crm_invoices', [where('clientId', 'in', sliceIds)], 50).then((r) =>
-            setInvoices(r.items),
-          ),
-          listCollectionPage<CrmPayment>('crm_payments', [where('clientId', 'in', sliceIds)], 50).then((r) =>
-            setPayments(r.items),
-          ),
-        ]);
-        setOrders([]);
-        setUsers([profile]);
-        setApprovals([]);
-        setAuditLogs([]);
       } else {
-        setClients([]);
-        setProjects([]);
-        setTasks([]);
-        setOrders([]);
-        setInvoices([]);
-        setPayments([]);
-        setUsers([profile]);
-        setApprovals([]);
-        setAuditLogs([]);
+        const sliceIds = getEffectiveClientIds(profile);
+        if (sliceIds.length > 0) {
+          await Promise.all([
+            listCollectionPage<CrmClient>('crm_clients', [where('id', 'in', sliceIds)], 25).then((r) =>
+              setClients(r.items),
+            ),
+            listCollectionPage<CrmProject>('crm_projects', [where('clientId', 'in', sliceIds)], 50).then((r) =>
+              setProjects(r.items),
+            ),
+            listCollectionPage<CrmTask>('crm_tasks', [where('clientId', 'in', sliceIds)], 100).then((r) =>
+              setTasks(r.items),
+            ),
+            listCollectionPage<CrmInvoice>('crm_invoices', [where('clientId', 'in', sliceIds)], 50).then((r) =>
+              setInvoices(r.items),
+            ),
+            listCollectionPage<CrmPayment>('crm_payments', [where('clientId', 'in', sliceIds)], 50).then((r) =>
+              setPayments(r.items),
+            ),
+          ]);
+          setOrders([]);
+          setUsers([profile]);
+          setApprovals([]);
+          setAuditLogs([]);
+        } else {
+          setClients([]);
+          setProjects([]);
+          setTasks([]);
+          setOrders([]);
+          setInvoices([]);
+          setPayments([]);
+          setUsers([profile]);
+          setApprovals([]);
+          setAuditLogs([]);
+        }
       }
     } catch (err) {
       showToast('Failed to load clients', 'error', err instanceof Error ? err.message : undefined);

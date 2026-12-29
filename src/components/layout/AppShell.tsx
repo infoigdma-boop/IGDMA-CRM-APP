@@ -14,6 +14,7 @@ import {
   FolderOpen,
   Globe,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   Megaphone,
   MessageSquare,
@@ -33,6 +34,12 @@ import { db } from '../../config/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { useSiteConfig } from '../../context/SiteConfigContext';
 import { getCollectionCount, where } from '../../services/firestoreService';
+import {
+  CLIENT_APK_ALLOWED_TABS,
+  ICLIENT_BOTTOM_TAB_IDS,
+  IS_CLIENT_APK,
+} from '../../config/appMode';
+import { openSafeExternalUrl } from '../../utils/androidBridge';
 import { TopBar } from './TopBar';
 import {
   DEFAULT_MENU_ITEMS,
@@ -238,10 +245,48 @@ export const AppShell: React.FC<AppShellProps> = ({
   const { config, getMenuItemsForRole, getMobileTabsForRole } = useSiteConfig();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [logoBroken, setLogoBroken] = useState(false);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
   const [unreadNotifsCount, setUnreadNotifsCount] = useState(0);
+
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMoreSheetOpen(false);
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, []);
+
+  useEffect(() => {
+    window.__iClientBack = () => {
+      if (moreSheetOpen) {
+        setMoreSheetOpen(false);
+        return 'handled';
+      }
+      if (mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        return 'handled';
+      }
+      if (document.querySelector('[role="dialog"], [aria-modal="true"]')) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return 'handled';
+      }
+      if (activeTab !== 'dashboard') {
+        onNavigate('dashboard');
+        return 'handled';
+      }
+      return 'pass';
+    };
+    return () => {
+      delete window.__iClientBack;
+    };
+  }, [moreSheetOpen, mobileMenuOpen, activeTab, onNavigate]);
 
   useEffect(() => {
     setLogoBroken(false);
@@ -289,10 +334,12 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const visibleItems = useMemo(() => {
     if (!profile) return [];
-    return getMenuItemsForRole(profile.role).map((m) => ({
-      ...m,
-      icon: NAV_ICON_MAP.get(m.id) ?? LayoutDashboard,
-    }));
+    return getMenuItemsForRole(profile.role)
+      .filter((m) => !IS_CLIENT_APK || CLIENT_APK_ALLOWED_TABS.has(m.id))
+      .map((m) => ({
+        ...m,
+        icon: NAV_ICON_MAP.get(m.id) ?? LayoutDashboard,
+      }));
   }, [profile, getMenuItemsForRole]);
 
   const activeItem =
@@ -304,12 +351,40 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const mobileBottomTabs = useMemo(() => {
     if (!profile) return [];
+    if (IS_CLIENT_APK) {
+      return ICLIENT_BOTTOM_TAB_IDS.map((id) => {
+        const match = visibleItems.find((item) => item.id === id) || NAV_ITEMS.find((item) => item.id === id);
+        if (!match) return null;
+        return {
+          id: match.id,
+          label: match.id === 'workdiary' ? 'Diary' : match.label.split(' ')[0],
+          icon: match.icon,
+        };
+      }).filter((x): x is { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> } => x !== null);
+    }
     return getMobileTabsForRole(profile.role).map((m) => ({
       id: m.id,
       label: m.label.split(' ')[0],
       icon: NAV_ICON_MAP.get(m.id) ?? LayoutDashboard,
     }));
-  }, [profile, getMobileTabsForRole]);
+  }, [profile, visibleItems, getMobileTabsForRole]);
+
+  const bottomTabIdSet = useMemo(
+    () => new Set<AppTab>(mobileBottomTabs.map((t) => t.id)),
+    [mobileBottomTabs],
+  );
+
+  const moreSheetItems = useMemo(
+    () => visibleItems.filter((item) => !bottomTabIdSet.has(item.id)),
+    [visibleItems, bottomTabIdSet],
+  );
+
+  const moreSheetGroups = useMemo(
+    () => Array.from(new Set(moreSheetItems.map((i) => i.section))),
+    [moreSheetItems],
+  );
+
+  const isMoreTabActive = IS_CLIENT_APK && !bottomTabIdSet.has(activeTab);
 
   const handleBannerAction = () => {
     const target = (config.announcement.ctaTarget || '').trim();
@@ -318,13 +393,8 @@ export const AppShell: React.FC<AppShellProps> = ({
       onNavigate(target as AppTab);
       return;
     }
-    try {
-      const parsed = new URL(target);
-      if (parsed.protocol === 'https:') {
-        window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
-      }
-    } catch {
-      // Ignore invalid target
+    if (target.startsWith('https://')) {
+      openSafeExternalUrl(target);
     }
   };
 
@@ -597,36 +667,201 @@ export const AppShell: React.FC<AppShellProps> = ({
       </div>
 
       {/* Mobile Bottom Navigation Bar */}
-      {mobileBottomTabs.length > 0 && (
-        <nav
-          aria-label="Primary mobile navigation"
-          className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 safe-bottom"
-        >
-          <div
-            className="grid h-14"
-            style={{ gridTemplateColumns: `repeat(${mobileBottomTabs.length}, minmax(0, 1fr))` }}
+      {IS_CLIENT_APK ? (
+        <>
+          <nav
+            aria-label="iClient bottom navigation"
+            className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 safe-bottom"
           >
-            {mobileBottomTabs.map((t) => {
-              const Icon = t.icon;
-              const isActive = activeTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => onNavigate(t.id)}
-                  className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                    isActive ? 'text-accent' : 'text-slate-500 dark:text-slate-400'
+            <div className="grid grid-cols-5 h-[60px]">
+              {mobileBottomTabs.map((t) => {
+                const Icon = t.icon;
+                const isActive = activeTab === t.id && !moreSheetOpen;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setMoreSheetOpen(false);
+                      onNavigate(t.id);
+                    }}
+                    className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                      isActive
+                        ? 'text-slate-900 dark:text-sky-400 font-semibold'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`px-3 py-0.5 rounded-full transition-colors ${
+                        isActive ? 'bg-blue-50 dark:bg-sky-950/60 text-blue-600 dark:text-sky-400' : ''
+                      }`}
+                    >
+                      <Icon className="w-[20px] h-[20px]" />
+                    </span>
+                    <span className="text-[11px] leading-tight whitespace-nowrap truncate max-w-[68px]">
+                      {t.label}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setMoreSheetOpen((prev) => !prev)}
+                aria-expanded={moreSheetOpen}
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  moreSheetOpen || isMoreTabActive
+                    ? 'text-slate-900 dark:text-sky-400 font-semibold'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <span
+                  className={`relative px-3 py-0.5 rounded-full transition-colors ${
+                    moreSheetOpen || isMoreTabActive
+                      ? 'bg-blue-50 dark:bg-sky-950/60 text-blue-600 dark:text-sky-400'
+                      : ''
                   }`}
                 >
-                  <Icon className="w-5 h-5" />
-                  <span className="text-[10px] font-medium whitespace-nowrap truncate max-w-[68px]">
-                    {t.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
+                  <LayoutGrid className="w-[20px] h-[20px]" />
+                  {unreadNotifsCount > 0 && (
+                    <span className="absolute -top-1 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white font-mono text-[9px] font-semibold tabular-nums flex items-center justify-center">
+                      {unreadNotifsCount > 9 ? '9+' : unreadNotifsCount}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[11px] leading-tight whitespace-nowrap">
+                  More
+                </span>
+              </button>
+            </div>
+          </nav>
+
+          {/* Slide-Up More Action Sheet */}
+          {moreSheetOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="More workspace modules"
+              className="no-print md:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50 backdrop-blur-[2px]"
+              onClick={() => setMoreSheetOpen(false)}
+            >
+              <div
+                className="w-full max-h-[82vh] bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 rounded-t-3xl shadow-2xl flex flex-col safe-bottom"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="pt-3 pb-2 px-5 border-b border-slate-100 dark:border-slate-800 shrink-0">
+                  <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3" />
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-display text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {profile?.displayName || 'Client Portal'}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {profile?.companyName || profile?.email}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMoreSheetOpen(false)}
+                      aria-label="Close menu sheet"
+                      className="min-w-[44px] min-h-[44px] -mr-2 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+                  {moreSheetGroups.map((section) => {
+                    const items = moreSheetItems.filter((i) => i.section === section);
+                    return (
+                      <div key={section} className="space-y-2">
+                        <p className="px-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                          {section}
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {items.map((item) => {
+                            const Icon = item.icon;
+                            const isActive = activeTab === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => {
+                                  setMoreSheetOpen(false);
+                                  onNavigate(item.id);
+                                }}
+                                className={`min-h-[48px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center gap-2.5 transition-colors ${
+                                  isActive
+                                    ? 'bg-slate-900 dark:bg-sky-950/60 border-slate-900 dark:border-sky-700 text-white dark:text-sky-200'
+                                    : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <Icon className="w-4 h-4 shrink-0" />
+                                <span className="text-xs font-medium truncate flex-1">{item.label}</span>
+                                {item.id === 'notifications' && unreadNotifsCount > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white font-mono text-[10px] font-semibold tabular-nums">
+                                    {unreadNotifsCount > 49 ? '49+' : unreadNotifsCount}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreSheetOpen(false);
+                      void signOut();
+                    }}
+                    className="w-full min-h-[48px] px-4 rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors"
+                  >
+                    <LogOut className="w-4 h-4 shrink-0" />
+                    <span>Sign Out of iClient</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        mobileBottomTabs.length > 0 && (
+          <nav
+            aria-label="Primary mobile navigation"
+            className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 safe-bottom"
+          >
+            <div
+              className="grid h-14"
+              style={{ gridTemplateColumns: `repeat(${mobileBottomTabs.length}, minmax(0, 1fr))` }}
+            >
+              {mobileBottomTabs.map((t) => {
+                const Icon = t.icon;
+                const isActive = activeTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => onNavigate(t.id)}
+                    className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                      isActive ? 'text-accent' : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    <Icon className="w-5 h-5" />
+                    <span className="text-[10px] font-medium whitespace-nowrap truncate max-w-[68px]">
+                      {t.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        )
       )}
     </div>
   );

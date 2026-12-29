@@ -16,6 +16,7 @@ import { notifyActivity } from '../services/notificationService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { useToast } from '../components/ui/Toast';
+import { getEffectiveClientIds } from '../utils/clientScope';
 import { isStaffRole, type CrmClient, type CrmFile, type CrmProject } from '../types/crm';
 
 function isSafeUrl(url: string): boolean {
@@ -61,18 +62,20 @@ export const FilesPage: React.FC = () => {
         setFiles(fRes.items);
         setClients(cRes.items);
         setProjects(pRes.items);
-      } else if (profile.clientIds.length > 0) {
-        const ids = profile.clientIds.slice(0, 10);
-        const [fRes, cRes, pRes] = await Promise.all([
-          listCollectionPage<CrmFile>('crm_files', [where('clientId', 'in', ids)], 50),
-          listCollectionPage<CrmClient>('crm_clients', [where('id', 'in', ids)], 25),
-          listCollectionPage<CrmProject>('crm_projects', [where('clientId', 'in', ids)], 25),
-        ]);
-        setFiles(fRes.items);
-        setClients(cRes.items);
-        setProjects(pRes.items);
       } else {
-        setFiles([]);
+        const ids = getEffectiveClientIds(profile);
+        if (ids.length > 0) {
+          const [fRes, cRes, pRes] = await Promise.all([
+            listCollectionPage<CrmFile>('crm_files', [where('clientId', 'in', ids)], 50),
+            listCollectionPage<CrmClient>('crm_clients', [where('id', 'in', ids)], 25),
+            listCollectionPage<CrmProject>('crm_projects', [where('clientId', 'in', ids)], 25),
+          ]);
+          setFiles(fRes.items);
+          setClients(cRes.items);
+          setProjects(pRes.items);
+        } else {
+          setFiles([]);
+        }
       }
     } catch (err) {
       showToast('Failed to load files', 'error', err instanceof Error ? err.message : undefined);

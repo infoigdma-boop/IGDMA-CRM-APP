@@ -34,6 +34,7 @@ import { ServiceEditorModal } from '../components/services/ServiceEditorModal';
 import { OrderKickoffModal } from '../components/services/OrderKickoffModal';
 import { Modal } from '../components/ui/Modal';
 import { useToast } from '../components/ui/Toast';
+import { getEffectiveClientIds } from '../utils/clientScope';
 import {
   getCategoryVisual,
   SERVICE_INSPIRATION_PACKS,
@@ -137,17 +138,19 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
           ),
           listCollectionPage<CrmClient>('crm_clients', [], 50).then((res) => setClients(res.items))
         );
-      } else if (profile.clientIds.length > 0) {
-        jobs.push(
-          listCollectionPage<CrmClient>(
-            'crm_clients',
-            [where('id', 'in', profile.clientIds.slice(0, 10))],
-            25
-          ).then((res) => setClients(res.items))
-        );
-        setTemplates([]);
       } else {
-        setClients([]);
+        const ids = getEffectiveClientIds(profile);
+        if (ids.length > 0) {
+          jobs.push(
+            listCollectionPage<CrmClient>(
+              'crm_clients',
+              [where('id', 'in', ids)],
+              25
+            ).then((res) => setClients(res.items))
+          );
+        } else {
+          setClients([]);
+        }
         setTemplates([]);
       }
       await Promise.all(jobs);

@@ -20,6 +20,7 @@ import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
+import { getEffectiveClientIds } from '../utils/clientScope';
 import {
   isOwnerOrAdminRole,
   isSalesOrManagerRole,
@@ -125,20 +126,22 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         setClients(cRes.items);
         setTasks(tRes.items);
         setStaffDirectory(sRes.items.filter((s) => isStaffRole(s.role)));
-      } else if (profile.clientIds.length > 0) {
-        const ids = profile.clientIds.slice(0, 10);
-        const [pRes, cRes, tRes] = await Promise.all([
-          listCollectionPage<CrmProject>('crm_projects', [where('clientId', 'in', ids)], 25),
-          listCollectionPage<CrmClient>('crm_clients', [where('id', 'in', ids)], 25),
-          listCollectionPage<CrmTask>('crm_tasks', [where('clientId', 'in', ids)], 100),
-        ]);
-        setProjects(pRes.items);
-        setClients(cRes.items);
-        setTasks(tRes.items);
       } else {
-        setProjects([]);
-        setClients([]);
-        setTasks([]);
+        const ids = getEffectiveClientIds(profile);
+        if (ids.length > 0) {
+          const [pRes, cRes, tRes] = await Promise.all([
+            listCollectionPage<CrmProject>('crm_projects', [where('clientId', 'in', ids)], 25),
+            listCollectionPage<CrmClient>('crm_clients', [where('id', 'in', ids)], 25),
+            listCollectionPage<CrmTask>('crm_tasks', [where('clientId', 'in', ids)], 100),
+          ]);
+          setProjects(pRes.items);
+          setClients(cRes.items);
+          setTasks(tRes.items);
+        } else {
+          setProjects([]);
+          setClients([]);
+          setTasks([]);
+        }
       }
     } catch (err) {
       showToast('Could not load projects', 'error', err instanceof Error ? err.message : undefined);
@@ -682,7 +685,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
             onClick={() => {
               setEditing(null);
               setForm({
-                clientId: clients[0]?.id || profile?.clientIds?.[0] || '',
+                clientId: clients[0]?.id || getEffectiveClientIds(profile)[0] || '',
                 serviceId: services[0]?.id || '',
                 name: '',
                 status: 'Planning',
@@ -775,7 +778,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
             ? () => {
                 setEditing(null);
                 setForm({
-                  clientId: clients[0]?.id || profile?.clientIds?.[0] || '',
+                  clientId: clients[0]?.id || getEffectiveClientIds(profile)[0] || '',
                   serviceId: services[0]?.id || '',
                   name: '',
                   status: 'Planning',

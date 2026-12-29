@@ -31,6 +31,7 @@ import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
+import { getEffectiveClientIds } from '../utils/clientScope';
 import {
   DEFAULT_PAYMENT_CONFIG,
   isFinanceOrAdminRole,
@@ -109,18 +110,19 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             60
           ).then((r) => r.items),
         ];
-        if (profile.clientIds.length > 0) {
+        const clientIds = getEffectiveClientIds(profile);
+        if (clientIds.length > 0) {
           clientOrderJobs.push(
             listCollectionPage<CrmOrder>(
               'crm_orders',
-              [where('clientId', 'in', profile.clientIds.slice(0, 10))],
+              [where('clientId', 'in', clientIds)],
               60
             ).then((r) => r.items)
           );
           jobs.push(
             listCollectionPage<CrmClient>(
               'crm_clients',
-              [where('id', 'in', profile.clientIds.slice(0, 10))],
+              [where('id', 'in', clientIds)],
               25
             ).then((r) => setClients(r.items))
           );

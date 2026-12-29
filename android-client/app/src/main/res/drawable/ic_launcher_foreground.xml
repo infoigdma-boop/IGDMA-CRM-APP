@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer subtle emblem card -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M34,28 L74,28 A10,10 0 0 1 84,38 L84,70 A10,10 0 0 1 74,80 L34,80 A10,10 0 0 1 24,70 L24,38 A10,10 0 0 1 34,28 Z" />
+    <!-- Crisp inner Deep Navy frame -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M35,31 L73,31 A7,7 0 0 1 80,38 L80,70 A7,7 0 0 1 73,77 L35,77 A7,7 0 0 1 28,70 L28,38 A7,7 0 0 1 35,31 Z" />
+    <!-- Dot above 'i' in Electric Cobalt -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M41.5,39 A3.2,3.2 0 1 1 41.49,39 Z" />
+    <!-- Stem of 'i' in Crisp White -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M38.5,47 L44.5,47 A1.5,1.5 0 0 1 46,48.5 L46,66.5 A1.5,1.5 0 0 1 44.5,68 L38.5,68 A1.5,1.5 0 0 1 37,66.5 L37,48.5 A1.5,1.5 0 0 1 38.5,47 Z" />
+    <!-- Geometric 'C' arc in Crisp White -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.8"
+        android:strokeLineCap="round"
+        android:pathData="M71,44.5 C68.2,41.6 64.5,40.5 60.5,40.5 C53.5,40.5 49,45.8 49,54 C49,62.2 53.5,67.5 60.5,67.5 C64.5,67.5 68.2,66.4 71,63.5" />
+</vector>

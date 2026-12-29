@@ -7,6 +7,7 @@ import {
   stripUndefined,
   writeAuditLog,
 } from './firestoreService';
+import { isClientApkRuntime } from '../utils/androidBridge';
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
   type AppTab,
@@ -58,6 +59,7 @@ export function saveLocalAlertPrefs(prefs: LocalAlertPrefs): void {
 }
 
 export function isBrowserNotificationSupported(): boolean {
+  if (isClientApkRuntime()) return false;
   return typeof window !== 'undefined' && 'Notification' in window;
 }
 

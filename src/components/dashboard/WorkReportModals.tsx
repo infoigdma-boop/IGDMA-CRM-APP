@@ -10,6 +10,7 @@ import {
 } from '../../services/firestoreService';
 import { notifyActivity } from '../../services/notificationService';
 import { useToast } from '../ui/Toast';
+import { getEffectiveClientIds } from '../../utils/clientScope';
 import {
   WORK_REPORT_STATUSES,
   WORK_REPORT_TYPES,
@@ -84,7 +85,7 @@ export const RequestReportModal: React.FC<RequestReportModalProps> = ({
         periodLabel: clampStr(periodLabel, 80) || undefined,
         projectId: selectedProj?.id || undefined,
         projectName: selectedProj ? clampStr(selectedProj.name, 160) : undefined,
-        clientId: matchedClient?.id || profile.clientIds?.[0] || undefined,
+        clientId: matchedClient?.id || getEffectiveClientIds(profile)[0] || undefined,
         clientName: matchedClient
           ? clampStr(matchedClient.name, 140)
           : clampStr(profile.companyName || profile.displayName, 140),

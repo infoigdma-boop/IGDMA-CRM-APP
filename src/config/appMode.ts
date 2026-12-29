@@ -1,13 +1,19 @@
+import type { AppTab } from '../types/crm';
+
 export const IS_CLIENT_APK = import.meta.env.VITE_CLIENT_ONLY === 'true';
 
-export const CLIENT_APK_ALLOWED_TABS = new Set([
+export const ICLIENT_APP_NAME = 'iClient';
+
+export const CLIENT_APK_ALLOWED_TABS = new Set<AppTab>([
   'dashboard',
   'services',
   'audits',
   'proposals',
   'orders',
+  'clients',
   'projects',
   'tasks',
+  'reports',
   'workdiary',
   'files',
   'finance',
@@ -16,3 +22,10 @@ export const CLIENT_APK_ALLOWED_TABS = new Set([
   'notifications',
   'settings',
 ]);
+
+export const ICLIENT_BOTTOM_TAB_IDS: AppTab[] = [
+  'dashboard',
+  'projects',
+  'workdiary',
+  'ichat',
+];

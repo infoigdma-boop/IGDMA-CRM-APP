@@ -22,6 +22,8 @@ import {
   type LocalAlertPrefs,
 } from '../services/notificationService';
 import { useToast } from '../components/ui/Toast';
+import { IS_CLIENT_APK } from '../config/appMode';
+import { isClientApkRuntime } from '../utils/androidBridge';
 import {
   ALL_CURRENCIES,
   DEFAULT_NOTIFICATION_SETTINGS,
@@ -170,18 +172,20 @@ export const SettingsPage: React.FC = () => {
           <Bell className="w-3.5 h-3.5" />
           Alerts &amp; Theme
         </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('workspace')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activeTab === 'workspace'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
-          Workspace
-        </button>
+        {!IS_CLIENT_APK && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('workspace')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+              activeTab === 'workspace'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Workspace
+          </button>
+        )}
       </div>
 
       {activeTab === 'profile' && <ProfileEditorPanel />}
@@ -259,33 +263,35 @@ export const SettingsPage: React.FC = () => {
               className="rounded border-slate-300 accent-accent w-4 h-4"
             />
           </label>
-          <div className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-medium text-slate-900 dark:text-slate-100">Browser / Desktop Push Alerts</p>
-              <p className="text-[11px] text-slate-500">
-                Status: {browserPerm === 'granted' ? 'Enabled' : browserPerm === 'denied' ? 'Blocked in browser settings' : browserPerm === 'unsupported' ? 'Not supported on this device' : 'Not enabled yet'}
-              </p>
+          {!isClientApkRuntime() && (
+            <div className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-slate-900 dark:text-slate-100">Browser / Desktop Push Alerts</p>
+                <p className="text-[11px] text-slate-500">
+                  Status: {browserPerm === 'granted' ? 'Enabled' : browserPerm === 'denied' ? 'Blocked in browser settings' : browserPerm === 'unsupported' ? 'Not supported on this device' : 'Not enabled yet'}
+                </p>
+              </div>
+              {browserPerm === 'granted' ? (
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <span>Active</span>
+                  <input
+                    type="checkbox"
+                    checked={localPrefs.browserPushEnabled}
+                    onChange={(e) => updateLocalPref({ browserPushEnabled: e.target.checked })}
+                    className="rounded border-slate-300 accent-accent w-4 h-4"
+                  />
+                </label>
+              ) : browserPerm === 'default' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleEnableBrowserPush()}
+                  className="px-3.5 h-8 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium shrink-0"
+                >
+                  Enable Browser Alerts
+                </button>
+              ) : null}
             </div>
-            {browserPerm === 'granted' ? (
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                <span>Active</span>
-                <input
-                  type="checkbox"
-                  checked={localPrefs.browserPushEnabled}
-                  onChange={(e) => updateLocalPref({ browserPushEnabled: e.target.checked })}
-                  className="rounded border-slate-300 accent-accent w-4 h-4"
-                />
-              </label>
-            ) : browserPerm === 'default' ? (
-              <button
-                type="button"
-                onClick={() => void handleEnableBrowserPush()}
-                className="px-3.5 h-8 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium shrink-0"
-              >
-                Enable Browser Alerts
-              </button>
-            ) : null}
-          </div>
+          )}
         </div>
       </div>
 

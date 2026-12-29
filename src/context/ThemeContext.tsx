@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { CURRENCY_SYMBOLS, type Currency } from '../types/crm';
+import { syncAndroidSystemBars } from '../utils/androidBridge';
 
 type ThemeMode = 'light' | 'dark';
 
@@ -46,6 +47,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } else {
       root.classList.remove('dark');
     }
+    syncAndroidSystemBars(theme === 'dark');
     try {
       localStorage.setItem(STORAGE_KEY, theme);
     } catch {

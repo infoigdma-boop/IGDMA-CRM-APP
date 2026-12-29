@@ -39,6 +39,8 @@ import { KpiCard } from '../components/ui/KpiCard';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
+import { triggerNativePrint } from '../utils/androidBridge';
+import { getEffectiveClientIds } from '../utils/clientScope';
 import {
   ALL_CURRENCIES,
   DEFAULT_PAYMENT_CONFIG,
@@ -143,10 +145,7 @@ export const FinancePage: React.FC = () => {
       const cfgPromise = loadPaymentConfig().then((cfg) => setPaymentConfig(cfg));
 
       if (profile.role === 'Client') {
-        const clientScope =
-          profile.clientIds.length > 0
-            ? profile.clientIds.slice(0, 10)
-            : [`cli_${profile.uid}`];
+        const clientScope = getEffectiveClientIds(profile);
         const [iRes, pRes, cRes] = await Promise.all([
           listCollectionPage<CrmInvoice>('crm_invoices', [where('clientId', 'in', clientScope)], 50),
           listCollectionPage<CrmPayment>('crm_payments', [where('clientId', 'in', clientScope)], 50),
@@ -1721,8 +1720,8 @@ export const FinancePage: React.FC = () => {
             <button type="button" onClick={() => setPrintInvoice(null)} className="no-print px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700">Close</button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="no-print inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-blue-600 text-white"
+              onClick={() => triggerNativePrint(`Invoice ${printInvoice?.invoiceNumber || 'iClient'}`)}
+              className="no-print inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] text-xs font-medium rounded-lg bg-slate-900 dark:bg-blue-600 text-white"
             >
               <Printer className="w-3.5 h-3.5" />
               Print / Save PDF

@@ -20,6 +20,7 @@ import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
+import { getEffectiveClientIds } from '../utils/clientScope';
 import {
   isOwnerOrAdminRole,
   isSalesOrManagerRole,
@@ -105,17 +106,19 @@ export const TasksPage: React.FC<TasksPageProps> = ({
         setTasks(tRes.items);
         setProjects(pRes.items);
         setClients(cRes.items);
-      } else if (profile.clientIds.length > 0) {
-        const ids = profile.clientIds.slice(0, 10);
-        const [tRes, pRes] = await Promise.all([
-          listCollectionPage<CrmTask>('crm_tasks', [where('clientId', 'in', ids)], 50),
-          listCollectionPage<CrmProject>('crm_projects', [where('clientId', 'in', ids)], 25),
-        ]);
-        setTasks(tRes.items);
-        setProjects(pRes.items);
       } else {
-        setTasks([]);
-        setProjects([]);
+        const ids = getEffectiveClientIds(profile);
+        if (ids.length > 0) {
+          const [tRes, pRes] = await Promise.all([
+            listCollectionPage<CrmTask>('crm_tasks', [where('clientId', 'in', ids)], 50),
+            listCollectionPage<CrmProject>('crm_projects', [where('clientId', 'in', ids)], 25),
+          ]);
+          setTasks(tRes.items);
+          setProjects(pRes.items);
+        } else {
+          setTasks([]);
+          setProjects([]);
+        }
       }
     } catch (err) {
       showToast('Failed to load tasks', 'error', err instanceof Error ? err.message : undefined);
