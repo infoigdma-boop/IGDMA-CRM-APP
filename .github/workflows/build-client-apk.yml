@@ -39,7 +39,7 @@ jobs:
 
       - name: Install web dependencies & build Client-Only bundle
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build:client-apk
 
       - name: Setup Java 17
@@ -49,13 +49,22 @@ jobs:
           java-version: '17'
 
       - name: Setup Gradle 8.5
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.5'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          elif command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Prepare Android signing keystore
         run: |
           KS_PATH="android-client/app/release.keystore"
+          rm -f "$KS_PATH"
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
             echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$KS_PATH"
           else
