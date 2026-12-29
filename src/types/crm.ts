@@ -45,7 +45,15 @@ export type ApprovalEntityType =
   | 'crm_expenses'
   | 'crm_tasks';
 export type InvoiceStatus = 'Draft' | 'Sent' | 'Paid' | 'Overdue' | 'Cancelled';
-export type PaymentMethod = 'Bank Transfer' | 'PayPal' | 'Stripe' | 'Payoneer' | 'bKash' | 'Cash';
+export type PaymentMethod =
+  | 'Payoneer'
+  | 'Bank Transfer'
+  | 'Visa Card Transfer'
+  | 'PayPal'
+  | 'Stripe'
+  | 'bKash'
+  | 'Cash';
+export type PaymentVerificationStatus = 'Pending Verification' | 'Verified' | 'Rejected';
 export type ChatRoomType = 'channel' | 'dm' | 'client';
 
 export type AppTab =
@@ -395,6 +403,16 @@ export interface CrmPayment {
   method: PaymentMethod;
   reference?: string;
   paidAt: string;
+  status?: PaymentVerificationStatus;
+  submittedByUid?: string;
+  submittedByName?: string;
+  payerEmail?: string;
+  proofNote?: string;
+  receiptUrl?: string;
+  verifiedByUid?: string;
+  verifiedByName?: string;
+  rejectionNote?: string;
+  updatedAt?: Timestamp | null;
   createdAt: Timestamp | null;
 }
 
@@ -604,13 +622,121 @@ export const PROJECT_STATUSES: ProjectStatus[] = [
 ];
 export const INVOICE_STATUSES: InvoiceStatus[] = ['Draft', 'Sent', 'Paid', 'Overdue', 'Cancelled'];
 export const PAYMENT_METHODS: PaymentMethod[] = [
-  'Bank Transfer',
-  'PayPal',
-  'Stripe',
   'Payoneer',
+  'Bank Transfer',
+  'Visa Card Transfer',
+  'Stripe',
+  'PayPal',
   'bKash',
   'Cash',
 ];
+
+export type PaymentMilestonePlan =
+  | 'Full Upfront'
+  | '50% Upfront / 50% Delivery'
+  | '30% Upfront / 70% Delivery'
+  | 'Net Terms';
+
+export interface PayoneerMethodConfig {
+  enabled: boolean;
+  label: string;
+  accountEmail: string;
+  accountHolderName: string;
+  receivingBankDetails: string;
+  paymentLinkUrl: string;
+  instructions: string;
+}
+
+export interface BankTransferMethodConfig {
+  enabled: boolean;
+  label: string;
+  accountHolderName: string;
+  bankName: string;
+  accountNumberOrIban: string;
+  swiftBic: string;
+  routingOrBranchCode: string;
+  bankCountry: string;
+  bankAddress: string;
+  instructions: string;
+}
+
+export interface VisaTransferMethodConfig {
+  enabled: boolean;
+  label: string;
+  recipientName: string;
+  cardMaskOrTag: string;
+  issuingBankOrNetwork: string;
+  paymentLinkUrl: string;
+  instructions: string;
+}
+
+export interface AgencyPaymentRules {
+  milestonePlan: PaymentMilestonePlan;
+  depositPercent: number;
+  defaultDueDays: number;
+  gracePeriodDays: number;
+  lateFeePercent: number;
+  minimumPaymentUsd: number;
+  requireProofVerification: boolean;
+  autoCreateInvoiceOnOrder: boolean;
+  acceptedCurrencies: Currency[];
+  policySummary: string;
+}
+
+export interface PaymentConfig {
+  payoneer: PayoneerMethodConfig;
+  bankTransfer: BankTransferMethodConfig;
+  visaTransfer: VisaTransferMethodConfig;
+  rules: AgencyPaymentRules;
+  updatedAt?: Timestamp | null;
+  updatedBy?: string;
+}
+
+export const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
+  payoneer: {
+    enabled: true,
+    label: 'Payoneer',
+    accountEmail: '',
+    accountHolderName: '',
+    receivingBankDetails: '',
+    paymentLinkUrl: '',
+    instructions: 'Send payment via Payoneer using the receiving email or Global Payment Service details above, then submit your Payoneer Transaction ID.',
+  },
+  bankTransfer: {
+    enabled: true,
+    label: 'Bank Transfer (Wire / Local)',
+    accountHolderName: '',
+    bankName: '',
+    accountNumberOrIban: '',
+    swiftBic: '',
+    routingOrBranchCode: '',
+    bankCountry: '',
+    bankAddress: '',
+    instructions: 'Include your Invoice Number in the transfer memo/reference and submit your wire reference once sent.',
+  },
+  visaTransfer: {
+    enabled: true,
+    label: 'Visa Card Transfer',
+    recipientName: '',
+    cardMaskOrTag: '',
+    issuingBankOrNetwork: 'Visa Direct / Card Transfer',
+    paymentLinkUrl: '',
+    instructions: 'Complete the Visa card transfer via the recipient tag or checkout link, then submit your approval reference code.',
+  },
+  rules: {
+    milestonePlan: '50% Upfront / 50% Delivery',
+    depositPercent: 50,
+    defaultDueDays: 7,
+    gracePeriodDays: 3,
+    lateFeePercent: 0,
+    minimumPaymentUsd: 50,
+    requireProofVerification: true,
+    autoCreateInvoiceOnOrder: true,
+    acceptedCurrencies: ['USD', 'EUR', 'GBP', 'BDT'],
+    policySummary:
+      'A 50% upfront deposit is required to start project execution, with the remaining 50% due upon milestone delivery. Invoices are due within 7 days of issue. All client payment proofs are verified by Finance/Admin before marking invoices Paid.',
+  },
+};
 
 export const isStaffRole = (role: UserRole): boolean => role !== 'Client';
 export const isOwnerOrAdminRole = (role: UserRole): boolean => role === 'Owner' || role === 'Admin';
@@ -632,6 +758,7 @@ export type AdminCmsTab =
   | 'services'
   | 'channels'
   | 'permissions'
+  | 'payments'
   | 'smtp'
   | 'backup';
 

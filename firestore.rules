@@ -337,6 +337,59 @@ service cloud.firestore {
         && data.updatedBy is string && data.updatedBy.size() <= 200;
     }
 
+    function isValidPaymentConfig(data) {
+      return data.keys().hasAll(['payoneer', 'bankTransfer', 'visaTransfer', 'rules', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['payoneer', 'bankTransfer', 'visaTransfer', 'rules', 'updatedAt', 'updatedBy'])
+        && data.payoneer is map
+        && data.payoneer.keys().hasAll(['enabled', 'label', 'accountEmail', 'accountHolderName', 'receivingBankDetails', 'paymentLinkUrl', 'instructions'])
+        && data.payoneer.keys().hasOnly(['enabled', 'label', 'accountEmail', 'accountHolderName', 'receivingBankDetails', 'paymentLinkUrl', 'instructions'])
+        && data.payoneer.enabled is bool
+        && data.payoneer.label is string && data.payoneer.label.size() <= 80
+        && data.payoneer.accountEmail is string && data.payoneer.accountEmail.size() <= 200
+        && data.payoneer.accountHolderName is string && data.payoneer.accountHolderName.size() <= 140
+        && data.payoneer.receivingBankDetails is string && data.payoneer.receivingBankDetails.size() <= 600
+        && data.payoneer.paymentLinkUrl is string && data.payoneer.paymentLinkUrl.size() <= 500
+        && data.payoneer.instructions is string && data.payoneer.instructions.size() <= 800
+        && data.bankTransfer is map
+        && data.bankTransfer.keys().hasAll(['enabled', 'label', 'accountHolderName', 'bankName', 'accountNumberOrIban', 'swiftBic', 'routingOrBranchCode', 'bankCountry', 'bankAddress', 'instructions'])
+        && data.bankTransfer.keys().hasOnly(['enabled', 'label', 'accountHolderName', 'bankName', 'accountNumberOrIban', 'swiftBic', 'routingOrBranchCode', 'bankCountry', 'bankAddress', 'instructions'])
+        && data.bankTransfer.enabled is bool
+        && data.bankTransfer.label is string && data.bankTransfer.label.size() <= 80
+        && data.bankTransfer.accountHolderName is string && data.bankTransfer.accountHolderName.size() <= 140
+        && data.bankTransfer.bankName is string && data.bankTransfer.bankName.size() <= 140
+        && data.bankTransfer.accountNumberOrIban is string && data.bankTransfer.accountNumberOrIban.size() <= 100
+        && data.bankTransfer.swiftBic is string && data.bankTransfer.swiftBic.size() <= 40
+        && data.bankTransfer.routingOrBranchCode is string && data.bankTransfer.routingOrBranchCode.size() <= 60
+        && data.bankTransfer.bankCountry is string && data.bankTransfer.bankCountry.size() <= 80
+        && data.bankTransfer.bankAddress is string && data.bankTransfer.bankAddress.size() <= 300
+        && data.bankTransfer.instructions is string && data.bankTransfer.instructions.size() <= 800
+        && data.visaTransfer is map
+        && data.visaTransfer.keys().hasAll(['enabled', 'label', 'recipientName', 'cardMaskOrTag', 'issuingBankOrNetwork', 'paymentLinkUrl', 'instructions'])
+        && data.visaTransfer.keys().hasOnly(['enabled', 'label', 'recipientName', 'cardMaskOrTag', 'issuingBankOrNetwork', 'paymentLinkUrl', 'instructions'])
+        && data.visaTransfer.enabled is bool
+        && data.visaTransfer.label is string && data.visaTransfer.label.size() <= 80
+        && data.visaTransfer.recipientName is string && data.visaTransfer.recipientName.size() <= 140
+        && data.visaTransfer.cardMaskOrTag is string && data.visaTransfer.cardMaskOrTag.size() <= 60
+        && data.visaTransfer.issuingBankOrNetwork is string && data.visaTransfer.issuingBankOrNetwork.size() <= 100
+        && data.visaTransfer.paymentLinkUrl is string && data.visaTransfer.paymentLinkUrl.size() <= 500
+        && data.visaTransfer.instructions is string && data.visaTransfer.instructions.size() <= 800
+        && data.rules is map
+        && data.rules.keys().hasAll(['milestonePlan', 'depositPercent', 'defaultDueDays', 'gracePeriodDays', 'lateFeePercent', 'minimumPaymentUsd', 'requireProofVerification', 'autoCreateInvoiceOnOrder', 'acceptedCurrencies', 'policySummary'])
+        && data.rules.keys().hasOnly(['milestonePlan', 'depositPercent', 'defaultDueDays', 'gracePeriodDays', 'lateFeePercent', 'minimumPaymentUsd', 'requireProofVerification', 'autoCreateInvoiceOnOrder', 'acceptedCurrencies', 'policySummary'])
+        && data.rules.milestonePlan in ['Full Upfront', '50% Upfront / 50% Delivery', '30% Upfront / 70% Delivery', 'Net Terms']
+        && data.rules.depositPercent is number && data.rules.depositPercent >= 0 && data.rules.depositPercent <= 100
+        && data.rules.defaultDueDays is number && data.rules.defaultDueDays >= 1 && data.rules.defaultDueDays <= 120
+        && data.rules.gracePeriodDays is number && data.rules.gracePeriodDays >= 0 && data.rules.gracePeriodDays <= 60
+        && data.rules.lateFeePercent is number && data.rules.lateFeePercent >= 0 && data.rules.lateFeePercent <= 50
+        && data.rules.minimumPaymentUsd is number && data.rules.minimumPaymentUsd >= 0
+        && data.rules.requireProofVerification is bool
+        && data.rules.autoCreateInvoiceOnOrder is bool
+        && isBoundedStrList(data.rules.acceptedCurrencies, 10)
+        && data.rules.policySummary is string && data.rules.policySummary.size() <= 1200
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() <= 200;
+    }
+
     function isValidCompany(data) {
       return data.keys().hasAll(['id', 'name', 'ownerUid', 'createdAt'])
         && data.keys().hasOnly(['id', 'name', 'website', 'industry', 'country', 'ownerUid', 'createdAt'])
@@ -551,15 +604,29 @@ service cloud.firestore {
 
     function isValidPayment(data) {
       return data.keys().hasAll(['id', 'invoiceId', 'clientId', 'amount', 'currency', 'method', 'paidAt', 'createdAt'])
-        && data.keys().hasOnly(['id', 'invoiceId', 'clientId', 'amount', 'currency', 'method', 'reference', 'paidAt', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'invoiceId', 'clientId', 'amount', 'currency', 'method', 'reference', 'paidAt',
+          'status', 'submittedByUid', 'submittedByName', 'payerEmail', 'proofNote', 'receiptUrl',
+          'verifiedByUid', 'verifiedByName', 'rejectionNote', 'updatedAt', 'createdAt'
+        ])
         && data.id is string && data.id.size() <= 128
         && data.invoiceId is string && data.invoiceId.size() <= 128
         && data.clientId is string && data.clientId.size() <= 128
         && data.amount is number && data.amount > 0
         && isValidCurrency(data.currency)
-        && data.method in ['Bank Transfer', 'PayPal', 'Stripe', 'Payoneer', 'bKash', 'Cash']
+        && data.method in ['Payoneer', 'Bank Transfer', 'Visa Card Transfer', 'PayPal', 'Stripe', 'bKash', 'Cash']
         && isOptStr(data, 'reference', 140)
         && data.paidAt is string && data.paidAt.size() <= 32
+        && (!('status' in data) || data.status in ['Pending Verification', 'Verified', 'Rejected'])
+        && isOptId(data, 'submittedByUid')
+        && isOptStr(data, 'submittedByName', 120)
+        && isOptStr(data, 'payerEmail', 200)
+        && isOptStr(data, 'proofNote', 600)
+        && isOptStr(data, 'receiptUrl', 1000)
+        && isOptId(data, 'verifiedByUid')
+        && isOptStr(data, 'verifiedByName', 120)
+        && isOptStr(data, 'rejectionNote', 500)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp)
         && data.createdAt is timestamp;
     }
 
@@ -876,13 +943,15 @@ service cloud.firestore {
         (settingKey == 'admin_cms' && isValidAdminCms(incoming())) ||
         (settingKey == 'email_templates' && isValidEmailTemplates(incoming())) ||
         (settingKey == 'notifications' && isValidNotificationSettings(incoming())) ||
-        (settingKey != 'admin_cms' && settingKey != 'email_templates' && settingKey != 'notifications' && isValidSettings(incoming()))
+        (settingKey == 'payment_config' && isValidPaymentConfig(incoming())) ||
+        (settingKey != 'admin_cms' && settingKey != 'email_templates' && settingKey != 'notifications' && settingKey != 'payment_config' && isValidSettings(incoming()))
       );
       allow update: if isValidId(settingKey) && isOwnerOrAdmin() && (
         (settingKey == 'admin_cms' && isValidAdminCms(incoming())) ||
         (settingKey == 'email_templates' && isValidEmailTemplates(incoming())) ||
         (settingKey == 'notifications' && isValidNotificationSettings(incoming())) ||
-        (settingKey != 'admin_cms' && settingKey != 'email_templates' && settingKey != 'notifications' && isValidSettings(incoming()))
+        (settingKey == 'payment_config' && isValidPaymentConfig(incoming())) ||
+        (settingKey != 'admin_cms' && settingKey != 'email_templates' && settingKey != 'notifications' && settingKey != 'payment_config' && isValidSettings(incoming()))
       );
       allow delete: if isValidId(settingKey) && isOwnerOrAdmin();
     }
@@ -1068,9 +1137,11 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     match /crm_invoices/{invoiceId} {
       allow get: if isValidId(invoiceId) && (
-        isFinanceOrAdmin() || callerRole() == 'Manager' || (isClient() && existing().clientId in callerClientIds())
+        isFinanceOrAdmin() || callerRole() == 'Manager' ||
+        (isClient() && (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid)))
       );
-      allow list: if isFinanceOrAdmin() || callerRole() == 'Manager' || (isClient() && existing().clientId in callerClientIds());
+      allow list: if isFinanceOrAdmin() || callerRole() == 'Manager' ||
+        (isClient() && (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid)));
       allow create: if isValidId(invoiceId) && isFinanceOrAdmin() && isValidInvoice(incoming());
       allow update: if isValidId(invoiceId) && isFinanceOrAdmin() && isValidInvoice(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(invoiceId) && isFinanceOrAdmin();
@@ -1078,10 +1149,24 @@ service cloud.firestore {
 
     match /crm_payments/{paymentId} {
       allow get: if isValidId(paymentId) && (
-        isFinanceOrAdmin() || callerRole() == 'Manager' || (isClient() && existing().clientId in callerClientIds())
+        isFinanceOrAdmin() || callerRole() == 'Manager' ||
+        (isClient() && (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid)))
       );
-      allow list: if isFinanceOrAdmin() || callerRole() == 'Manager' || (isClient() && existing().clientId in callerClientIds());
-      allow create: if isValidId(paymentId) && isFinanceOrAdmin() && isValidPayment(incoming());
+      allow list: if isFinanceOrAdmin() || callerRole() == 'Manager' ||
+        (isClient() && (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid)));
+      allow create: if isValidId(paymentId) && isValidPayment(incoming()) && (
+        isFinanceOrAdmin() || (
+          isClient() &&
+          (incoming().clientId in callerClientIds() || incoming().clientId == ('cli_' + request.auth.uid)) &&
+          incoming().status == 'Pending Verification' &&
+          incoming().submittedByUid == request.auth.uid &&
+          !('verifiedByUid' in incoming()) &&
+          !('verifiedByName' in incoming()) &&
+          !('rejectionNote' in incoming()) &&
+          exists(/databases/$(database)/documents/crm_invoices/$(incoming().invoiceId)) &&
+          get(/databases/$(database)/documents/crm_invoices/$(incoming().invoiceId)).data.clientId == incoming().clientId
+        )
+      );
       allow update: if isValidId(paymentId) && isFinanceOrAdmin() && isValidPayment(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(paymentId) && isFinanceOrAdmin();
     }
@@ -1108,7 +1193,7 @@ service cloud.firestore {
           incoming().read == false &&
           incoming().actorUid == request.auth.uid &&
           incoming().recipientUid != request.auth.uid &&
-          incoming().category in ['chat', 'task', 'approval', 'file', 'project', 'order', 'team'] &&
+          incoming().category in ['chat', 'task', 'approval', 'file', 'project', 'order', 'team', 'finance'] &&
           exists(/databases/$(database)/documents/crm_staff_public/$(incoming().recipientUid))
         ) || (
           incoming().recipientUid == request.auth.uid &&

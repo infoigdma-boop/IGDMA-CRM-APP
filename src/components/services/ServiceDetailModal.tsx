@@ -9,10 +9,12 @@ import {
 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { getCategoryVisual } from '../../config/serviceMarketplace';
+import { getEnabledAgencyMethods } from '../../services/paymentConfigService';
 import type {
   CrmClient,
   CrmService,
   CrmServiceTemplate,
+  PaymentConfig,
   ServicePackageTier,
 } from '../../types/crm';
 
@@ -21,6 +23,7 @@ interface ServiceDetailModalProps {
   service: CrmService | null;
   template?: CrmServiceTemplate | null;
   clients: CrmClient[];
+  paymentConfig?: PaymentConfig;
   isStaff: boolean;
   canOrderProject: boolean;
   onClose: () => void;
@@ -47,6 +50,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
   service,
   template,
   clients,
+  paymentConfig,
   isStaff,
   canOrderProject,
   onClose,
@@ -325,6 +329,19 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
                     />
                     Auto-create {template.tasks.length} starter tasks from blueprint
                   </label>
+                )}
+                {paymentConfig && paymentConfig.rules.autoCreateInvoiceOnOrder && (
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 p-2.5 text-[11px] space-y-1 text-slate-600 dark:text-slate-300">
+                    <p className="font-semibold text-slate-900 dark:text-slate-100">
+                      Payment Terms: {paymentConfig.rules.milestonePlan}
+                    </p>
+                    <p>
+                      {paymentConfig.rules.depositPercent > 0
+                        ? `${paymentConfig.rules.depositPercent}% upfront ($${Math.round((displayPrice * paymentConfig.rules.depositPercent) / 100).toLocaleString()}) · `
+                        : ''}
+                      Net {paymentConfig.rules.defaultDueDays}d due · {getEnabledAgencyMethods(paymentConfig).join(', ')}
+                    </p>
+                  </div>
                 )}
                 <button
                   type="button"

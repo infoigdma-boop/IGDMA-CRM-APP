@@ -156,6 +156,20 @@
       },
       "required": ["branding", "announcement", "hero", "menuItems", "dashboard", "permissions", "updatedAt", "updatedBy"]
     },
+    "CrmPaymentConfig": {
+      "title": "CrmPaymentConfig",
+      "description": "Agency payment receiving methods (Payoneer, Bank Transfer, Visa Card Transfer) and payment rules stored at crm_settings/payment_config.",
+      "type": "object",
+      "properties": {
+        "payoneer": { "type": "object" },
+        "bankTransfer": { "type": "object" },
+        "visaTransfer": { "type": "object" },
+        "rules": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["payoneer", "bankTransfer", "visaTransfer", "rules", "updatedAt", "updatedBy"]
+    },
     "CrmCompany": {
       "title": "CrmCompany",
       "description": "Prospective or client company entity.",
@@ -390,7 +404,7 @@
     },
     "CrmPayment": {
       "title": "CrmPayment",
-      "description": "Payment recorded against an invoice.",
+      "description": "Payment or client-submitted proof recorded against an invoice.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -398,9 +412,19 @@
         "clientId": { "type": "string", "maxLength": 128 },
         "amount": { "type": "number" },
         "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "BDT", "AUD", "CAD"] },
-        "method": { "type": "string", "enum": ["Bank Transfer", "PayPal", "Stripe", "Payoneer", "bKash", "Cash"] },
+        "method": { "type": "string", "enum": ["Payoneer", "Bank Transfer", "Visa Card Transfer", "PayPal", "Stripe", "bKash", "Cash"] },
         "reference": { "type": "string", "maxLength": 140 },
         "paidAt": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Pending Verification", "Verified", "Rejected"] },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "submittedByName": { "type": "string", "maxLength": 120 },
+        "payerEmail": { "type": "string", "maxLength": 200 },
+        "proofNote": { "type": "string", "maxLength": 600 },
+        "receiptUrl": { "type": "string", "maxLength": 1000 },
+        "verifiedByUid": { "type": "string", "maxLength": 128 },
+        "verifiedByName": { "type": "string", "maxLength": 120 },
+        "rejectionNote": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "invoiceId", "clientId", "amount", "currency", "method", "paidAt", "createdAt"]

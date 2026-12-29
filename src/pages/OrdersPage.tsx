@@ -25,11 +25,13 @@ import {
   writeAuditLog,
 } from '../services/firestoreService';
 import { notifyActivity } from '../services/notificationService';
+import { getEnabledAgencyMethods, loadPaymentConfig } from '../services/paymentConfigService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
 import {
+  DEFAULT_PAYMENT_CONFIG,
   isFinanceOrAdminRole,
   isOwnerOrAdminRole,
   isStaffRole,
@@ -40,6 +42,7 @@ import {
   type CrmOrder,
   type CrmStaffPublic,
   type OrderStatus,
+  type PaymentConfig,
 } from '../types/crm';
 
 interface OrdersPageProps {
@@ -64,6 +67,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   const [orders, setOrders] = useState<CrmOrder[]>([]);
   const [clients, setClients] = useState<CrmClient[]>([]);
   const [staff, setStaff] = useState<CrmStaffPublic[]>([]);
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All');
 
@@ -83,6 +87,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     try {
       const jobs: Promise<unknown>[] = [
         listCollectionPage<CrmStaffPublic>('crm_staff_public', [], 50).then((r) => setStaff(r.items)),
+        loadPaymentConfig().then((cfg) => setPaymentConfig(cfg)),
       ];
 
       if (isStaffRole(profile.role)) {
@@ -375,7 +380,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       const invId = makeId('inv');
       const invoiceNumber = `INV-${order.orderNumber.replace('ORD-', '')}`;
       const issueDate = new Date().toISOString().slice(0, 10);
-      const dueDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+      const dueDays = Math.max(1, paymentConfig.rules.defaultDueDays || 7);
+      const dueDate = new Date(Date.now() + dueDays * 86400000).toISOString().slice(0, 10);
       const client = clientMap.get(order.clientId);
       const currency = client?.currency || 'USD';
       const desc = `${order.serviceName}${order.packageTier ? ` (${order.packageTier} tier)` : ''} — Order ${order.orderNumber}`;
@@ -843,6 +849,23 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                   </button>
                 )}
             </div>
+
+            {/* Active Payment Rules & Accepted Methods */}
+            {paymentConfig.rules.autoCreateInvoiceOnOrder && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3 text-xs space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    Payment Rule: {paymentConfig.rules.milestonePlan} ({paymentConfig.rules.depositPercent}% upfront)
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    Accepted: {getEnabledAgencyMethods(paymentConfig).join(' · ')}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                  {paymentConfig.rules.policySummary}
+                </p>
+              </div>
+            )}
 
             {/* Order Brief / Requirements */}
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2">

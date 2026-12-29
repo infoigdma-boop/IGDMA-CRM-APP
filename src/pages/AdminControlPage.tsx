@@ -5,6 +5,7 @@ import {
   Bell,
   Briefcase,
   Check,
+  CreditCard,
   Database,
   Download,
   ExternalLink,
@@ -32,6 +33,7 @@ import { useSiteConfig } from '../context/SiteConfigContext';
 import { useToast } from '../components/ui/Toast';
 import { Modal } from '../components/ui/Modal';
 import { SmtpSettingsPanel } from '../components/admin/SmtpSettingsPanel';
+import { PaymentSettingsPanel } from '../components/finance/PaymentSettingsPanel';
 import { AdminNotificationComposer } from '../components/notifications/AdminNotificationComposer';
 import { seedMissingStarterData } from '../config/seedData';
 import {
@@ -93,6 +95,7 @@ const SECTION_NAV: {
   { id: 'services', label: 'Services & Templates', shortLabel: 'Services', description: 'Agency catalog rates & task blueprints', icon: Briefcase },
   { id: 'channels', label: 'iChat Channels', shortLabel: 'Channels', description: 'Create, rename & clean up chat rooms', icon: Hash },
   { id: 'permissions', label: 'Roles & Permissions', shortLabel: 'Roles', description: 'Page visibility matrix per team role', icon: Shield },
+  { id: 'payments', label: 'Payments & Rules', shortLabel: 'Payments', description: 'Payoneer, Bank Transfer, Visa Card & billing rules', icon: CreditCard },
   { id: 'smtp', label: 'Email & SMTP', shortLabel: 'SMTP', description: 'Server mail connection & test sender', icon: Mail },
   { id: 'backup', label: 'Backup & Reset', shortLabel: 'Backup', description: 'Export JSON, restore & starter data', icon: Database },
 ];
@@ -2056,6 +2059,9 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
           {section === 'notifications' && (
             <AdminNotificationComposer onNavigate={onNavigate} />
           )}
+
+          {/* SECTION: Payments & Rules */}
+          {section === 'payments' && <PaymentSettingsPanel />}
 
           {/* SECTION 8: Email & SMTP */}
           {section === 'smtp' && <SmtpSettingsPanel />}

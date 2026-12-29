@@ -27,6 +27,7 @@ import {
 } from '../services/firestoreService';
 import { notifyActivity } from '../services/notificationService';
 import { submitApprovalRequest } from '../services/approvalService';
+import { loadPaymentConfig } from '../services/paymentConfigService';
 import { ServiceDetailModal } from '../components/services/ServiceDetailModal';
 import { ServiceEditorModal } from '../components/services/ServiceEditorModal';
 import { Modal } from '../components/ui/Modal';
@@ -37,6 +38,7 @@ import {
   type MarketplaceInspirationPack,
 } from '../config/serviceMarketplace';
 import {
+  DEFAULT_PAYMENT_CONFIG,
   isOwnerOrAdminRole,
   isSalesOrManagerRole,
   isStaffRole,
@@ -44,6 +46,7 @@ import {
   type CrmClient,
   type CrmService,
   type CrmServiceTemplate,
+  type PaymentConfig,
   type Priority,
   type ServicePackageTier,
   type ServiceTemplateTask,
@@ -82,6 +85,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
   const [services, setServices] = useState<CrmService[]>([]);
   const [templates, setTemplates] = useState<CrmServiceTemplate[]>([]);
   const [clients, setClients] = useState<CrmClient[]>([]);
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
   const [loading, setLoading] = useState(true);
 
   const [localSearch, setLocalSearch] = useState('');
@@ -108,6 +112,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
         listCollectionPage<CrmService>('crm_services', [], 100).then((res) =>
           setServices(res.items)
         ),
+        loadPaymentConfig().then((cfg) => setPaymentConfig(cfg)),
       ];
       if (isStaffRole(profile.role)) {
         jobs.push(
@@ -969,6 +974,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
         service={detailService}
         template={activeTemplate}
         clients={clients}
+        paymentConfig={paymentConfig}
         isStaff={isStaff}
         canOrderProject={canOrderProject}
         onClose={() => setDetailService(null)}
