@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   FolderOpen,
   LayoutDashboard,
+  LogOut,
   Megaphone,
   MessageSquare,
   Receipt,
@@ -201,7 +202,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   onSearchChange,
   children,
 }) => {
-  const { profile } = useAuth();
+  const { profile, signOut } = useAuth();
   const { config, getMenuItemsForRole, getMobileTabsForRole } = useSiteConfig();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -396,11 +397,21 @@ export const AppShell: React.FC<AppShellProps> = ({
           })}
         </nav>
 
-        {!collapsed && config.branding.footerNote && (
-          <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800">
-            <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
-              {config.branding.footerNote}
-            </p>
+        {!collapsed && (
+          <div className="px-3 py-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            {config.branding.footerNote && (
+              <p className="px-1 text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                {config.branding.footerNote}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="w-full flex items-center gap-2.5 h-9 px-2.5 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span>Sign Out</span>
+            </button>
           </div>
         )}
       </aside>
@@ -482,13 +493,21 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </div>
               ))}
             </nav>
-            {config.branding.footerNote && (
-              <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800">
+            <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              {config.branding.footerNote && (
                 <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
                   {config.branding.footerNote}
                 </p>
-              </div>
-            )}
+              )}
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="w-full flex items-center gap-2.5 min-h-[44px] px-3 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                <span>Sign Out</span>
+              </button>
+            </div>
           </aside>
         </div>
       )}
