@@ -28,24 +28,16 @@ const IDLE_THRESHOLD_SECONDS = 600; // 10 minutes
 const DEFAULT_SHOTS_MIN = 6;
 const DEFAULT_SHOTS_MAX = 9;
 const MIN_SHOT_GAP_MS = 4 * 60 * 1000; // 4 minutes minimum gap so captures don't bunch up
-const DRIVE_TOKEN_KEY = 'itracker_drive_token';
-const DRIVE_EXPIRY_KEY = 'itracker_drive_expiry_ms';
 
 const $ = (id) => document.getElementById(id);
 
 let appConfig = null;
-let appVersion = '1.0.4';
+let appVersion = '1.0.5';
 let auth = null;
 let db = null;
 let pendingUpdateManifest = null;
 let updaterStatus = null;
 let bootCompleted = false;
-
-// Google Drive state (stored on each team member's own free 15 GB Drive — drive.file scope only)
-let driveAccessToken = '';
-let driveTokenExpiryMs = 0;
-let driveFolderCache = {};
-let clientEmailCache = {};
 
 let currentUser = null;
 let currentProfile = null;
@@ -153,6 +145,22 @@ function toggleTheme() {
   localStorage.setItem('igdma_tracker_theme', next);
 }
 
+function updateCloudStatusUI(queuedCount = 0) {
+  const titleEl = $('cloud-status-label');
+  const subEl = $('cloud-status-sub');
+  const btn = $('cloud-sync-btn');
+  if (!titleEl || !subEl || !btn) return;
+  titleEl.textContent = 'Private CRM Cloud · Ready';
+  titleEl.classList.add('connected');
+  if (queuedCount > 0) {
+    subEl.textContent = `${queuedCount} screenshot${queuedCount === 1 ? '' : 's'} queued offline · Will auto-sync`;
+    btn.classList.remove('hidden');
+  } else {
+    subEl.textContent = 'Encrypted role-based storage · No Drive setup needed';
+    btn.classList.add('hidden');
+  }
+}
+
 async function refreshOfflineBadge() {
   try {
     const items = await window.igdmaTracker.queueList();
@@ -163,224 +171,77 @@ async function refreshOfflineBadge() {
     } else {
       badge.classList.add('hidden');
     }
+    updateCloudStatusUI(items.length);
   } catch {
     // Ignore queue read error
   }
 }
 
-function loadStoredDriveToken() {
-  try {
-    const tok = localStorage.getItem(DRIVE_TOKEN_KEY) || '';
-    const exp = Number(localStorage.getItem(DRIVE_EXPIRY_KEY) || 0);
-    if (tok && exp > Date.now() + 30000) {
-      driveAccessToken = tok;
-      driveTokenExpiryMs = exp;
-    } else {
-      driveAccessToken = '';
-      driveTokenExpiryMs = 0;
-    }
-  } catch {
-    driveAccessToken = '';
-    driveTokenExpiryMs = 0;
+async function saveScreenshotToCrmCloud({
+  shotId,
+  sessionId,
+  projectId,
+  clientId,
+  userUid,
+  userName,
+  memo,
+  activityPercent,
+  activeApp,
+  activeWindowTitle,
+  slotMinutes,
+  visibleToClient,
+  capturedAtIso,
+  fullBase64,
+  thumbBase64,
+}) {
+  if (!currentUser || !db) {
+    throw new Error('Workspace not signed in.');
   }
-}
-
-function saveDriveToken(token, expiresInSeconds) {
-  driveAccessToken = token || '';
-  driveTokenExpiryMs = token ? Date.now() + Math.max(60, Number(expiresInSeconds || 3500) - 60) * 1000 : 0;
-  try {
-    if (driveAccessToken) {
-      localStorage.setItem(DRIVE_TOKEN_KEY, driveAccessToken);
-      localStorage.setItem(DRIVE_EXPIRY_KEY, String(driveTokenExpiryMs));
-    } else {
-      localStorage.removeItem(DRIVE_TOKEN_KEY);
-      localStorage.removeItem(DRIVE_EXPIRY_KEY);
-    }
-  } catch {
-    // Ignore storage quota errors
+  if (!fullBase64 || fullBase64.length > 450000) {
+    throw new Error('Screenshot payload exceeds safe size limit.');
   }
-  updateDriveStatusUI();
-}
+  const ts = Timestamp.fromDate(capturedAtIso ? new Date(capturedAtIso) : new Date());
+  const thumbCandidate = thumbBase64 ? `data:image/jpeg;base64,${thumbBase64}` : '';
+  const safeImageUrl = thumbCandidate.length <= 59800 ? thumbCandidate : '';
 
-function hasValidDriveToken() {
-  return Boolean(driveAccessToken && driveTokenExpiryMs > Date.now() + 15000);
-}
-
-function updateDriveStatusUI() {
-  const titleEl = $('drive-status-label');
-  const subEl = $('drive-status-sub');
-  const btn = $('drive-connect-btn');
-  if (!titleEl || !subEl || !btn) return;
-  if (hasValidDriveToken()) {
-    const minsLeft = Math.max(1, Math.round((driveTokenExpiryMs - Date.now()) / 60000));
-    titleEl.textContent = 'Google Drive connected';
-    titleEl.classList.add('connected');
-    subEl.textContent = `Saves to your Drive (${minsLeft}m session left)`;
-    btn.textContent = 'Reconnect';
-  } else {
-    titleEl.textContent = 'Google Drive not connected';
-    titleEl.classList.remove('connected');
-    subEl.textContent = 'Connect to save screenshots on your free 15 GB Drive';
-    btn.textContent = 'Connect Drive';
-  }
-}
-
-async function getClientEmailForProject(clientId) {
-  if (!clientId || !db) return '';
-  if (clientEmailCache[clientId] !== undefined) return clientEmailCache[clientId];
-  try {
-    const snap = await getDoc(doc(db, 'crm_clients', clientId));
-    const email = snap.exists() ? String(snap.data()?.primaryEmail || '').trim().toLowerCase() : '';
-    clientEmailCache[clientId] = email;
-    return email;
-  } catch {
-    return '';
-  }
-}
-
-async function findOrCreateDriveFolder(folderName, parentId) {
-  const cleanName = String(folderName || 'iTracker Screenshots').replace(/['\\]/g, '').trim() || 'iTracker Screenshots';
-  const cacheKey = `${parentId || 'root'}::${cleanName}`;
-  if (driveFolderCache[cacheKey]) return driveFolderCache[cacheKey];
-
-  let q = `name='${cleanName}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
-  if (parentId) q += ` and '${parentId}' in parents`;
-
-  const searchRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=5`,
-    { headers: { Authorization: `Bearer ${driveAccessToken}` } }
-  );
-  if (searchRes.status === 401) {
-    saveDriveToken('', 0);
-    throw new Error('Google Drive session expired. Click Connect Drive to reconnect.');
-  }
-  if (!searchRes.ok) {
-    throw new Error(`Drive folder lookup failed (HTTP ${searchRes.status})`);
-  }
-  const searchJson = await searchRes.json();
-  if (Array.isArray(searchJson.files) && searchJson.files.length > 0) {
-    driveFolderCache[cacheKey] = searchJson.files[0].id;
-    return searchJson.files[0].id;
-  }
-
-  const createBody = {
-    name: cleanName,
-    mimeType: 'application/vnd.google-apps.folder',
-    ...(parentId ? { parents: [parentId] } : {}),
-  };
-  const createRes = await fetch('https://www.googleapis.com/drive/v3/files?fields=id', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${driveAccessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(createBody),
-  });
-  if (!createRes.ok) {
-    throw new Error(`Drive folder creation failed (HTTP ${createRes.status})`);
-  }
-  const created = await createRes.json();
-  driveFolderCache[cacheKey] = created.id;
-  return created.id;
-}
-
-function base64ToBlob(base64, mimeType) {
-  const byteChars = atob(base64);
-  const bytes = new Uint8Array(byteChars.length);
-  for (let i = 0; i < byteChars.length; i++) {
-    bytes[i] = byteChars.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: mimeType });
-}
-
-async function grantDrivePermission(fileId, body) {
-  await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?sendNotificationEmail=false`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${driveAccessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  }).catch(() => {});
-}
-
-async function uploadScreenshotToDrive({ base64, shotId, projectName, clientId }) {
-  if (!hasValidDriveToken()) {
-    throw new Error('Google Drive not connected. Click Connect Drive to sync.');
-  }
-
-  const rootName = appConfig.driveFolderName || 'iTracker Screenshots';
-  const rootFolderId = await findOrCreateDriveFolder(rootName, null);
-  const projectFolderId = await findOrCreateDriveFolder(projectName || 'General', rootFolderId);
-
-  const metadata = {
-    name: `${shotId}.jpg`,
-    parents: [projectFolderId],
+  // 1. Write crisp private full-resolution JPEG into role-protected crm_screenshot_images
+  await setDoc(doc(db, 'crm_screenshot_images', shotId), {
+    id: shotId,
+    screenshotId: shotId,
+    projectId,
+    clientId,
+    userUid,
+    visibleToClient: Boolean(visibleToClient),
     mimeType: 'image/jpeg',
-  };
-
-  const form = new FormData();
-  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-  form.append('file', base64ToBlob(base64, 'image/jpeg'), `${shotId}.jpg`);
-
-  const uploadRes = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${driveAccessToken}` },
-    body: form,
+    imageBase64: fullBase64,
+    createdAt: ts,
   });
 
-  if (uploadRes.status === 401) {
-    saveDriveToken('', 0);
-    throw new Error('Google Drive session expired. Click Connect Drive to reconnect.');
-  }
-  if (!uploadRes.ok) {
-    throw new Error(`Drive upload failed (HTTP ${uploadRes.status})`);
-  }
-
-  const uploaded = await uploadRes.json();
-  const fileId = uploaded.id;
-  if (!fileId) throw new Error('Drive upload did not return a file ID.');
-
-  // Share screenshot so Admin & Client can view it inside CRM Work Diary
-  if (appConfig.driveShareMode === 'restricted') {
-    const ownerEmail = String(appConfig.bootstrapOwnerEmail || 'info.igdma@gmail.com').trim().toLowerCase();
-    if (ownerEmail) {
-      await grantDrivePermission(fileId, { type: 'user', role: 'reader', emailAddress: ownerEmail });
-    }
-    const clientEmail = await getClientEmailForProject(clientId);
-    if (clientEmail && clientEmail !== ownerEmail) {
-      await grantDrivePermission(fileId, { type: 'user', role: 'reader', emailAddress: clientEmail });
-    }
-  } else {
-    // Default: unlisted view-only link so CRM thumbnails render cleanly across browsers
-    await grantDrivePermission(fileId, { type: 'anyone', role: 'reader' });
-  }
-
-  return {
-    storagePath: `gdrive:${fileId}`,
-    imageUrl: `https://drive.google.com/thumbnail?id=${fileId}&sz=w1280`,
-  };
-}
-
-async function connectGoogleDriveOnly() {
-  const btn = $('drive-connect-btn');
-  btn.disabled = true;
-  btn.textContent = 'Connecting...';
-  try {
-    const res = await window.igdmaTracker.googleLoopback({ driveOnly: true });
-    saveDriveToken(res.accessToken, res.expiresIn);
-    showToast('Google Drive connected! Syncing any queued screenshots...');
-    await flushOfflineQueue();
-  } catch (err) {
-    showToast(`Google Drive connection failed: ${err.message}`);
-  } finally {
-    btn.disabled = false;
-    updateDriveStatusUI();
-  }
+  // 2. Write lightweight Work Diary metadata + compact thumbnail into crm_screenshots
+  await setDoc(doc(db, 'crm_screenshots', shotId), {
+    id: shotId,
+    sessionId,
+    projectId,
+    clientId,
+    userUid,
+    userName: String(userName || 'Team Member').slice(0, 120),
+    storagePath: `firestore:${shotId}`,
+    imageUrl: safeImageUrl,
+    memo: String(memo || '').slice(0, 500),
+    activityPercent: Math.max(0, Math.min(100, Number(activityPercent) || 0)),
+    activeApp: String(activeApp || 'Desktop').slice(0, 160),
+    activeWindowTitle: String(activeWindowTitle || '').slice(0, 300),
+    slotMinutes: Math.max(0, Math.min(60, Number(slotMinutes) || 8)),
+    visibleToClient: Boolean(visibleToClient),
+    flagged: false,
+    deleted: false,
+    capturedAt: ts,
+    createdAt: ts,
+  });
 }
 
 async function flushOfflineQueue() {
-  if (!currentUser || !db || !hasValidDriveToken()) return;
+  if (!currentUser || !db) return;
   let items = [];
   try {
     items = await window.igdmaTracker.queueList();
@@ -394,53 +255,41 @@ async function flushOfflineQueue() {
   let uploaded = 0;
   for (const item of items) {
     try {
-      const base64 = await window.igdmaTracker.queueReadImage(item.id);
-      if (!base64) {
+      const fullBase64 = await window.igdmaTracker.queueReadImage(item.id);
+      if (!fullBase64) {
         await window.igdmaTracker.queueRemove(item.id);
         continue;
       }
-      const projName = projects.find((p) => p.id === item.projectId)?.name || item.projectName || 'General';
-      const { storagePath, imageUrl } = await uploadScreenshotToDrive({
-        base64,
+      const thumbBase64 = (await window.igdmaTracker.queueReadThumb(item.id)) || '';
+
+      await saveScreenshotToCrmCloud({
         shotId: item.id,
-        projectName: projName,
-        clientId: item.clientId,
-      });
-
-      const capturedDate = item.capturedAtIso ? new Date(item.capturedAtIso) : new Date();
-      const ts = Timestamp.fromDate(capturedDate);
-
-      await setDoc(doc(db, 'crm_screenshots', item.id), {
-        id: item.id,
         sessionId: item.sessionId,
         projectId: item.projectId,
         clientId: item.clientId,
         userUid: item.userUid,
-        userName: String(item.userName || 'Team Member').slice(0, 120),
-        storagePath,
-        imageUrl: imageUrl.slice(0, 1200),
-        memo: String(item.memo || '').slice(0, 500),
-        activityPercent: Math.max(0, Math.min(100, Number(item.activityPercent) || 0)),
-        activeApp: String(item.activeApp || 'Desktop').slice(0, 160),
-        activeWindowTitle: String(item.activeWindowTitle || '').slice(0, 300),
-        slotMinutes: Math.max(0, Math.min(60, Number(item.slotMinutes) || 8)),
+        userName: item.userName,
+        memo: item.memo,
+        activityPercent: item.activityPercent,
+        activeApp: item.activeApp,
+        activeWindowTitle: item.activeWindowTitle,
+        slotMinutes: item.slotMinutes,
         visibleToClient: item.visibleToClient !== false,
-        flagged: false,
-        deleted: false,
-        capturedAt: ts,
-        createdAt: ts,
+        capturedAtIso: item.capturedAtIso,
+        fullBase64,
+        thumbBase64,
       });
 
       await window.igdmaTracker.queueRemove(item.id);
       uploaded += 1;
     } catch {
-      // Stop on first failure (offline or expired Drive token)
+      // Stop on first failure (offline or transient Firestore error)
       break;
     }
   }
   await refreshOfflineBadge();
   if (uploaded > 0) {
-    showToast(`Synced ${uploaded} queued screenshot${uploaded > 1 ? 's' : ''} to Google Drive.`);
+    showToast(`Synced ${uploaded} queued screenshot${uploaded > 1 ? 's' : ''} to Private CRM Cloud.`);
   }
 }
 
@@ -738,12 +587,14 @@ async function takeAndUploadScreenshot() {
     const activityPercent = await window.igdmaTracker.getActivityAndReset();
     const memo = $('memo-input').value.trim() || activeSession.memo || '';
     const shotId = makeId('shot');
-    const path = `tracker/${activeSession.clientId}/${activeSession.projectId}/${currentUser.uid}/${shotId}.jpg`;
     const visibleToClient = project?.screenshotsVisibleToClient !== false;
+    const userName = String(
+      currentProfile?.displayName || currentUser.displayName || currentUser.email || 'Team Member'
+    ).slice(0, 120);
 
     // Show immediate preview to the team member for transparency
     const previewImg = $('last-capture-img');
-    previewImg.src = `data:image/jpeg;base64,${capture.base64}`;
+    previewImg.src = `data:image/jpeg;base64,${capture.thumbBase64 || capture.base64}`;
     $('last-capture-app').textContent = capture.activeWindowTitle
       ? `${capture.activeApp} — ${capture.activeWindowTitle}`
       : capture.activeApp || 'Desktop';
@@ -760,37 +611,28 @@ async function takeAndUploadScreenshot() {
     $('activity-readout').textContent = `${Math.round(activeSession.activitySum / activeSession.screenshotCount)}%`;
 
     try {
-      const { storagePath, imageUrl } = await uploadScreenshotToDrive({
-        base64: capture.base64,
+      await saveScreenshotToCrmCloud({
         shotId,
-        projectName: project?.name || 'General',
-        clientId: activeSession.clientId,
-      });
-      const ts = Timestamp.fromDate(new Date(capture.capturedAtIso));
-
-      await setDoc(doc(db, 'crm_screenshots', shotId), {
-        id: shotId,
         sessionId: activeSession.id,
         projectId: activeSession.projectId,
         clientId: activeSession.clientId,
         userUid: currentUser.uid,
-        userName: String(currentProfile?.displayName || currentUser.displayName || currentUser.email || 'Team Member').slice(0, 120),
-        storagePath,
-        imageUrl: imageUrl.slice(0, 1200),
-        memo: memo.slice(0, 500),
+        userName,
+        memo,
         activityPercent,
-        activeApp: String(capture.activeApp || 'Desktop').slice(0, 160),
-        activeWindowTitle: String(capture.activeWindowTitle || '').slice(0, 300),
+        activeApp: capture.activeApp,
+        activeWindowTitle: capture.activeWindowTitle,
         slotMinutes,
         visibleToClient,
-        flagged: false,
-        deleted: false,
-        capturedAt: ts,
-        createdAt: ts,
+        capturedAtIso: capture.capturedAtIso,
+        fullBase64: capture.base64,
+        thumbBase64: capture.thumbBase64 || '',
       });
-      showToast(`Saved to Google Drive · ${activityPercent}% activity`);
+      showToast(`Saved privately to CRM Cloud · ${activityPercent}% activity`);
+      // Also flush any earlier offline captures while online
+      flushOfflineQueue().catch(() => {});
     } catch (uploadErr) {
-      console.warn('Drive upload failed, queuing offline:', uploadErr);
+      console.warn('Cloud upload failed, queuing offline:', uploadErr);
       await window.igdmaTracker.queueSave({
         id: shotId,
         sessionId: activeSession.id,
@@ -798,8 +640,8 @@ async function takeAndUploadScreenshot() {
         projectName: project?.name || 'General',
         clientId: activeSession.clientId,
         userUid: currentUser.uid,
-        userName: String(currentProfile?.displayName || currentUser.displayName || currentUser.email || 'Team Member').slice(0, 120),
-        storagePath: `gdrive:pending_${shotId}`,
+        userName,
+        storagePath: `firestore:${shotId}`,
         memo: memo.slice(0, 500),
         activityPercent,
         activeApp: String(capture.activeApp || 'Desktop').slice(0, 160),
@@ -808,13 +650,10 @@ async function takeAndUploadScreenshot() {
         visibleToClient,
         capturedAtIso: capture.capturedAtIso,
         base64: capture.base64,
+        thumbBase64: capture.thumbBase64 || '',
       });
       await refreshOfflineBadge();
-      showToast(
-        hasValidDriveToken()
-          ? 'Saved offline — will sync to Drive automatically.'
-          : 'Drive not connected — saved offline until you click Connect Drive.'
-      );
+      showToast('Offline — screenshot queued safely and will auto-sync.');
     }
 
     await persistSession('Active');
@@ -1095,7 +934,15 @@ function wireEvents() {
     }
   });
 
-  $('drive-connect-btn').addEventListener('click', connectGoogleDriveOnly);
+  $('cloud-sync-btn')?.addEventListener('click', async () => {
+    const btn = $('cloud-sync-btn');
+    if (btn) btn.disabled = true;
+    try {
+      await flushOfflineQueue();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
 
   $('resend-verify-btn').addEventListener('click', async () => {
     if (!currentUser) return;
@@ -1315,7 +1162,7 @@ async function boot() {
   applySavedTheme();
   const info = await window.igdmaTracker.getAppInfo();
   appConfig = info.firebaseConfig;
-  appVersion = info.version || '1.0.4';
+  appVersion = info.version || '1.0.5';
   $('version-label').textContent = `v${appVersion} · Portable`;
 
   updaterStatus = await window.igdmaTracker.updaterGetStatus().catch(() => null);
@@ -1332,8 +1179,7 @@ async function boot() {
 
   auth = getAuth(fbApp);
   db = getFirestore(fbApp, appConfig.firestoreDatabaseId);
-  loadStoredDriveToken();
-  updateDriveStatusUI();
+  updateCloudStatusUI(0);
 
   wireEvents();
   onAuthStateChanged(auth, (user) => {

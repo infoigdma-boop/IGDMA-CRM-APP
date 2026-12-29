@@ -374,11 +374,21 @@ async function capturePrimaryScreen() {
   if (img.isEmpty()) {
     throw new Error('Captured screenshot is empty. Check screen recording permissions.');
   }
-  // Compress to JPEG (70% quality keeps 1280x720 shots ~80-220 KB, well under the 2 MB Storage rule)
-  const jpegBuf = img.toJPEG(70);
+  // Compress a crisp 1024px viewer JPEG (<310 KB) + a compact 480px card thumbnail (<42 KB) for private CRM Cloud storage
+  const resizedFull = img.resize({ width: 1024 });
+  let jpegBuf = resizedFull.toJPEG(62);
+  if (jpegBuf.length > 310000) {
+    jpegBuf = resizedFull.toJPEG(45);
+  }
+  const resizedThumb = img.resize({ width: 480 });
+  let thumbBuf = resizedThumb.toJPEG(50);
+  if (thumbBuf.length > 42000) {
+    thumbBuf = resizedThumb.toJPEG(35);
+  }
   const windowInfo = await readActiveWindow();
   return {
     base64: jpegBuf.toString('base64'),
+    thumbBase64: thumbBuf.toString('base64'),
     mimeType: 'image/jpeg',
     byteLength: jpegBuf.length,
     capturedAtIso: new Date().toISOString(),
@@ -498,10 +508,13 @@ ipcMain.handle('queue:save', (_event, item) => {
   const dir = getQueueDir();
   const safeId = String(item.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
   if (!safeId) throw new Error('Invalid queue item id');
-  const { base64, ...meta } = item;
+  const { base64, thumbBase64, ...meta } = item;
   fs.writeFileSync(path.join(dir, `${safeId}.json`), JSON.stringify(meta), 'utf8');
   if (base64) {
     fs.writeFileSync(path.join(dir, `${safeId}.jpg`), Buffer.from(base64, 'base64'));
+  }
+  if (thumbBase64) {
+    fs.writeFileSync(path.join(dir, `${safeId}.thumb.jpg`), Buffer.from(thumbBase64, 'base64'));
   }
   return true;
 });
@@ -526,7 +539,36 @@ ipcMain.handle('queue:readImage', (_event, id) => {
   const safeId = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
   const imgPath = path.join(getQueueDir(), `${safeId}.jpg`);
   if (!fs.existsSync(imgPath)) return null;
-  return fs.readFileSync(imgPath).toString('base64');
+  const rawBuf = fs.readFileSync(imgPath);
+  if (rawBuf.length <= 320000) return rawBuf.toString('base64');
+  try {
+    const resized = nativeImage.createFromBuffer(rawBuf).resize({ width: 1024 });
+    let compressed = resized.toJPEG(55);
+    if (compressed.length > 310000) compressed = resized.toJPEG(40);
+    return compressed.toString('base64');
+  } catch {
+    return rawBuf.toString('base64');
+  }
+});
+
+ipcMain.handle('queue:readThumb', (_event, id) => {
+  const safeId = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const dir = getQueueDir();
+  const thumbPath = path.join(dir, `${safeId}.thumb.jpg`);
+  if (fs.existsSync(thumbPath)) {
+    const buf = fs.readFileSync(thumbPath);
+    if (buf.length <= 42000) return buf.toString('base64');
+  }
+  const imgPath = path.join(dir, `${safeId}.jpg`);
+  if (!fs.existsSync(imgPath)) return null;
+  try {
+    const resized = nativeImage.createFromBuffer(fs.readFileSync(imgPath)).resize({ width: 480 });
+    let thumbBuf = resized.toJPEG(50);
+    if (thumbBuf.length > 42000) thumbBuf = resized.toJPEG(35);
+    return thumbBuf.toString('base64');
+  } catch {
+    return null;
+  }
 });
 
 ipcMain.handle('queue:remove', (_event, id) => {
@@ -534,8 +576,10 @@ ipcMain.handle('queue:remove', (_event, id) => {
   const dir = getQueueDir();
   const jsonPath = path.join(dir, `${safeId}.json`);
   const imgPath = path.join(dir, `${safeId}.jpg`);
+  const thumbPath = path.join(dir, `${safeId}.thumb.jpg`);
   if (fs.existsSync(jsonPath)) fs.unlinkSync(jsonPath);
   if (fs.existsSync(imgPath)) fs.unlinkSync(imgPath);
+  if (fs.existsSync(thumbPath)) fs.unlinkSync(thumbPath);
   return true;
 });
 

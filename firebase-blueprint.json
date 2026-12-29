@@ -669,7 +669,7 @@
     },
     "CrmScreenshot": {
       "title": "CrmScreenshot",
-      "description": "Metadata for an auto-captured desktop Work Diary screenshot stored in Firebase Storage.",
+      "description": "Metadata and compact thumbnail for a Work Diary screenshot stored in private CRM Cloud or legacy Drive.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -679,7 +679,7 @@
         "userUid": { "type": "string", "maxLength": 128 },
         "userName": { "type": "string", "maxLength": 120 },
         "storagePath": { "type": "string", "maxLength": 500 },
-        "imageUrl": { "type": "string", "maxLength": 1200 },
+        "imageUrl": { "type": "string", "maxLength": 60000 },
         "memo": { "type": "string", "maxLength": 500 },
         "activityPercent": { "type": "number" },
         "activeApp": { "type": "string", "maxLength": 160 },
@@ -693,6 +693,23 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "sessionId", "projectId", "clientId", "userUid", "userName", "storagePath", "imageUrl", "memo", "activityPercent", "activeApp", "activeWindowTitle", "slotMinutes", "visibleToClient", "flagged", "deleted", "capturedAt", "createdAt"]
+    },
+    "CrmScreenshotImage": {
+      "title": "CrmScreenshotImage",
+      "description": "High-resolution private JPEG payload for a Work Diary screenshot, separated from list metadata for fast queries and strict RBAC access.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "screenshotId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "visibleToClient": { "type": "boolean" },
+        "mimeType": { "type": "string", "enum": ["image/jpeg"] },
+        "imageBase64": { "type": "string", "maxLength": 450000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "screenshotId", "projectId", "clientId", "userUid", "visibleToClient", "mimeType", "imageBase64", "createdAt"]
     }
   },
   "firestore": {
@@ -727,7 +744,8 @@
     "/crm_approvals/{approvalId}": { "schema": { "$ref": "#/entities/CrmApprovalRequest" }, "description": "Owner & Admin approval requests for client projects and major changes." },
     "/crm_role_requests/{requestId}": { "schema": { "$ref": "#/entities/CrmRoleRequest" }, "description": "Team role access requests submitted from desktop tracker or web app." },
     "/crm_time_sessions/{sessionId}": { "schema": { "$ref": "#/entities/CrmTimeSession" }, "description": "Active and completed desktop time tracker sessions." },
-    "/crm_screenshots/{screenshotId}": { "schema": { "$ref": "#/entities/CrmScreenshot" }, "description": "Work Diary screenshot metadata pointing to Firebase Storage objects." },
+    "/crm_screenshots/{screenshotId}": { "schema": { "$ref": "#/entities/CrmScreenshot" }, "description": "Work Diary screenshot metadata and compact thumbnails." },
+    "/crm_screenshot_images/{screenshotId}": { "schema": { "$ref": "#/entities/CrmScreenshotImage" }, "description": "Private high-resolution JPEG data for Work Diary screenshots." },
     "/ichat_rooms/{roomId}": { "schema": { "$ref": "#/entities/IChatRoom" }, "description": "iChat rooms." },
     "/ichat_rooms/{roomId}/messages/{messageId}": { "schema": { "$ref": "#/entities/IChatMessage" }, "description": "iChat messages subcollection." }
   }

@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('igdmaTracker', {
   queueSave: (item) => ipcRenderer.invoke('queue:save', item),
   queueList: () => ipcRenderer.invoke('queue:list'),
   queueReadImage: (id) => ipcRenderer.invoke('queue:readImage', id),
+  queueReadThumb: (id) => ipcRenderer.invoke('queue:readThumb', id),
   queueRemove: (id) => ipcRenderer.invoke('queue:remove', id),
   updaterGetStatus: () => ipcRenderer.invoke('updater:getStatus'),
   updaterMarkHealthy: () => ipcRenderer.invoke('updater:markHealthy'),

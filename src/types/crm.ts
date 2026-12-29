@@ -470,6 +470,18 @@ export interface CrmScreenshot {
   createdAt: Timestamp | null;
 }
 
+export interface CrmScreenshotImage {
+  id: string;
+  screenshotId: string;
+  projectId: string;
+  clientId: string;
+  userUid: string;
+  visibleToClient: boolean;
+  mimeType: 'image/jpeg';
+  imageBase64: string;
+  createdAt: Timestamp | null;
+}
+
 export interface CrmApprovalRequest {
   id: string;
   type: ApprovalRequestType;

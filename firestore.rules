@@ -693,7 +693,7 @@ service cloud.firestore {
         && data.userUid is string && data.userUid.size() <= 128
         && data.userName is string && data.userName.size() <= 120
         && data.storagePath is string && data.storagePath.size() <= 500
-        && data.imageUrl is string && data.imageUrl.size() <= 1200
+        && data.imageUrl is string && data.imageUrl.size() <= 60000
         && data.memo is string && data.memo.size() <= 500
         && data.activityPercent is number && data.activityPercent >= 0 && data.activityPercent <= 100
         && data.activeApp is string && data.activeApp.size() <= 160
@@ -704,6 +704,26 @@ service cloud.firestore {
         && data.deleted is bool
         && isOptId(data, 'deletedByUid')
         && data.capturedAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidScreenshotImage(data) {
+      return data.keys().hasAll([
+          'id', 'screenshotId', 'projectId', 'clientId', 'userUid',
+          'visibleToClient', 'mimeType', 'imageBase64', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'screenshotId', 'projectId', 'clientId', 'userUid',
+          'visibleToClient', 'mimeType', 'imageBase64', 'createdAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.screenshotId is string && data.screenshotId.size() <= 128
+        && data.projectId is string && data.projectId.size() <= 128
+        && data.clientId is string && data.clientId.size() <= 128
+        && data.userUid is string && data.userUid.size() <= 128
+        && data.visibleToClient is bool
+        && data.mimeType in ['image/jpeg']
+        && data.imageBase64 is string && data.imageBase64.size() <= 450000
         && data.createdAt is timestamp;
     }
 
@@ -1453,6 +1473,39 @@ service cloud.firestore {
         && incoming().userUid == existing().userUid
         && incoming().createdAt == existing().createdAt
         && (isOwnerOrAdmin() || (isStaff() && existing().userUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['memo'])));
+      allow delete: if isValidId(screenshotId) && isOwnerOrAdmin();
+    }
+
+    match /crm_screenshot_images/{screenshotId} {
+      allow get: if isValidId(screenshotId) && isVerified() && (
+        isOwnerOrAdmin() ||
+        callerRole() == 'Manager' ||
+        (isStaff() && existing().userUid == request.auth.uid) ||
+        (
+          isClient() &&
+          existing().visibleToClient == true &&
+          (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid))
+        )
+      );
+      allow list: if isVerified() && (
+        isOwnerOrAdmin() ||
+        callerRole() == 'Manager' ||
+        (isStaff() && existing().userUid == request.auth.uid) ||
+        (
+          isClient() &&
+          existing().visibleToClient == true &&
+          (existing().clientId in callerClientIds() || existing().clientId == ('cli_' + request.auth.uid))
+        )
+      );
+      allow create: if isValidId(screenshotId) && isStaff() && isValidScreenshotImage(incoming())
+        && incoming().id == screenshotId
+        && incoming().screenshotId == screenshotId
+        && incoming().userUid == request.auth.uid;
+      allow update: if isValidId(screenshotId) && isOwnerOrAdmin() && isValidScreenshotImage(incoming())
+        && incoming().id == existing().id
+        && incoming().screenshotId == existing().screenshotId
+        && incoming().userUid == existing().userUid
+        && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(screenshotId) && isOwnerOrAdmin();
     }
 

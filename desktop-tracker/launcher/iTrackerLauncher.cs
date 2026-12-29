@@ -16,8 +16,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("iTracker Lightweight Launcher & Safe Updater")]
 [assembly: AssemblyCompany("IGDMA Agency")]
 [assembly: AssemblyProduct("iTracker")]
-[assembly: AssemblyVersion("1.0.4.0")]
-[assembly: AssemblyFileVersion("1.0.4.0")]
+[assembly: AssemblyVersion("1.0.5.0")]
+[assembly: AssemblyFileVersion("1.0.5.0")]
 
 namespace ITrackerLauncher
 {

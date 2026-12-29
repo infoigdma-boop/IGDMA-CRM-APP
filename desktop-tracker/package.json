@@ -1,7 +1,7 @@
 {
   "name": "itracker",
   "productName": "iTracker",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "iTracker — Lightweight portable Windows time tracker with safe updates and automatic crash rollback.",
   "main": "main.js",
   "author": "IGDMA Agency",

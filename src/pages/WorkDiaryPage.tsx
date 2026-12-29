@@ -22,6 +22,7 @@ import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import {
   deleteDocumentById,
+  getDocumentById,
   listCollectionPage,
   updateDocumentFields,
   where,
@@ -34,6 +35,7 @@ import {
   type CrmClient,
   type CrmProject,
   type CrmScreenshot,
+  type CrmScreenshotImage,
   type CrmStaffPublic,
   type CrmTimeSession,
 } from '../types/crm';
@@ -80,6 +82,8 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
   const [loading, setLoading] = useState(true);
 
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [fullResImages, setFullResImages] = useState<Record<string, string>>({});
+  const [loadingFullResId, setLoadingFullResId] = useState<string | null>(null);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [desktopPwd, setDesktopPwd] = useState('');
   const [desktopPwdConfirm, setDesktopPwdConfirm] = useState('');
@@ -346,6 +350,9 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
     if (!isAdmin || !profile) return;
     try {
       await deleteDocumentById('crm_screenshots', shot.id);
+      if (shot.storagePath?.startsWith('firestore:')) {
+        await deleteDocumentById('crm_screenshot_images', shot.id).catch(() => {});
+      }
       void writeAuditLog({
         action: 'DELETE_SCREENSHOT',
         entityType: 'crm_screenshots',
@@ -362,6 +369,34 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
 
   const activeLightboxShot =
     lightboxIdx !== null && filteredShots[lightboxIdx] ? filteredShots[lightboxIdx] : null;
+
+  useEffect(() => {
+    if (!activeLightboxShot) return;
+    if (!activeLightboxShot.storagePath?.startsWith('firestore:')) return;
+    const shotId = activeLightboxShot.id;
+    if (fullResImages[shotId]) return;
+
+    let cancelled = false;
+    setLoadingFullResId(shotId);
+    getDocumentById<CrmScreenshotImage>('crm_screenshot_images', shotId)
+      .then((imgDoc) => {
+        if (cancelled || !imgDoc?.imageBase64) return;
+        const dataUrl = `data:${imgDoc.mimeType || 'image/jpeg'};base64,${imgDoc.imageBase64}`;
+        setFullResImages((prev) => ({ ...prev, [shotId]: dataUrl }));
+      })
+      .catch(() => {
+        // Keep compact thumbnail in place if HD fetch fails
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingFullResId((cur) => (cur === shotId ? null : cur));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLightboxShot, fullResImages]);
 
   return (
     <div className="space-y-5">
@@ -588,12 +623,18 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
                         onClick={() => setLightboxIdx(globalIndex)}
                         className="relative aspect-video bg-slate-100 dark:bg-slate-950 overflow-hidden group text-left"
                       >
-                        <img
-                          src={shot.imageUrl}
-                          alt={shot.memo || `Screenshot by ${shot.userName}`}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
-                        />
+                        {shot.imageUrl ? (
+                          <img
+                            src={shot.imageUrl}
+                            alt={shot.memo || `Screenshot by ${shot.userName}`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-slate-400">
+                            <Camera className="w-8 h-8" />
+                          </div>
+                        )}
                         <div className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/75 to-transparent flex items-end justify-between px-2.5 pb-1.5 text-[11px] text-white font-mono tabular-nums">
                           <span>{timeStr}</span>
                           <span>{pct}% active</span>
@@ -700,11 +741,16 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
             </div>
             <div className="relative bg-black flex items-center justify-center max-h-[70vh]">
               <img
-                src={activeLightboxShot.imageUrl}
+                src={fullResImages[activeLightboxShot.id] || activeLightboxShot.imageUrl}
                 alt={activeLightboxShot.memo || 'Screenshot'}
                 referrerPolicy="no-referrer"
                 className="max-h-[70vh] w-auto object-contain"
               />
+              {loadingFullResId === activeLightboxShot.id && (
+                <span className="absolute top-3 right-3 px-2.5 py-1 rounded-md bg-black/75 text-white text-[11px] font-mono">
+                  Loading HD...
+                </span>
+              )}
               {filteredShots.length > 1 && (
                 <>
                   <button
@@ -878,21 +924,12 @@ npm run release:major   # major version & rebuild`}
           </div>
 
           <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 p-4 space-y-1.5 text-emerald-900 dark:text-emerald-200">
-            <p className="font-semibold">Before Team Launch (100% Free — No Card Needed)</p>
+            <p className="font-semibold">Zero Google Drive Setup Required (100% Free &amp; Private)</p>
             <p>
-              1. In Google Cloud Console, create a <strong>new free project</strong> (e.g.{' '}
-              <span className="font-mono">igdma-itracker</span>) — keep your Firebase database on{' '}
-              <span className="font-mono">striped-hybrid-1bcxw</span> untouched.
+              <strong>iTracker</strong> saves compressed Work Diary screenshots automatically to IGDMA&apos;s private Firebase CRM Cloud (free tier, no Google Drive login or OAuth test-user approvals needed).
             </p>
             <p>
-              2. Enable <strong>Google Drive API</strong>, set up the OAuth consent screen (External, add your team emails under{' '}
-              <strong>Test users</strong>), and create a <strong>Web application</strong> OAuth Client ID with redirect URI{' '}
-              <span className="font-mono">http://127.0.0.1:42813/callback</span>.
-            </p>
-            <p>
-              3. Paste that Client ID into <span className="font-mono">desktop-tracker/firebase-config.json</span> as{' '}
-              <span className="font-mono">driveOAuthClientId</span> before building the <span className="font-mono">.exe</span>.
-              Each team member then clicks <strong>Connect Drive</strong> inside <strong>iTracker</strong> once.
+              Strict role security ensures each screenshot can only be viewed by <strong>Owner/Admin</strong>, the <strong>assigned Manager</strong>, the uploading <strong>Team Member</strong>, and the linked <strong>Client</strong> (when client visibility is enabled).
             </p>
           </div>
         </div>
