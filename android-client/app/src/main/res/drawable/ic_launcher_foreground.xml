@@ -4,27 +4,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer subtle emblem card -->
-    <path
-        android:fillColor="#2563EB"
-        android:pathData="M34,28 L74,28 A10,10 0 0 1 84,38 L84,70 A10,10 0 0 1 74,80 L34,80 A10,10 0 0 1 24,70 L24,38 A10,10 0 0 1 34,28 Z" />
-    <!-- Crisp inner Deep Navy frame -->
+    <!-- Deep Navy Background Disc matching App theme -->
     <path
         android:fillColor="#0F172A"
-        android:pathData="M35,31 L73,31 A7,7 0 0 1 80,38 L80,70 A7,7 0 0 1 73,77 L35,77 A7,7 0 0 1 28,70 L28,38 A7,7 0 0 1 35,31 Z" />
-    <!-- Dot above 'i' in Electric Cobalt -->
+        android:pathData="M54,0 C83.82,0 108,24.18 108,54 C108,83.82 83.82,108 54,108 C24.18,108 0,83.82 0,54 C0,24.18 24.18,0 54,0 Z" />
+    <!-- Outer Glow Ring representing multi-color app ribbon -->
+    <path
+        android:fillColor="#2563EB"
+        android:fillAlpha="0.35"
+        android:pathData="M54,12 C79.4,12 100,32.6 100,58 C100,83.4 79.4,104 54,104 C28.6,104 8,83.4 8,58 C8,32.6 28.6,12 54,12 Z" />
+    <!-- Vibrant Ribbon Loop shape -->
     <path
         android:fillColor="#38BDF8"
-        android:pathData="M41.5,39 A3.2,3.2 0 1 1 41.49,39 Z" />
-    <!-- Stem of 'i' in Crisp White -->
+        android:pathData="M32,44 C32,32 42,24 56,24 C72,24 82,36 80,52 C78,66 64,72 54,72 C44,72 36,66 36,58 C36,52 42,48 48,50 C54,52 58,56 58,62 C58,66 54,70 48,70 C40,70 34,62 34,54 Z" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M38.5,47 L44.5,47 A1.5,1.5 0 0 1 46,48.5 L46,66.5 A1.5,1.5 0 0 1 44.5,68 L38.5,68 A1.5,1.5 0 0 1 37,66.5 L37,48.5 A1.5,1.5 0 0 1 38.5,47 Z" />
-    <!-- Geometric 'C' arc in Crisp White -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="5.8"
-        android:strokeLineCap="round"
-        android:pathData="M71,44.5 C68.2,41.6 64.5,40.5 60.5,40.5 C53.5,40.5 49,45.8 49,54 C49,62.2 53.5,67.5 60.5,67.5 C64.5,67.5 68.2,66.4 71,63.5" />
+        android:fillColor="#818CF8"
+        android:pathData="M76,64 C76,76 66,84 52,84 C36,84 26,72 28,56 C30,42 44,36 54,36 C64,36 72,42 72,50 C72,56 66,60 60,58 C54,56 50,52 50,46 C50,42 54,38 60,38 C68,38 74,46 76,54 Z" />
 </vector>
