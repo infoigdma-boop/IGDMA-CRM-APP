@@ -4,9 +4,8 @@
     android:height="108dp"
     android:viewportWidth="1024"
     android:viewportHeight="683">
-    <!-- Deep Navy Background Card -->
+    <!-- Pure White Background Card matching user request -->
     <path
-        android:fillColor="#0F172A"
+        android:fillColor="#FFFFFF"
         android:pathData="M0,0h1024v683h-1024z" />
-    <!-- Raster reference embedded or scaled vector representation of IGDMA logo -->
 </vector>
