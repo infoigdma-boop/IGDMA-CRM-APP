@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUpCircle, Download, X } from 'lucide-react';
 import { IS_CLIENT_APK } from '../../config/appMode';
-import { openSafeExternalUrl } from '../../utils/androidBridge';
+import { getNativeAppVersion, openSafeExternalUrl } from '../../utils/androidBridge';
 
 interface UpdateBannerProps {
   currentVersion?: string;
@@ -10,33 +10,104 @@ interface UpdateBannerProps {
 interface GithubReleaseInfo {
   tag_name: string;
   html_url: string;
+  draft?: boolean;
+  prerelease?: boolean;
   assets?: { name: string; browser_download_url: string }[];
 }
 
-export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion = '1.1.0' }) => {
-  const [updateAvailable, setUpdateAvailable] = useState<GithubReleaseInfo | null>(null);
+const DISMISSED_VERSION_KEY = 'iclient_dismissed_update_v';
+const CLIENT_TAG_PREFIX = 'client-apk-v';
+const DEFAULT_GITHUB_REPO = 'igdma/IGDMA-CRM-APP';
+
+function parseSemver(input: string): number[] | null {
+  const cleaned = input
+    .trim()
+    .replace(/^client-apk-v/i, '')
+    .replace(/^v/i, '')
+    .split('-')[0];
+  if (!/^\d+(\.\d+)*$/.test(cleaned)) return null;
+  return cleaned.split('.').map((part) => Number.parseInt(part, 10));
+}
+
+function compareSemver(a: string, b: string): number {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return 0;
+  const maxLen = Math.max(pa.length, pb.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
+function readDismissedVersion(): string | null {
+  try {
+    return localStorage.getItem(DISMISSED_VERSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeDismissedVersion(version: string): void {
+  try {
+    localStorage.setItem(DISMISSED_VERSION_KEY, version);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion = '1.1.2' }) => {
+  const [updateAvailable, setUpdateAvailable] = useState<{
+    release: GithubReleaseInfo;
+    version: string;
+  } | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
     if (!IS_CLIENT_APK) return;
     let active = true;
+    const repoSlug = (import.meta.env.VITE_GITHUB_REPO || DEFAULT_GITHUB_REPO).trim();
+    const installedVersion = getNativeAppVersion()?.versionName || currentVersion;
+
     const checkForUpdates = async () => {
       try {
-        const res = await fetch('https://api.github.com/repos/igdma/IGDMA-CRM-APP/releases/latest', {
+        const res = await fetch(`https://api.github.com/repos/${repoSlug}/releases?per_page=20`, {
           headers: { Accept: 'application/vnd.github+json' },
         });
         if (!res.ok) return;
-        const data = (await res.json()) as GithubReleaseInfo;
-        if (!active || !data || !data.tag_name) return;
-        const latestTag = data.tag_name.replace(/^v/, '').trim();
-        const curTag = currentVersion.replace(/^v/, '').trim();
-        if (latestTag && latestTag !== curTag) {
-          setUpdateAvailable(data);
+        const releases = (await res.json()) as GithubReleaseInfo[];
+        if (!active || !Array.isArray(releases)) return;
+
+        let bestRelease: GithubReleaseInfo | null = null;
+        let bestVersion = '';
+
+        for (const release of releases) {
+          if (!release || release.draft || release.prerelease || !release.tag_name) continue;
+          if (!release.tag_name.toLowerCase().startsWith(CLIENT_TAG_PREFIX)) continue;
+          const candidateVersion = release.tag_name.slice(CLIENT_TAG_PREFIX.length).trim();
+          if (!parseSemver(candidateVersion)) continue;
+          if (
+            !bestVersion ||
+            compareSemver(candidateVersion, bestVersion) > 0
+          ) {
+            bestVersion = candidateVersion;
+            bestRelease = release;
+          }
         }
+
+        if (!bestRelease || !bestVersion) return;
+        if (compareSemver(bestVersion, installedVersion) <= 0) return;
+        if (readDismissedVersion() === bestVersion) return;
+
+        setUpdateAvailable({ release: bestRelease, version: bestVersion });
       } catch {
-        // Non-blocking update check
+        // Non-blocking update check when offline or rate-limited
       }
     };
+
     void checkForUpdates();
     return () => {
       active = false;
@@ -45,37 +116,49 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion
 
   if (!updateAvailable || dismissed) return null;
 
-  const apkAsset = (updateAvailable.assets || []).find((a) => a.name.endsWith('.apk')) || {
-    name: 'iClient APK',
-    browser_download_url: updateAvailable.html_url,
+  const { release, version } = updateAvailable;
+  const apkAsset = (release.assets || []).find((a) => a.name.toLowerCase().endsWith('.apk')) || {
+    name: `iClient-v${version}.apk`,
+    browser_download_url: release.html_url,
+  };
+
+  const handleDismiss = () => {
+    writeDismissedVersion(version);
+    setDismissed(true);
+  };
+
+  const handleDownload = () => {
+    writeDismissedVersion(version);
+    setDismissed(true);
+    openSafeExternalUrl(apkAsset.browser_download_url);
   };
 
   return (
     <aside
       aria-label="App Update Available"
-      className="bg-blue-600 text-white px-4 py-2.5 flex items-center justify-between gap-3 text-xs font-medium shadow-sm z-50 shrink-0 safe-top"
+      className="bg-slate-900 text-white px-4 py-2 border-b border-slate-800 flex items-center justify-between gap-3 text-xs font-medium z-50 shrink-0 safe-top"
     >
       <div className="flex items-center gap-2.5 min-w-0">
-        <ArrowUpCircle className="w-4 h-4 shrink-0 animate-pulse" />
+        <ArrowUpCircle className="w-4 h-4 text-blue-400 shrink-0" />
         <p className="truncate">
-          <strong className="font-semibold">New version {updateAvailable.tag_name} available!</strong> Update your iClient APK for the latest features.
+          <span className="font-semibold">Update v{version}</span> is ready for iClient.
         </p>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
-          onClick={() => openSafeExternalUrl(apkAsset.browser_download_url)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-blue-700 hover:bg-blue-50 text-xs font-bold transition-colors shadow-2xs"
+          onClick={handleDownload}
+          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-blue-600 text-white hover:bg-blue-500 text-xs font-semibold transition-colors"
         >
           <Download className="w-3.5 h-3.5" />
-          Download Update
+          Update
         </button>
         <button
           type="button"
-          onClick={() => setDismissed(true)}
+          onClick={handleDismiss}
           aria-label="Dismiss update notification"
-          className="w-7 h-7 rounded-lg flex items-center justify-center text-white/80 hover:text-white hover:bg-blue-700 transition-colors"
+          className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
         >
           <X className="w-4 h-4" />
         </button>

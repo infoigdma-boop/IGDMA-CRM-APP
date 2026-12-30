@@ -27,6 +27,7 @@ import {
   Target,
   UserPlus,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
@@ -39,7 +40,7 @@ import {
   ICLIENT_BOTTOM_TAB_IDS,
   IS_CLIENT_APK,
 } from '../../config/appMode';
-import { openSafeExternalUrl } from '../../utils/androidBridge';
+import { getNativeNetworkStatus, openSafeExternalUrl } from '../../utils/androidBridge';
 import { TopBar } from './TopBar';
 import {
   DEFAULT_MENU_ITEMS,
@@ -250,6 +251,22 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
   const [unreadNotifsCount, setUnreadNotifsCount] = useState(0);
+  const [isOffline, setIsOffline] = useState<boolean>(() => {
+    const nativeOnline = getNativeNetworkStatus();
+    if (nativeOnline !== null) return !nativeOnline;
+    return typeof navigator !== 'undefined' ? !navigator.onLine : false;
+  });
+
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   useEffect(() => {
     const onEsc = (e: KeyboardEvent) => {
@@ -641,6 +658,18 @@ export const AppShell: React.FC<AppShellProps> = ({
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
         <main className="flex-1 px-4 md:px-6 py-5 pb-24 md:pb-8 min-w-0 max-w-[1440px] w-full mx-auto space-y-5">
+          {isOffline && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="no-print rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-4 py-2.5 flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-200"
+            >
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <p className="leading-snug">
+                You are offline. Showing cached data until your connection returns.
+              </p>
+            </div>
+          )}
           {config.announcement.enabled && config.announcement.message.trim() && (
             <div
               className={`no-print rounded-xl border px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${

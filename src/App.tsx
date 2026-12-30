@@ -175,7 +175,7 @@ const WorkspaceRouter: React.FC = () => {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 safe-top safe-bottom">
         <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 text-center shadow-sm space-y-5">
-          <div className="w-12 h-12 rounded-2xl bg-slate-900 p-2 mx-auto flex items-center justify-center">
+          <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 p-2 mx-auto flex items-center justify-center shadow-2xs">
             <img
               src={DEFAULT_LOGO_URL}
               alt="iClient"
@@ -404,7 +404,7 @@ export default function App() {
           <AuthProvider>
             <SiteConfigProvider>
               <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-                {IS_CLIENT_APK && <ClientUpdateBanner currentVersion="1.1.1" />}
+                {IS_CLIENT_APK && <ClientUpdateBanner currentVersion="1.1.2" />}
                 <div className="flex-1 flex flex-col">
                   <WorkspaceRouter />
                 </div>

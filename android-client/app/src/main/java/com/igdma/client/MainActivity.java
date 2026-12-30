@@ -4,6 +4,8 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -11,6 +13,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.SystemClock;
@@ -61,6 +64,7 @@ import androidx.webkit.WebViewAssetLoader;
 
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
 
 import org.json.JSONObject;
 
@@ -543,6 +547,30 @@ public class MainActivity extends AppCompatActivity {
         public void signInWithGoogle(String serverClientId) {
             runOnUiThread(() -> startNativeGoogleSignIn(serverClientId));
         }
+
+        @JavascriptInterface
+        public String getAppVersion() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                String versionName = info.versionName != null ? info.versionName : "1.0.0";
+                long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode()
+                    : info.versionCode;
+                JSONObject obj = new JSONObject();
+                obj.put("versionName", versionName);
+                obj.put("versionCode", versionCode);
+                return obj.toString();
+            } catch (PackageManager.NameNotFoundException e) {
+                return "{}";
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isOnline() {
+            return isNetworkConnected();
+        }
     }
 
     private void startNativeGoogleSignIn(String serverClientId) {
@@ -576,10 +604,14 @@ public class MainActivity extends AppCompatActivity {
                         Credential credential = result.getCredential();
                         if (credential instanceof CustomCredential &&
                             GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
-                            GoogleIdTokenCredential tokenCred =
-                                GoogleIdTokenCredential.createFrom(credential.getData());
-                            String idToken = tokenCred.getIdToken();
-                            dispatchGoogleAuthResult(idToken, null);
+                            try {
+                                GoogleIdTokenCredential tokenCred =
+                                    GoogleIdTokenCredential.createFrom(credential.getData());
+                                String idToken = tokenCred.getIdToken();
+                                dispatchGoogleAuthResult(idToken, null);
+                            } catch (GoogleIdTokenParsingException e) {
+                                dispatchGoogleAuthResult(null, "Could not verify the Google sign-in token. Please try again.");
+                            }
                         } else {
                             dispatchGoogleAuthResult(null, "Unsupported Google sign-in response.");
                         }

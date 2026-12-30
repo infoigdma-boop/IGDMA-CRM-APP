@@ -6,6 +6,13 @@ interface NativeIClientBridge {
   saveBase64File?: (filename: string, mimeType: string, base64Payload: string) => void;
   openExternalUrl?: (url: string) => void;
   signInWithGoogle?: (serverClientId: string) => void;
+  getAppVersion?: () => string;
+  isOnline?: () => boolean;
+}
+
+export interface NativeAppVersionInfo {
+  versionName: string;
+  versionCode: number;
 }
 
 declare global {
@@ -23,6 +30,36 @@ export function isAndroidNativeShell(): boolean {
 
 export function isClientApkRuntime(): boolean {
   return IS_CLIENT_APK || isAndroidNativeShell();
+}
+
+export function getNativeAppVersion(): NativeAppVersionInfo | null {
+  if (typeof window === 'undefined' || !window.iClientAndroid?.getAppVersion) {
+    return null;
+  }
+  try {
+    const raw = window.iClientAndroid.getAppVersion();
+    const parsed = JSON.parse(raw) as Partial<NativeAppVersionInfo>;
+    if (typeof parsed.versionName === 'string' && parsed.versionName.trim()) {
+      return {
+        versionName: parsed.versionName.trim(),
+        versionCode: typeof parsed.versionCode === 'number' ? parsed.versionCode : 0,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function getNativeNetworkStatus(): boolean | null {
+  if (typeof window === 'undefined' || !window.iClientAndroid?.isOnline) {
+    return null;
+  }
+  try {
+    return Boolean(window.iClientAndroid.isOnline());
+  } catch {
+    return null;
+  }
 }
 
 export function signInWithNativeGoogle(serverClientId: string): Promise<string> {
