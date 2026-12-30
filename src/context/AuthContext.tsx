@@ -38,6 +38,7 @@ import {
   isAndroidNativeShell,
   signInWithNativeGoogle,
 } from '../utils/androidBridge';
+import { sanitizeProfilePhotoInput } from '../utils/avatarImage';
 import type { CrmUser, UserRole } from '../types/crm';
 
 export const EMAIL_LINK_STORAGE_KEY = 'igdma_email_link_address';
@@ -283,7 +284,7 @@ async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
       uid: user.uid,
       email: clampStr(emailLower || user.email || '', 200),
       displayName: clampStr(user.displayName || emailLower.split('@')[0] || 'IGDMA User', 120),
-      photoURL: user.photoURL ? clampStr(user.photoURL, 500) : undefined,
+      photoURL: user.photoURL ? sanitizeProfilePhotoInput(user.photoURL) || undefined : undefined,
       phone: pendingWhatsapp || undefined,
       preferredContact: pendingWhatsapp ? ('WhatsApp' as const) : undefined,
       role: assignedRole,
@@ -430,7 +431,7 @@ async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
           displayName: clampStr(finalProfile.displayName, 120),
           role: finalProfile.role,
           department: finalProfile.department ? clampStr(finalProfile.department, 80) : 'Agency',
-          avatarUrl: finalProfile.photoURL ? clampStr(finalProfile.photoURL, 500) : undefined,
+          avatarUrl: finalProfile.photoURL ? sanitizeProfilePhotoInput(finalProfile.photoURL) || undefined : undefined,
         })
       );
     } catch {

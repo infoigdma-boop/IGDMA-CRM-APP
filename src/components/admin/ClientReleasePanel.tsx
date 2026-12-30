@@ -12,8 +12,8 @@ export const ClientReleasePanel: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [version, setVersion] = useState('1.2.0');
-  const [versionCode, setVersionCode] = useState('6');
+  const [version, setVersion] = useState('1.2.2');
+  const [versionCode, setVersionCode] = useState('8');
   const [downloadUrl, setDownloadUrl] = useState('');
   const [releaseNotes, setReleaseNotes] = useState('');
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string | null>(null);
@@ -130,7 +130,7 @@ export const ClientReleasePanel: React.FC = () => {
                 type="text"
                 value={version}
                 onChange={(e) => setVersion(e.target.value)}
-                placeholder="1.2.1"
+                placeholder="1.2.2"
                 required
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
@@ -146,7 +146,7 @@ export const ClientReleasePanel: React.FC = () => {
                 step={1}
                 value={versionCode}
                 onChange={(e) => setVersionCode(e.target.value)}
-                placeholder="6"
+                placeholder="8"
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
             </div>
@@ -160,7 +160,7 @@ export const ClientReleasePanel: React.FC = () => {
               type="url"
               value={downloadUrl}
               onChange={(e) => setDownloadUrl(e.target.value)}
-              placeholder="https://github.com/your-org/your-repo/releases/download/client-apk-v1.2.1/iClient-v1.2.1.apk"
+              placeholder="https://github.com/your-org/your-repo/releases/download/client-apk-v1.2.2/iClient-v1.2.2.apk"
               required
               className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100"
             />

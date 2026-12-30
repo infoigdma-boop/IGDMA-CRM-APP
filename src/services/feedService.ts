@@ -23,6 +23,7 @@ import {
   stripUndefined,
 } from './firestoreService';
 import { getEffectiveClientIds } from '../utils/clientScope';
+import { sanitizeProfilePhotoInput } from '../utils/avatarImage';
 import type {
   CrmClient,
   CrmClientPublicProfile,
@@ -298,7 +299,7 @@ export async function createFeedPost(params: {
     authorUid: profile.uid,
     authorName: clampStr(profile.displayName || profile.email.split('@')[0] || 'Member', 140),
     authorRole: staff ? 'Agency' : 'Client',
-    authorPhotoUrl: profile.photoURL ? sanitizeHttpsUrl(profile.photoURL) ?? undefined : undefined,
+    authorPhotoUrl: profile.photoURL ? sanitizeProfilePhotoInput(profile.photoURL) || undefined : undefined,
     clientId: clientSnapshot?.clientId,
     clientName: clientSnapshot?.clientName ? clampStr(clientSnapshot.clientName, 140) : undefined,
     groupId: clampStr(groupId || 'updates', 60),
@@ -464,7 +465,7 @@ export async function addFeedComment(
         authorUid: profile.uid,
         authorName: clampStr(profile.displayName || profile.email.split('@')[0] || 'Member', 140),
         authorRole: staff ? 'Agency' : 'Client',
-        authorPhotoUrl: profile.photoURL ? sanitizeHttpsUrl(profile.photoURL) ?? undefined : undefined,
+        authorPhotoUrl: profile.photoURL ? sanitizeProfilePhotoInput(profile.photoURL) || undefined : undefined,
         body: cleanBody,
         createdAt: serverTimestamp(),
       }),

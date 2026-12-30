@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowUpCircle,
   Bell,
   Briefcase,
   Building2,
@@ -21,6 +22,7 @@ import {
   Megaphone,
   MessageSquare,
   Receipt,
+  RefreshCw,
   Settings,
   ShieldCheck,
   ShoppingBag,
@@ -39,11 +41,22 @@ import { useAuth } from '../../context/AuthContext';
 import { useSiteConfig } from '../../context/SiteConfigContext';
 import { getCollectionCount, where } from '../../services/firestoreService';
 import {
+  APK_UPDATE_STATE_EVENT,
+  CURRENT_APK_VERSION,
+  requestOpenApkUpdateModal,
+  type ApkUpdateSummary,
+} from '../../services/apkUpdateService';
+import {
   CLIENT_APK_ALLOWED_TABS,
   ICLIENT_BOTTOM_TAB_IDS,
   IS_CLIENT_APK,
 } from '../../config/appMode';
-import { getNativeNetworkStatus, openSafeExternalUrl } from '../../utils/androidBridge';
+import {
+  getNativeAppVersion,
+  getNativeNetworkStatus,
+  isClientApkRuntime,
+  openSafeExternalUrl,
+} from '../../utils/androidBridge';
 import { TopBar } from './TopBar';
 import {
   DEFAULT_MENU_ITEMS,
@@ -261,11 +274,22 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
   const [unreadNotifsCount, setUnreadNotifsCount] = useState(0);
+  const [apkUpdate, setApkUpdate] = useState<ApkUpdateSummary | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(() => {
     const nativeOnline = getNativeNetworkStatus();
     if (nativeOnline !== null) return !nativeOnline;
     return typeof navigator !== 'undefined' ? !navigator.onLine : false;
   });
+
+  useEffect(() => {
+    if (!isClientApkRuntime()) return;
+    const onUpdateState = (evt: Event) => {
+      const custom = evt as CustomEvent<ApkUpdateSummary>;
+      if (custom.detail) setApkUpdate(custom.detail);
+    };
+    window.addEventListener(APK_UPDATE_STATE_EVENT, onUpdateState);
+    return () => window.removeEventListener(APK_UPDATE_STATE_EVENT, onUpdateState);
+  }, []);
 
   useEffect(() => {
     const handleOnline = () => setIsOffline(false);
@@ -811,9 +835,13 @@ export const AppShell: React.FC<AppShellProps> = ({
                   }`}
                 >
                   <LayoutGrid className="w-[20px] h-[20px]" />
-                  {unreadNotifsCount > 0 && (
+                  {(unreadNotifsCount > 0 || apkUpdate?.hasUpdate) && (
                     <span className="absolute -top-1 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white font-mono text-[9px] font-semibold tabular-nums flex items-center justify-center">
-                      {unreadNotifsCount > 9 ? '9+' : unreadNotifsCount}
+                      {unreadNotifsCount > 0
+                        ? unreadNotifsCount > 9
+                          ? '9+'
+                          : unreadNotifsCount
+                        : '↑'}
                     </span>
                   )}
                 </span>
@@ -840,14 +868,32 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <div className="pt-3 pb-2 px-5 border-b border-slate-100 dark:border-slate-800 shrink-0">
                   <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3" />
                   <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="font-display text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {profile?.displayName || 'Client Portal'}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {profile?.companyName || profile?.email}
-                      </p>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={openProfileSettings}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left rounded-xl py-1 -ml-1 px-1 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
+                    >
+                      {profile?.photoURL ? (
+                        <img
+                          src={profile.photoURL}
+                          alt={profile.displayName || 'Profile'}
+                          referrerPolicy="no-referrer"
+                          className="w-11 h-11 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-full bg-slate-900 dark:bg-blue-600 text-white text-sm font-semibold flex items-center justify-center shrink-0">
+                          {(profile?.displayName || 'C').slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-display text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {profile?.displayName || 'Client Portal'}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {profile?.companyName || profile?.email} · Edit photo &amp; profile
+                        </p>
+                      </div>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setMoreSheetOpen(false)}
@@ -902,6 +948,56 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </div>
 
                 <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 shrink-0 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreSheetOpen(false);
+                      requestOpenApkUpdateModal(true);
+                    }}
+                    className={`w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-3 transition-colors ${
+                      apkUpdate?.hasUpdate
+                        ? 'border-blue-300 dark:border-blue-800 bg-blue-50/80 dark:bg-blue-950/40 text-slate-900 dark:text-slate-100 hover:bg-blue-100/70 dark:hover:bg-blue-950/60'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          apkUpdate?.hasUpdate
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {apkUpdate?.hasUpdate ? (
+                          <ArrowUpCircle className="w-4 h-4" />
+                        ) : (
+                          <RefreshCw className="w-4 h-4" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold truncate">
+                          {apkUpdate?.hasUpdate && apkUpdate.bestUpdate
+                            ? `App Update Ready · v${apkUpdate.bestUpdate.version}`
+                            : 'App Updates'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                          {apkUpdate?.hasUpdate && apkUpdate.bestUpdate
+                            ? `${apkUpdate.bestUpdate.source === 'github' ? 'GitHub Release' : 'Firebase'} · Tap to update`
+                            : `v${apkUpdate?.installedVersion || getNativeAppVersion()?.versionName || CURRENT_APK_VERSION} · Check GitHub & Firebase`}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 text-xs font-semibold whitespace-nowrap ${
+                        apkUpdate?.hasUpdate
+                          ? 'text-blue-600 dark:text-blue-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {apkUpdate?.hasUpdate ? 'Update' : 'Check'}
+                    </span>
+                  </button>
+
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  ArrowUpCircle,
   Camera,
   CheckCircle2,
   Eye,
@@ -13,12 +14,20 @@ import {
   Mail,
   MessageSquare,
   Phone,
+  RefreshCw,
   Store,
   User,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { IS_CLIENT_APK } from '../../config/appMode';
+import {
+  APK_UPDATE_STATE_EVENT,
+  CURRENT_APK_VERSION,
+  requestOpenApkUpdateModal,
+  type ApkUpdateSummary,
+} from '../../services/apkUpdateService';
+import { isClientApkRuntime } from '../../utils/androidBridge';
 import { DEFAULT_LOGO_URL, type AppTab } from '../../types/crm';
 import { FeedPage } from '../../pages/FeedPage';
 
@@ -57,6 +66,17 @@ export const GuestFeedShell: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [magicSentTo, setMagicSentTo] = useState<string | null>(null);
+  const [apkUpdate, setApkUpdate] = useState<ApkUpdateSummary | null>(null);
+
+  useEffect(() => {
+    if (!isClientApkRuntime()) return;
+    const onUpdateState = (evt: Event) => {
+      const custom = evt as CustomEvent<ApkUpdateSummary>;
+      if (custom.detail) setApkUpdate(custom.detail);
+    };
+    window.addEventListener(APK_UPDATE_STATE_EVENT, onUpdateState);
+    return () => window.removeEventListener(APK_UPDATE_STATE_EVENT, onUpdateState);
+  }, []);
 
   const openAuth = (nextMode: 'signin' | 'signup' = 'signin', reason?: string) => {
     clearError();
@@ -594,6 +614,33 @@ export const GuestFeedShell: React.FC = () => {
               </svg>
               <span>Continue with Google</span>
             </button>
+
+            {isClientApkRuntime() && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthOpen(false);
+                  requestOpenApkUpdateModal(true);
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-2 transition-colors"
+              >
+                {apkUpdate?.hasUpdate && apkUpdate.bestUpdate ? (
+                  <>
+                    <ArrowUpCircle className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    <span className="font-semibold text-blue-600 dark:text-blue-400">
+                      Update iClient to v{apkUpdate.bestUpdate.version}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
+                    <span>
+                      Check for App Updates · v{apkUpdate?.installedVersion || CURRENT_APK_VERSION}
+                    </span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
       )}

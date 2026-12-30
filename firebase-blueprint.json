@@ -44,7 +44,7 @@
         "uid": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "maxLength": 200 },
         "displayName": { "type": "string", "maxLength": 120 },
-        "photoURL": { "type": "string", "maxLength": 500 },
+        "photoURL": { "type": "string", "maxLength": 32000 },
         "role": { "type": "string", "enum": ["Owner", "Admin", "Manager", "Sales", "Team Member", "Finance", "Client"] },
         "clientIds": { "type": "array" },
         "department": { "type": "string", "maxLength": 80 },
@@ -63,7 +63,7 @@
         "displayName": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["Owner", "Admin", "Manager", "Sales", "Team Member", "Finance", "Client"] },
         "department": { "type": "string", "maxLength": 80 },
-        "avatarUrl": { "type": "string", "maxLength": 500 }
+        "avatarUrl": { "type": "string", "maxLength": 32000 }
       },
       "required": ["uid", "displayName", "role"]
     },

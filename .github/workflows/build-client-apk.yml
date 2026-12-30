@@ -13,14 +13,14 @@ on:
   workflow_dispatch:
     inputs:
       apk_version:
-        description: 'iClient Android APK version name (e.g. 1.2.1)'
+        description: 'iClient Android APK version name (e.g. 1.2.2)'
         required: true
-        default: '1.2.1'
+        default: '1.2.2'
         type: string
       version_code:
         description: 'Android integer versionCode (increment for updates)'
         required: true
-        default: '7'
+        default: '8'
         type: string
 
 permissions:
@@ -106,8 +106,8 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'igdmaClient' }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'igdmaClient2026' }}
         run: |
-          VER="${{ inputs.apk_version || '1.2.1' }}"
-          CODE="${{ inputs.version_code || '7' }}"
+          VER="${{ inputs.apk_version || '1.2.2' }}"
+          CODE="${{ inputs.version_code || '8' }}"
           gradle assembleRelease -PappVersionName="$VER" -PappVersionCode="$CODE" --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "iClient-v${VER}.apk"
           ls -lh "iClient-v${VER}.apk"
@@ -115,20 +115,20 @@ jobs:
       - name: Upload iClient APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: iClient-Android-v${{ inputs.apk_version || '1.2.1' }}
+          name: iClient-Android-v${{ inputs.apk_version || '1.2.2' }}
           path: android-client/iClient-v*.apk
           retention-days: 30
 
       - name: Attach iClient APK to dedicated Release (client-apk-v*)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: client-apk-v${{ inputs.apk_version || '1.2.1' }}
-          name: iClient Android v${{ inputs.apk_version || '1.2.1' }}
+          tag_name: client-apk-v${{ inputs.apk_version || '1.2.2' }}
+          name: iClient Android v${{ inputs.apk_version || '1.2.2' }}
           body: |
-            iClient Android Portal APK v${{ inputs.apk_version || '1.2.1' }} (Guest public Feed browsing, Password-first login + Email Link + Google Sign-In, Client Sign Up, Facebook-style Community Feed Home with custom group tabs & full-bar search, real-name reactions & comments, native notification bar alerts, and Firebase-backed APK updates with zero GitHub rate limits).
+            iClient Android Portal APK v${{ inputs.apk_version || '1.2.2' }} (In-APK DownloadManager updater + More section GitHub & Firebase update checker, auto update popup, Guest public Feed browsing, Password-first login + Email Link + Google Sign-In, Client Sign Up, Facebook-style Community Feed Home with custom group tabs & full-bar search, real-name reactions & comments, and native notification bar alerts).
 
             **Push this update to installed phones (zero GitHub API rate limits):**
-            In the Web CRM, open **Admin Control → APK Updates**, enter version `${{ inputs.apk_version || '1.2.1' }}` / build `${{ inputs.version_code || '7' }}`, paste this release's `.apk` HTTPS link, and click **Publish APK Update**.
+            In the Web CRM, open **Admin Control → APK Updates**, enter version `${{ inputs.apk_version || '1.2.2' }}` / build `${{ inputs.version_code || '8' }}`, paste this release's `.apk` HTTPS link, and click **Publish APK Update**.
 
             **Android Signing Certificate (for Firebase Console → Project Settings → Add Android app `com.igdma.client`)**
             - SHA-1: `${{ steps.keystore.outputs.sha1 }}`

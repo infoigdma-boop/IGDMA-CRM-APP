@@ -14,6 +14,7 @@ import { DEFAULT_LOGO_URL } from './types/crm';
 import { ArrowRight, Mail, Smartphone } from 'lucide-react';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ClientUpdateBanner } from './components/ui/ClientUpdateBanner';
+import { CURRENT_APK_VERSION } from './services/apkUpdateService';
 import { AppShell, NAV_ITEMS } from './components/layout/AppShell';
 import { GuestFeedShell } from './components/auth/GuestFeedShell';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
@@ -632,7 +633,9 @@ export default function App() {
           <AuthProvider>
             <SiteConfigProvider>
               <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-                {IS_CLIENT_APK && <ClientUpdateBanner currentVersion="1.2.1" />}
+                {isAndroidNativeShell() || IS_CLIENT_APK ? (
+                  <ClientUpdateBanner currentVersion={CURRENT_APK_VERSION} />
+                ) : null}
                 <div className="flex-1 flex flex-col">
                   <WorkspaceRouter />
                 </div>
