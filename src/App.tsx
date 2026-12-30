@@ -633,9 +633,7 @@ export default function App() {
           <AuthProvider>
             <SiteConfigProvider>
               <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-                {isAndroidNativeShell() || IS_CLIENT_APK ? (
-                  <ClientUpdateBanner currentVersion={CURRENT_APK_VERSION} />
-                ) : null}
+                <ClientUpdateBanner currentVersion={CURRENT_APK_VERSION} />
                 <div className="flex-1 flex flex-col">
                   <WorkspaceRouter />
                 </div>

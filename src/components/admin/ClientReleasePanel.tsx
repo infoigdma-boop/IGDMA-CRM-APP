@@ -1,9 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { CheckCircle2, ExternalLink, Save, Smartphone } from 'lucide-react';
+import { ArrowUpCircle, CheckCircle2, ExternalLink, Eye, Save, Smartphone } from 'lucide-react';
 import { db } from '../../config/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../ui/Toast';
+import {
+  CURRENT_APK_VERSION,
+  CURRENT_APK_VERSION_CODE,
+  compareSemver,
+  parseSemver,
+  requestOpenApkUpdateModal,
+} from '../../services/apkUpdateService';
 import type { ClientAppReleaseConfig } from '../../types/crm';
 
 export const ClientReleasePanel: React.FC = () => {
@@ -12,8 +19,8 @@ export const ClientReleasePanel: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [version, setVersion] = useState('1.2.2');
-  const [versionCode, setVersionCode] = useState('8');
+  const [version, setVersion] = useState(CURRENT_APK_VERSION);
+  const [versionCode, setVersionCode] = useState(String(CURRENT_APK_VERSION_CODE));
   const [downloadUrl, setDownloadUrl] = useState('');
   const [releaseNotes, setReleaseNotes] = useState('');
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string | null>(null);
@@ -49,6 +56,32 @@ export const ClientReleasePanel: React.FC = () => {
     };
   }, []);
 
+  const cleanDraftVersion = version.trim().replace(/^v/i, '');
+  const parsedDraftCode = Number.parseInt(versionCode.trim(), 10);
+  const isNewerThanCurrentApk =
+    compareSemver(cleanDraftVersion, CURRENT_APK_VERSION) > 0 ||
+    (compareSemver(cleanDraftVersion, CURRENT_APK_VERSION) === 0 &&
+      Number.isFinite(parsedDraftCode) &&
+      parsedDraftCode > CURRENT_APK_VERSION_CODE);
+
+  const handleBumpNextVersion = () => {
+    const baseVer =
+      compareSemver(cleanDraftVersion, CURRENT_APK_VERSION) >= 0
+        ? cleanDraftVersion
+        : CURRENT_APK_VERSION;
+    const parts = parseSemver(baseVer) || [1, 2, 2];
+    const nextParts = [...parts];
+    nextParts[nextParts.length - 1] = (nextParts[nextParts.length - 1] ?? 0) + 1;
+
+    const currentCode = Number.isFinite(parsedDraftCode)
+      ? Math.max(parsedDraftCode, CURRENT_APK_VERSION_CODE)
+      : CURRENT_APK_VERSION_CODE;
+
+    setVersion(nextParts.join('.'));
+    setVersionCode(String(currentCode + 1));
+    setError('');
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanVersion = version.trim().replace(/^v/i, '');
@@ -56,7 +89,7 @@ export const ClientReleasePanel: React.FC = () => {
     const parsedCode = Number.parseInt(versionCode.trim(), 10);
 
     if (!/^\d+(\.\d+)*$/.test(cleanVersion)) {
-      setError('Enter a valid version number like 1.2.0 or 1.2.1.');
+      setError('Enter a valid version number like 1.2.2 or 1.2.3.');
       return;
     }
     try {
@@ -91,7 +124,10 @@ export const ClientReleasePanel: React.FC = () => {
       }
       await setDoc(doc(db, 'crm_settings', 'client_app_release'), payload);
       setLastUpdatedLabel(`Just now · ${profile?.displayName || profile?.email || 'Admin'}`);
-      showToast(`iClient v${cleanVersion} update pushed to all Android devices.`, 'success');
+      showToast(
+        `iClient v${cleanVersion} published. Clients on web and older APKs receive the popup immediately.`,
+        'success',
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not publish APK update.', 'error');
     } finally {
@@ -101,7 +137,7 @@ export const ClientReleasePanel: React.FC = () => {
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
           <div className="w-9 h-9 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
             <Smartphone className="w-4 h-4" />
@@ -111,16 +147,55 @@ export const ClientReleasePanel: React.FC = () => {
               iClient Android APK Updates
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Push new APK releases straight through Firebase in real time — no GitHub API rate limits and works even with private repos.
+              Push new APK releases straight through Firebase in real time — auto-pops up for Web Clients and iClient APK users.
             </p>
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={() => requestOpenApkUpdateModal(true, true)}
+          className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 shrink-0"
+        >
+          <Eye className="w-3.5 h-3.5" />
+          Preview Client Popup
+        </button>
       </div>
 
       {loading ? (
         <p className="px-5 py-8 text-xs text-slate-500">Loading current release settings...</p>
       ) : (
         <form onSubmit={handleSave} className="p-5 space-y-4">
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+              isNewerThanCurrentApk
+                ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200'
+                : 'border-amber-200 dark:border-amber-900 bg-amber-50/80 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+            }`}
+          >
+            <p className="leading-relaxed">
+              {isNewerThanCurrentApk ? (
+                <>
+                  <strong>Popup ready for all devices:</strong> Both Web Clients and phones running v{CURRENT_APK_VERSION} (Build {CURRENT_APK_VERSION_CODE}) or older will auto-open this update popup.
+                </>
+              ) : (
+                <>
+                  <strong>Note:</strong> Web Clients &amp; older APKs will get the popup, but phones already running <strong>v{CURRENT_APK_VERSION} (Build {CURRENT_APK_VERSION_CODE})</strong> only popup when Version or Build is higher.
+                </>
+              )}
+            </p>
+            {!isNewerThanCurrentApk && (
+              <button
+                type="button"
+                onClick={handleBumpNextVersion}
+                className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-amber-900 hover:bg-amber-800 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 text-xs font-semibold shrink-0"
+              >
+                <ArrowUpCircle className="w-3.5 h-3.5" />
+                Bump Version (+1)
+              </button>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -130,7 +205,7 @@ export const ClientReleasePanel: React.FC = () => {
                 type="text"
                 value={version}
                 onChange={(e) => setVersion(e.target.value)}
-                placeholder="1.2.2"
+                placeholder="1.2.3"
                 required
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
@@ -146,7 +221,7 @@ export const ClientReleasePanel: React.FC = () => {
                 step={1}
                 value={versionCode}
                 onChange={(e) => setVersionCode(e.target.value)}
-                placeholder="8"
+                placeholder="9"
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
             </div>
@@ -160,7 +235,7 @@ export const ClientReleasePanel: React.FC = () => {
               type="url"
               value={downloadUrl}
               onChange={(e) => setDownloadUrl(e.target.value)}
-              placeholder="https://github.com/your-org/your-repo/releases/download/client-apk-v1.2.2/iClient-v1.2.2.apk"
+              placeholder="https://github.com/your-org/your-repo/releases/download/client-apk-v1.2.3/iClient-v1.2.3.apk"
               required
               className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100"
             />
@@ -171,14 +246,14 @@ export const ClientReleasePanel: React.FC = () => {
 
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              What&apos;s New (shown in update banner)
+              What&apos;s New (shown in update popup)
             </label>
             <input
               type="text"
               maxLength={500}
               value={releaseNotes}
               onChange={(e) => setReleaseNotes(e.target.value)}
-              placeholder="New Facebook-style Community Feed, reactions, and faster alerts."
+              placeholder="Profile photo uploads from device, Community Feed updates, and faster alerts."
               className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
             />
           </div>

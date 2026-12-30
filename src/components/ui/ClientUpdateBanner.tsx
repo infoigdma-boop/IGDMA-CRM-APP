@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { db } from '../../config/firebase';
 import { IS_CLIENT_APK } from '../../config/appMode';
+import { useAuth } from '../../context/AuthContext';
 import {
   APK_UPDATE_MODAL_EVENT,
   CURRENT_APK_VERSION,
@@ -23,6 +24,7 @@ import {
   formatApkSize,
   getConfiguredGitHubRepo,
   getInstalledApkVersion,
+  getReleaseDismissKey,
   pickNewerCandidate,
   publishApkUpdateState,
   type ApkReleaseCandidate,
@@ -53,24 +55,35 @@ function readDismissedVersion(): string | null {
   }
 }
 
-function writeDismissedVersion(version: string): void {
+function writeDismissedVersion(versionKey: string): void {
   try {
-    localStorage.setItem(DISMISSED_VERSION_KEY, version);
+    localStorage.setItem(DISMISSED_VERSION_KEY, versionKey);
   } catch {
     // Ignore storage errors
   }
 }
 
 /**
- * In-APK update manager backed by real-time Firestore (`crm_settings/client_app_release`)
- * and on-demand / cached GitHub Releases (`client-apk-v*` / `.apk` assets).
- * Automatically pops up an update dialog when a newer APK is detected, keeps a compact
- * top banner if minimized, and responds to manual checks from the More sheet.
+ * In-APK & Client Portal update manager backed by real-time Firestore
+ * (`crm_settings/client_app_release`) and on-demand / cached GitHub Releases.
+ * Automatically pops up when a newer APK is published inside iClient APK
+ * or when a Client signs in on the web portal, and supports Admin previewing.
  */
 export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
   currentVersion = CURRENT_APK_VERSION,
 }) => {
+  const { firebaseUser, profile, loading: authLoading } = useAuth();
   const isApkRuntime = IS_CLIENT_APK || isAndroidNativeShell();
+  const isClientAccount = !authLoading && profile?.role === 'Client';
+  const isAndroidWebGuest =
+    !authLoading &&
+    !firebaseUser &&
+    typeof navigator !== 'undefined' &&
+    /android/i.test(navigator.userAgent || '');
+
+  const autoCheckActive = isApkRuntime || isClientAccount || isAndroidWebGuest;
+  const treatFirebaseAsAvailable = !isApkRuntime;
+
   const [{ version: installedVersion, versionCode: installedCode }, setInstalledInfo] = useState(() => {
     const info = getInstalledApkVersion();
     return {
@@ -98,9 +111,12 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
 
   const [checkingAll, setCheckingAll] = useState(false);
   const [popupOpen, setPopupOpen] = useState(false);
+  const [manualPreviewMode, setManualPreviewMode] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [installPhase, setInstallPhase] = useState<NativeApkInstallStatus | null>(null);
   const [installMessage, setInstallMessage] = useState<string | null>(null);
+
+  const listenerActive = autoCheckActive || popupOpen || manualPreviewMode;
 
   useEffect(() => {
     const info = getInstalledApkVersion();
@@ -117,7 +133,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
 
   // Sync live state to AppShell More menu & GuestFeedShell
   useEffect(() => {
-    if (!isApkRuntime) return;
+    if (!listenerActive) return;
     const summary: ApkUpdateSummary = {
       installedVersion,
       installedCode,
@@ -128,22 +144,25 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
       firebase: firebaseResult,
     };
     publishApkUpdateState(summary);
-  }, [isApkRuntime, installedVersion, installedCode, bestUpdate, githubResult, firebaseResult]);
+  }, [listenerActive, installedVersion, installedCode, bestUpdate, githubResult, firebaseResult]);
 
   // Trigger native Android notification & auto-open update popup when a new APK is detected
   useEffect(() => {
-    if (!isApkRuntime || !bestUpdate) return;
-    notifyAndroidUpdate(bestUpdate.version, bestUpdate.downloadUrl);
+    if (!autoCheckActive || !bestUpdate) return;
+    if (isApkRuntime) {
+      notifyAndroidUpdate(bestUpdate.version, bestUpdate.downloadUrl);
+    }
 
-    if (readDismissedVersion() !== bestUpdate.version) {
+    const dismissKey = getReleaseDismissKey(bestUpdate);
+    if (readDismissedVersion() !== dismissKey) {
       setBannerDismissed(false);
       setPopupOpen(true);
     }
-  }, [isApkRuntime, bestUpdate]);
+  }, [autoCheckActive, isApkRuntime, bestUpdate]);
 
-  // Real-time Firestore listener (works for both signed-in users and logged-out APK guests)
+  // Real-time Firestore listener (works for signed-in clients, APK users, and Android web guests)
   useEffect(() => {
-    if (!isApkRuntime) return;
+    if (!listenerActive) return;
     const unsub = onSnapshot(
       doc(db, 'crm_settings', 'client_app_release'),
       (snap) => {
@@ -151,17 +170,23 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
           snap.exists() ? (snap.data() as Partial<ClientAppReleaseConfig>) : null,
           installedVersion,
           installedCode,
+          treatFirebaseAsAvailable,
         );
         setFirebaseResult(evaluated);
       },
-      () => {
-        // Non-blocking when offline
+      (err) => {
+        setFirebaseResult({
+          status: 'error',
+          candidate: null,
+          message: err?.message || 'Unable to reach Firebase release channel.',
+          checkedAt: Date.now(),
+        });
       },
     );
     return () => unsub();
-  }, [isApkRuntime, installedVersion, installedCode]);
+  }, [listenerActive, installedVersion, installedCode, treatFirebaseAsAvailable]);
 
-  // Initial cached GitHub check (respects 15-min TTL so it never hits rate limits)
+  // Initial cached GitHub check inside APK (respects 15-min TTL so it never hits rate limits)
   useEffect(() => {
     if (!isApkRuntime) return;
     let active = true;
@@ -173,35 +198,41 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
     };
   }, [isApkRuntime]);
 
-  const runManualCheck = useCallback(async () => {
-    setCheckingAll(true);
-    setInstallPhase(null);
-    setInstallMessage(null);
-    try {
-      const [fbRes, ghRes] = await Promise.all([
-        fetchFirebaseApkRelease(),
-        fetchGitHubApkRelease(true),
-      ]);
-      setFirebaseResult(fbRes);
-      setGithubResult(ghRes);
-    } finally {
-      setCheckingAll(false);
-    }
-  }, []);
+  const runManualCheck = useCallback(
+    async (treatFbAsAvailable = treatFirebaseAsAvailable) => {
+      setCheckingAll(true);
+      setInstallPhase(null);
+      setInstallMessage(null);
+      try {
+        const [fbRes, ghRes] = await Promise.all([
+          fetchFirebaseApkRelease(treatFbAsAvailable),
+          fetchGitHubApkRelease(true),
+        ]);
+        setFirebaseResult(fbRes);
+        setGithubResult(ghRes);
+      } finally {
+        setCheckingAll(false);
+      }
+    },
+    [treatFirebaseAsAvailable],
+  );
 
-  // Open update modal on demand from More sheet or GuestFeedShell
+  // Open update modal on demand from More sheet, GuestFeedShell, or Admin Preview
   useEffect(() => {
-    if (!isApkRuntime) return;
     const onOpenModal = (evt: Event) => {
-      const custom = evt as CustomEvent<{ forceCheck?: boolean }>;
+      const custom = evt as CustomEvent<{ forceCheck?: boolean; forcePreview?: boolean }>;
+      const isPreview = Boolean(custom.detail?.forcePreview);
+      if (isPreview) {
+        setManualPreviewMode(true);
+      }
       setPopupOpen(true);
-      if (custom.detail?.forceCheck) {
-        void runManualCheck();
+      if (custom.detail?.forceCheck || isPreview) {
+        void runManualCheck(isPreview || treatFirebaseAsAvailable);
       }
     };
     window.addEventListener(APK_UPDATE_MODAL_EVENT, onOpenModal);
     return () => window.removeEventListener(APK_UPDATE_MODAL_EVENT, onOpenModal);
-  }, [isApkRuntime, runManualCheck]);
+  }, [runManualCheck, treatFirebaseAsAvailable]);
 
   // Listen to native Android in-APK download/install status events
   useEffect(() => {
@@ -215,31 +246,38 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
     };
   }, [isApkRuntime]);
 
-  if (!isApkRuntime) return null;
+  if (!autoCheckActive && !popupOpen && !manualPreviewMode) return null;
 
   const handleLater = () => {
-    if (bestUpdate) {
-      writeDismissedVersion(bestUpdate.version);
+    if (bestUpdate && !manualPreviewMode) {
+      writeDismissedVersion(getReleaseDismissKey(bestUpdate));
     }
+    setManualPreviewMode(false);
     setPopupOpen(false);
   };
 
   const handleDismissBanner = () => {
-    if (bestUpdate) {
-      writeDismissedVersion(bestUpdate.version);
+    if (bestUpdate && !manualPreviewMode) {
+      writeDismissedVersion(getReleaseDismissKey(bestUpdate));
     }
     setBannerDismissed(true);
   };
 
   const handleInstallUpdate = () => {
     if (!bestUpdate) return;
-    writeDismissedVersion(bestUpdate.version);
+    if (!manualPreviewMode) {
+      writeDismissedVersion(getReleaseDismissKey(bestUpdate));
+    }
     setInstallPhase('downloading');
-    setInstallMessage(`Downloading iClient v${bestUpdate.version}...`);
+    setInstallMessage(
+      isApkRuntime
+        ? `Downloading iClient v${bestUpdate.version}...`
+        : `Opening iClient v${bestUpdate.version} APK download...`,
+    );
     const mode = downloadAndInstallClientApk(bestUpdate.downloadUrl, bestUpdate.version);
     if (mode === 'browser') {
       setInstallPhase('browser_fallback');
-      setInstallMessage('Opened download link in your browser.');
+      setInstallMessage('Opened APK download link in your browser.');
     }
   };
 
@@ -247,7 +285,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
 
   return (
     <>
-      {/* Compact top bar when update is available and popup is closed */}
+      {/* Compact top bar when update is available and popup is minimized */}
       {bestUpdate && !popupOpen && !bannerDismissed && (
         <aside
           aria-label="App Update Available"
@@ -260,7 +298,15 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
           >
             <ArrowUpCircle className="w-4 h-4 text-blue-400 shrink-0" />
             <span className="truncate">
-              Update <strong className="font-semibold">v{bestUpdate.version}</strong> ready · Tap to install
+              {isApkRuntime ? (
+                <>
+                  Update <strong className="font-semibold">v{bestUpdate.version}</strong> ready · Tap to install
+                </>
+              ) : (
+                <>
+                  iClient Android App <strong className="font-semibold">v{bestUpdate.version}</strong> available · Tap to download
+                </>
+              )}
             </span>
           </button>
 
@@ -271,7 +317,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
               className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold whitespace-nowrap transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              Update
+              {isApkRuntime ? 'Update' : 'Get APK'}
             </button>
             <button
               type="button"
@@ -285,7 +331,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
         </aside>
       )}
 
-      {/* Full Update Popup Dialog (auto-opens on detection OR manually from More -> App Updates) */}
+      {/* Full Update Popup Dialog (auto-opens on detection OR manually from More / Admin Preview) */}
       {popupOpen && (
         <div
           role="dialog"
@@ -316,11 +362,17 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
                 <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 leading-tight">
                     {bestUpdate
-                      ? `Update Available · v${bestUpdate.version}`
+                      ? isApkRuntime
+                        ? `Update Available · v${bestUpdate.version}`
+                        : `iClient Android APK · v${bestUpdate.version}`
                       : 'iClient App Updates'}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                    Installed v{installedVersion} · Build {installedCode}
+                    {isApkRuntime
+                      ? `Installed v${installedVersion} · Build ${installedCode}`
+                      : bestUpdate
+                        ? `Latest mobile release${bestUpdate.versionCode ? ` · Build ${bestUpdate.versionCode}` : ''}`
+                        : `Current APK baseline v${installedVersion} · Build ${installedCode}`}
                   </p>
                 </div>
               </div>
@@ -340,7 +392,9 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
               <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 p-4 space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
-                    v{installedVersion} → v{bestUpdate.version}
+                    {isApkRuntime
+                      ? `v${installedVersion} → v${bestUpdate.version}`
+                      : `Version ${bestUpdate.version}`}
                   </span>
                   <span className="text-slate-500 dark:text-slate-400 tabular-nums">
                     {bestUpdate.source === 'github' ? 'GitHub Release' : 'Firebase Release'}
@@ -356,7 +410,9 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
               <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 p-4 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 {checkingAll
                   ? 'Checking GitHub Releases and Firebase for a newer APK build...'
-                  : `You are running the latest available version (v${installedVersion}).`}
+                  : isApkRuntime
+                    ? `You are running the latest available version (v${installedVersion}).`
+                    : 'No APK release has been published yet in Admin Control → APK Updates.'}
               </div>
             )}
 
@@ -430,7 +486,9 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
                     <span>
                       {installPhase === 'downloading'
                         ? 'Downloading Update...'
-                        : `Download & Update to v${bestUpdate.version}`}
+                        : isApkRuntime
+                          ? `Download & Update to v${bestUpdate.version}`
+                          : `Download iClient APK (v${bestUpdate.version})`}
                     </span>
                   </button>
 
@@ -457,7 +515,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
                   <button
                     type="button"
                     disabled={checkingAll}
-                    onClick={() => void runManualCheck()}
+                    onClick={() => void runManualCheck(manualPreviewMode || treatFirebaseAsAvailable)}
                     className="min-h-[46px] px-3 rounded-xl bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${checkingAll ? 'animate-spin' : ''}`} />

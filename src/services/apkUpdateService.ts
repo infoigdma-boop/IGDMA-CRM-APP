@@ -18,9 +18,14 @@ export interface ApkReleaseCandidate {
   downloadUrl: string;
   releaseNotes?: string;
   publishedAt?: string;
+  updatedAtMs?: number;
   sizeBytes?: number;
   source: 'github' | 'firebase';
   tagName?: string;
+}
+
+export function getReleaseDismissKey(candidate: ApkReleaseCandidate): string {
+  return `${candidate.version}#${candidate.versionCode ?? 0}#${candidate.updatedAtMs ?? 0}`;
 }
 
 export interface GitHubCheckResult {
@@ -170,6 +175,7 @@ export function evaluateFirebaseReleaseData(
   data: Partial<ClientAppReleaseConfig> | null | undefined,
   installedVersion: string,
   installedCode: number,
+  treatPublishedAsAvailable = false,
 ): FirebaseCheckResult {
   const checkedAt = Date.now();
   if (!data) {
@@ -183,6 +189,8 @@ export function evaluateFirebaseReleaseData(
   const rawVer = typeof data.version === 'string' ? data.version.trim() : '';
   const downloadUrl = typeof data.downloadUrl === 'string' ? data.downloadUrl.trim() : '';
   const versionCode = typeof data.versionCode === 'number' ? data.versionCode : undefined;
+  const updatedAtMs =
+    typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : undefined;
 
   if (!rawVer || !parseSemver(rawVer) || !isSafeHttpsUrl(downloadUrl)) {
     return {
@@ -198,10 +206,11 @@ export function evaluateFirebaseReleaseData(
     versionCode,
     downloadUrl,
     releaseNotes: typeof data.releaseNotes === 'string' ? data.releaseNotes.trim() : undefined,
+    updatedAtMs,
     source: 'firebase',
   };
 
-  if (isCandidateNewer(candidate, installedVersion, installedCode)) {
+  if (treatPublishedAsAvailable || isCandidateNewer(candidate, installedVersion, installedCode)) {
     return {
       status: 'found',
       candidate,
@@ -218,17 +227,25 @@ export function evaluateFirebaseReleaseData(
   };
 }
 
-export async function fetchFirebaseApkRelease(): Promise<FirebaseCheckResult> {
+export async function fetchFirebaseApkRelease(
+  treatPublishedAsAvailable = false,
+): Promise<FirebaseCheckResult> {
   const { version: installedVersion, versionCode: installedCode } = getInstalledApkVersion();
   try {
     const snap = await getDoc(doc(db, 'crm_settings', 'client_app_release'));
     if (!snap.exists()) {
-      return evaluateFirebaseReleaseData(null, installedVersion, installedCode);
+      return evaluateFirebaseReleaseData(
+        null,
+        installedVersion,
+        installedCode,
+        treatPublishedAsAvailable,
+      );
     }
     return evaluateFirebaseReleaseData(
       snap.data() as Partial<ClientAppReleaseConfig>,
       installedVersion,
       installedCode,
+      treatPublishedAsAvailable,
     );
   } catch (err) {
     return {
@@ -413,10 +430,10 @@ export async function fetchGitHubApkRelease(forceRefresh = false): Promise<GitHu
   }
 }
 
-export function requestOpenApkUpdateModal(forceCheck = false): void {
+export function requestOpenApkUpdateModal(forceCheck = false, forcePreview = false): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(
-    new CustomEvent(APK_UPDATE_MODAL_EVENT, { detail: { forceCheck } }),
+    new CustomEvent(APK_UPDATE_MODAL_EVENT, { detail: { forceCheck, forcePreview } }),
   );
 }
 
