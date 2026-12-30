@@ -9,6 +9,17 @@ interface NativeIClientBridge {
   getAppVersion?: () => string;
   isOnline?: () => boolean;
   showUpdateNotification?: (version: string, downloadUrl: string) => void;
+  showAppNotification?: (
+    id: string,
+    title: string,
+    body: string,
+    linkTab: string,
+    priority: string,
+  ) => void;
+  areNotificationsEnabled?: () => boolean;
+  requestNotificationPermission?: () => void;
+  consumePendingEmailSignInLink?: () => string;
+  consumePendingNavTab?: () => string;
 }
 
 export interface NativeAppVersionInfo {
@@ -21,6 +32,9 @@ declare global {
     iClientAndroid?: NativeIClientBridge;
     __iClientBack?: () => 'handled' | 'pass';
     __iClientGoogleAuthCallback?: (idToken: string | null, errorMsg: string | null) => void;
+    __iClientEmailLinkCallback?: (link: string) => 'consumed' | void;
+    __iClientNavigateCallback?: (tab: string) => 'consumed' | void;
+    __iClientNotificationPermCallback?: (granted: boolean) => void;
   }
 }
 
@@ -72,6 +86,79 @@ export function notifyAndroidUpdate(version: string, downloadUrl: string): void 
   } catch {
     // Ignore outside Android shell
   }
+}
+
+export function consumePendingEmailSignInLink(): string | null {
+  if (typeof window === 'undefined' || !window.iClientAndroid?.consumePendingEmailSignInLink) {
+    return null;
+  }
+  try {
+    const raw = window.iClientAndroid.consumePendingEmailSignInLink();
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function consumePendingNavTab(): string | null {
+  if (typeof window === 'undefined' || !window.iClientAndroid?.consumePendingNavTab) {
+    return null;
+  }
+  try {
+    const raw = window.iClientAndroid.consumePendingNavTab();
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function notifyAndroidAppAlert(params: {
+  id: string;
+  title: string;
+  body: string;
+  linkTab?: string;
+  priority?: string;
+}): void {
+  if (typeof window === 'undefined' || !window.iClientAndroid?.showAppNotification) {
+    return;
+  }
+  try {
+    window.iClientAndroid.showAppNotification(
+      params.id || '',
+      (params.title || '').trim(),
+      (params.body || '').trim(),
+      (params.linkTab || 'notifications').trim(),
+      (params.priority || 'normal').trim(),
+    );
+  } catch {
+    // Ignore outside Android shell
+  }
+}
+
+export function areAndroidNotificationsEnabled(): boolean | null {
+  if (typeof window === 'undefined' || !window.iClientAndroid?.areNotificationsEnabled) {
+    return null;
+  }
+  try {
+    return Boolean(window.iClientAndroid.areNotificationsEnabled());
+  } catch {
+    return null;
+  }
+}
+
+export function requestAndroidNotificationPermission(): void {
+  if (typeof window === 'undefined' || !window.iClientAndroid?.requestNotificationPermission) {
+    return;
+  }
+  try {
+    window.iClientAndroid.requestNotificationPermission();
+  } catch {
+    // Ignore outside Android shell
+  }
+}
+
+export function buildIClientAuthDeepLink(httpsSignInUrl: string): string {
+  return `iclient://auth?link=${encodeURIComponent(httpsSignInUrl)}`;
 }
 
 export function signInWithNativeGoogle(serverClientId: string): Promise<string> {

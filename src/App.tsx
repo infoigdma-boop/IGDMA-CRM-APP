@@ -4,13 +4,20 @@ import { ThemeProvider } from './context/ThemeContext';
 import { SiteConfigProvider, useSiteConfig } from './context/SiteConfigContext';
 import { ToastProvider } from './components/ui/Toast';
 import { CLIENT_APK_ALLOWED_TABS, ICLIENT_APP_NAME, IS_CLIENT_APK } from './config/appMode';
-import { openSafeExternalUrl } from './utils/androidBridge';
+import {
+  buildIClientAuthDeepLink,
+  consumePendingNavTab,
+  isAndroidNativeShell,
+  openSafeExternalUrl,
+} from './utils/androidBridge';
 import { DEFAULT_LOGO_URL } from './types/crm';
+import { ArrowRight, Mail, Smartphone } from 'lucide-react';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ClientUpdateBanner } from './components/ui/ClientUpdateBanner';
 import { AppShell, NAV_ITEMS } from './components/layout/AppShell';
 import { AuthPage } from './pages/AuthPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
+import { FeedPage } from './pages/FeedPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { LeadsPage } from './pages/LeadsPage';
 import { AuditsPage } from './pages/AuditsPage';
@@ -38,10 +45,150 @@ import type { AdminCmsTab, AppTab } from './types/crm';
 const VALID_TABS = new Set<AppTab>(NAV_ITEMS.map((i) => i.id));
 
 function parseHashTab(): AppTab {
-  if (typeof window === 'undefined') return 'dashboard';
+  if (typeof window === 'undefined') return 'feed';
   const raw = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase() as AppTab;
-  return VALID_TABS.has(raw) ? raw : 'dashboard';
+  return VALID_TABS.has(raw) ? raw : 'feed';
 }
+
+const EmailLinkHandoffScreen: React.FC<{
+  linkUrl: string;
+  onContinueInBrowser: () => Promise<void>;
+  onCancel: () => void;
+}> = ({ linkUrl, onContinueInBrowser, onCancel }) => {
+  const deepLinkUrl = buildIClientAuthDeepLink(linkUrl);
+
+  useEffect(() => {
+    const isAndroidBrowser = /android/i.test(navigator.userAgent || '');
+    if (!isAndroidBrowser) return;
+    const timer = window.setTimeout(() => {
+      window.location.href = deepLinkUrl;
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [deepLinkUrl]);
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-5 safe-top safe-bottom">
+      <div className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-6 text-center shadow-sm space-y-5">
+        <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200 p-2.5 mx-auto flex items-center justify-center shadow-2xs">
+          <img src={DEFAULT_LOGO_URL} alt="iClient" className="w-full h-full object-contain" />
+        </div>
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 uppercase tracking-wider">
+            <Smartphone className="w-3.5 h-3.5" />
+            <span>Magic Sign-In Link Ready</span>
+          </div>
+          <h2 className="font-display text-xl font-bold text-slate-900">
+            Open in iClient App
+          </h2>
+          <p className="text-sm text-slate-500 leading-relaxed">
+            Tap below to launch your <strong>iClient</strong> Android app and sign in automatically without a password.
+          </p>
+        </div>
+        <div className="space-y-2.5 pt-1">
+          <a
+            href={deepLinkUrl}
+            className="w-full min-h-[48px] px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+          >
+            <span>Open iClient App &amp; Sign In</span>
+            <ArrowRight className="w-4 h-4" />
+          </a>
+          <button
+            type="button"
+            onClick={() => void onContinueInBrowser()}
+            className="w-full min-h-[44px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            Continue in this browser instead
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="w-full min-h-[40px] text-xs font-medium text-slate-500 hover:text-slate-800"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const ConfirmMagicLinkEmailScreen: React.FC<{
+  linkUrl: string;
+  submitting: boolean;
+  error: string | null;
+  onConfirm: (email: string) => Promise<void>;
+  onCancel: () => void;
+}> = ({ submitting, error, onConfirm, onCancel }) => {
+  const [confirmEmail, setConfirmEmail] = useState('');
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!confirmEmail.trim()) return;
+    void onConfirm(confirmEmail.trim());
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-5 safe-top safe-bottom">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-5"
+      >
+        <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 p-2 mx-auto flex items-center justify-center shadow-2xs">
+          <img src={DEFAULT_LOGO_URL} alt="iClient" className="w-full h-full object-contain" />
+        </div>
+        <div className="text-center space-y-1.5">
+          <h2 className="font-display text-xl font-bold text-slate-900">
+            Confirm your email address
+          </h2>
+          <p className="text-sm text-slate-500 leading-relaxed">
+            For security, re-enter the email address that received this sign-in link to finish logging in.
+          </p>
+        </div>
+        {error && (
+          <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 leading-relaxed">
+            {error}
+          </div>
+        )}
+        <div>
+          <label htmlFor="confirm-magic-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
+            Client Email
+          </label>
+          <div className="relative">
+            <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="confirm-magic-email"
+              type="email"
+              required
+              autoFocus
+              autoComplete="email"
+              value={confirmEmail}
+              onChange={(e) => setConfirmEmail(e.target.value)}
+              placeholder="client@company.com"
+              className="w-full h-12 pl-10 pr-4 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+            />
+          </div>
+        </div>
+        <div className="space-y-2">
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full min-h-[48px] px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+          >
+            <span>{submitting ? 'Signing in...' : 'Complete Sign In'}</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="w-full min-h-[40px] text-xs font-medium text-slate-500 hover:text-slate-800"
+          >
+            Back to Sign In
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
 
 const WorkspaceRouter: React.FC = () => {
   const {
@@ -50,6 +197,13 @@ const WorkspaceRouter: React.FC = () => {
     loading,
     needsVerification,
     profileError,
+    error,
+    pendingEmailLinkUrl,
+    emailLinkHandoffUrl,
+    emailLinkSubmitting,
+    completeMagicSignInLink,
+    continueMagicLinkInBrowser,
+    clearPendingEmailLink,
     retryLoadProfile,
     signOut,
   } = useAuth();
@@ -86,12 +240,38 @@ const WorkspaceRouter: React.FC = () => {
         return;
       }
       if (!window.location.hash || window.location.hash === '#' || window.location.hash === '#/') {
-        setActiveTab('dashboard');
-        window.location.hash = '#/dashboard';
+        setActiveTab('feed');
+        window.location.hash = '#/feed';
       }
     } catch {
       // ignore storage errors
     }
+  }, [profile]);
+
+  useEffect(() => {
+    if (!profile || !isAndroidNativeShell()) return;
+
+    const applyNavTab = (rawTab: string) => {
+      const candidate = rawTab.trim().toLowerCase() as AppTab;
+      if (!VALID_TABS.has(candidate)) return;
+      if (IS_CLIENT_APK && !CLIENT_APK_ALLOWED_TABS.has(candidate)) return;
+      setActiveTab(candidate);
+      setSearchQuery('');
+      if (window.location.hash !== `#/${candidate}`) {
+        window.location.hash = `#/${candidate}`;
+      }
+    };
+
+    const queued = consumePendingNavTab();
+    if (queued) applyNavTab(queued);
+
+    window.__iClientNavigateCallback = (tab: string) => {
+      applyNavTab(tab);
+      return 'consumed';
+    };
+    return () => {
+      window.__iClientNavigateCallback = undefined;
+    };
   }, [profile]);
 
   const handleNavigate = (tab: AppTab, nextAdminSection?: AdminCmsTab) => {
@@ -114,6 +294,52 @@ const WorkspaceRouter: React.FC = () => {
         />
         <div className="w-7 h-7 border-2 border-slate-300 dark:border-slate-700 border-t-blue-600 rounded-full animate-spin" />
         <p className="text-xs text-slate-500 dark:text-slate-400">Loading workspace...</p>
+      </div>
+    );
+  }
+
+  if (emailLinkHandoffUrl && !firebaseUser) {
+    return (
+      <EmailLinkHandoffScreen
+        linkUrl={emailLinkHandoffUrl}
+        onContinueInBrowser={continueMagicLinkInBrowser}
+        onCancel={clearPendingEmailLink}
+      />
+    );
+  }
+
+  if (pendingEmailLinkUrl && !firebaseUser) {
+    return (
+      <ConfirmMagicLinkEmailScreen
+        linkUrl={pendingEmailLinkUrl}
+        submitting={emailLinkSubmitting}
+        error={error}
+        onConfirm={async (addr) => {
+          try {
+            await completeMagicSignInLink(pendingEmailLinkUrl, addr);
+          } catch {
+            // Error displayed by screen
+          }
+        }}
+        onCancel={clearPendingEmailLink}
+      />
+    );
+  }
+
+  if (emailLinkSubmitting) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-4">
+        <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 p-2 flex items-center justify-center shadow-2xs">
+          <img
+            src={DEFAULT_LOGO_URL}
+            alt="iClient"
+            className="w-full h-full object-contain"
+          />
+        </div>
+        <div className="w-7 h-7 border-2 border-slate-300 dark:border-slate-700 border-t-blue-600 rounded-full animate-spin" />
+        <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
+          Signing you in from your email link...
+        </p>
       </div>
     );
   }
@@ -243,6 +469,8 @@ const WorkspaceRouter: React.FC = () => {
 
   const renderPage = () => {
     switch (activeTab) {
+      case 'feed':
+        return <FeedPage onNavigate={handleNavigate} />;
       case 'dashboard':
         return (
           <DashboardPage
@@ -404,7 +632,7 @@ export default function App() {
           <AuthProvider>
             <SiteConfigProvider>
               <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-                {IS_CLIENT_APK && <ClientUpdateBanner currentVersion="1.1.2" />}
+                {IS_CLIENT_APK && <ClientUpdateBanner currentVersion="1.2.0" />}
                 <div className="flex-1 flex flex-col">
                   <WorkspaceRouter />
                 </div>

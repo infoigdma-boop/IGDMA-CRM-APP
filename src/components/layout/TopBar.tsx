@@ -31,6 +31,12 @@ import {
   requestBrowserNotificationPermission,
   showBrowserNotification,
 } from '../../services/notificationService';
+import {
+  areAndroidNotificationsEnabled,
+  isAndroidNativeShell,
+  notifyAndroidAppAlert,
+  requestAndroidNotificationPermission,
+} from '../../utils/androidBridge';
 import { IS_CLIENT_APK } from '../../config/appMode';
 import { isOwnerOrAdminRole, type AppTab, type CrmNotification, type NotificationCategory } from '../../types/crm';
 
@@ -97,6 +103,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [browserPerm, setBrowserPerm] = useState<NotificationPermission | 'unsupported'>(() =>
     getBrowserNotificationPermission(),
   );
+  const [androidNotifEnabled, setAndroidNotifEnabled] = useState<boolean | null>(() =>
+    areAndroidNotificationsEnabled(),
+  );
 
   const notifRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
@@ -142,9 +151,21 @@ export const TopBar: React.FC<TopBarProps> = ({
               playNotificationChime();
             }
             if (prefs.browserPushEnabled) {
-              showBrowserNotification(latest.title, latest.body, () => {
-                if (latest.linkTab) onNavigate(latest.linkTab);
-              });
+              if (isAndroidNativeShell()) {
+                fresh.slice(0, 3).forEach((item) => {
+                  notifyAndroidAppAlert({
+                    id: item.id,
+                    title: item.title,
+                    body: item.body,
+                    linkTab: item.linkTab || 'notifications',
+                    priority: item.priority || 'normal',
+                  });
+                });
+              } else {
+                showBrowserNotification(latest.title, latest.body, () => {
+                  if (latest.linkTab) onNavigate(latest.linkTab);
+                });
+              }
             }
           }
         }
@@ -157,6 +178,26 @@ export const TopBar: React.FC<TopBarProps> = ({
     );
     return unsub;
   }, [authReady, uid, showToast, onNavigate]);
+
+  useEffect(() => {
+    if (!isAndroidNativeShell()) return;
+    window.__iClientNotificationPermCallback = (granted: boolean) => {
+      setAndroidNotifEnabled(Boolean(granted));
+      if (granted) {
+        showToast('Mobile alerts enabled', 'success', 'Notifications will now appear in your phone notification bar.');
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        setAndroidNotifEnabled(areAndroidNotificationsEnabled());
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.__iClientNotificationPermCallback = undefined;
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [showToast]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -325,7 +366,22 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </div>
               </div>
 
-              {browserPerm === 'default' && (
+              {androidNotifEnabled === false && (
+                <div className="px-4 py-2.5 bg-accent-soft border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-700 dark:text-slate-200">
+                    Show alerts in your mobile notification bar?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => requestAndroidNotificationPermission()}
+                    className="px-2.5 py-1 rounded-md bg-accent text-white text-[11px] font-medium shrink-0"
+                  >
+                    Enable
+                  </button>
+                </div>
+              )}
+
+              {androidNotifEnabled === null && browserPerm === 'default' && (
                 <div className="px-4 py-2.5 bg-accent-soft border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-700 dark:text-slate-200">
                     Enable instant browser alerts?

@@ -8,6 +8,7 @@ import {
   ALL_ROLES,
   DEFAULT_ADMIN_CMS,
   DEFAULT_DASHBOARD_WIDGETS,
+  DEFAULT_FEED_GROUPS,
   DEFAULT_LOGO_URL,
   DEFAULT_MENU_ITEMS,
   DEFAULT_PERMISSIONS,
@@ -19,6 +20,7 @@ import {
   type AnnouncementTone,
   type AppTab,
   type DashboardWidgetConfig,
+  type FeedGroupConfig,
   type MenuItemConfig,
   type QuickLinkConfig,
   type RoleCapabilityKey,
@@ -85,7 +87,7 @@ function mergeWithDefaults(raw: Partial<AdminCmsConfig> | undefined): AdminCmsCo
   }
   const mergedMenus: MenuItemConfig[] = DEFAULT_MENU_ITEMS.map((def, idx) => {
     const found = rawMenuMap.get(def.id);
-    const isLocked = def.id === 'dashboard' || def.id === 'admin';
+    const isLocked = def.id === 'feed' || def.id === 'dashboard' || def.id === 'admin';
     return {
       id: def.id,
       label: clampStr(found?.label || def.label, 40) || def.label,
@@ -128,8 +130,8 @@ function mergeWithDefaults(raw: Partial<AdminCmsConfig> | undefined): AdminCmsCo
     const fallbackRoles = DEFAULT_PERMISSIONS[tab] ?? ['Owner', 'Admin'];
     const rawRoles = Array.isArray(rawPerms[tab]) ? rawPerms[tab]! : fallbackRoles;
     const roleSet = new Set<UserRole>(['Owner']);
-    if (tab === 'dashboard') {
-      // Every role can always return to the dashboard home
+    if (tab === 'feed' || tab === 'dashboard') {
+      // Every role can always return to the Feed and Dashboard home views
       for (const r of ALL_ROLES) roleSet.add(r);
     } else {
       for (const r of rawRoles) {
@@ -241,6 +243,32 @@ function mergeWithDefaults(raw: Partial<AdminCmsConfig> | undefined): AdminCmsCo
     },
     permissions: mergedPerms,
     roleCapabilities: mergedCaps,
+    feedGroups: (() => {
+      const rawGroups = Array.isArray(raw.feedGroups) && raw.feedGroups.length > 0
+        ? raw.feedGroups
+        : DEFAULT_FEED_GROUPS;
+      const seen = new Set<string>();
+      const cleaned: FeedGroupConfig[] = [];
+      for (const g of rawGroups.slice(0, 30)) {
+        const cleanId = clampStr(String(g?.id || '').toLowerCase().replace(/[^a-z0-9_-]/g, '_'), 40);
+        const cleanLabel = clampStr(String(g?.label || ''), 32);
+        if (!cleanId || !cleanLabel || seen.has(cleanId)) continue;
+        seen.add(cleanId);
+        cleaned.push({
+          id: cleanId,
+          label: cleanLabel,
+          order: typeof g?.order === 'number' ? g.order : cleaned.length,
+          visible: cleanId === 'all' ? true : g?.visible !== false,
+          isDefault: Boolean(g?.isDefault || DEFAULT_FEED_GROUPS.some((d) => d.id === cleanId)),
+        });
+      }
+      if (!seen.has('all')) {
+        cleaned.unshift({ id: 'all', label: 'All', order: -1, visible: true, isDefault: true });
+      }
+      return cleaned
+        .sort((a, b) => (a.id === 'all' ? -1 : b.id === 'all' ? 1 : a.order - b.order))
+        .map((g, idx) => ({ ...g, order: idx }));
+    })(),
     updatedAt: raw.updatedAt ?? null,
     updatedBy: raw.updatedBy,
   };
@@ -301,6 +329,13 @@ export function sanitizeAdminCmsForWrite(next: AdminCmsConfig, updatedBy: string
     },
     permissions: clean.permissions,
     roleCapabilities: clean.roleCapabilities,
+    feedGroups: (clean.feedGroups || DEFAULT_FEED_GROUPS).slice(0, 30).map((g, idx) => ({
+      id: clampStr(g.id, 40),
+      label: clampStr(g.label, 32),
+      order: idx,
+      visible: g.id === 'all' ? true : Boolean(g.visible),
+      isDefault: Boolean(g.isDefault),
+    })),
     updatedAt: serverTimestamp(),
     updatedBy: clampStr(updatedBy, 200),
   };

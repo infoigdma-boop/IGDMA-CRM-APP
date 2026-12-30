@@ -77,6 +77,7 @@ export type PaymentVerificationStatus = 'Pending Verification' | 'Verified' | 'R
 export type ChatRoomType = 'channel' | 'dm' | 'client';
 
 export type AppTab =
+  | 'feed'
   | 'dashboard'
   | 'leads'
   | 'audits'
@@ -940,6 +941,7 @@ export type AdminCmsTab =
   | 'branding'
   | 'announcement'
   | 'notifications'
+  | 'feed_groups'
   | 'menus'
   | 'dashboard'
   | 'services'
@@ -1043,6 +1045,78 @@ export interface RoleCapabilityDef {
   dbNote?: string;
 }
 
+export type FeedReactionType = 'like' | 'love' | 'celebrate' | 'support' | 'insightful';
+
+export interface FeedGroupConfig {
+  id: string;
+  label: string;
+  order: number;
+  visible: boolean;
+  isDefault?: boolean;
+}
+
+export interface CrmClientPublicProfile {
+  clientId: string;
+  clientName: string;
+  runningProjectCount: number;
+  runningProjectTypes: string[];
+  runningProjectTitles: string[];
+  exactInvestedUsd: number;
+  currency: Currency;
+  updatedAt: Timestamp | null;
+}
+
+export interface CrmFeedPost {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorRole: 'Client' | 'Agency';
+  authorPhotoUrl?: string;
+  clientId?: string;
+  clientName?: string;
+  groupId: string;
+  groupLabel: string;
+  body: string;
+  imageUrls?: string[];
+  projectType?: string;
+  investedAmountUsd?: number;
+  runningProjectCount?: number;
+  pinned?: boolean;
+  reactionCount: number;
+  reactionBreakdown?: Partial<Record<FeedReactionType, number>>;
+  commentCount: number;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface CrmFeedComment {
+  id: string;
+  postId: string;
+  authorUid: string;
+  authorName: string;
+  authorRole: 'Client' | 'Agency';
+  authorPhotoUrl?: string;
+  body: string;
+  createdAt: Timestamp | null;
+}
+
+export interface CrmFeedReaction {
+  uid: string;
+  displayName: string;
+  role: 'Client' | 'Agency';
+  type: FeedReactionType;
+  updatedAt: Timestamp | null;
+}
+
+export const DEFAULT_FEED_GROUPS: FeedGroupConfig[] = [
+  { id: 'all', label: 'All', order: 0, visible: true, isDefault: true },
+  { id: 'seo', label: 'SEO', order: 1, visible: true, isDefault: true },
+  { id: 'paid_ads', label: 'Paid Ads', order: 2, visible: true, isDefault: true },
+  { id: 'web_dev', label: 'Web Dev', order: 3, visible: true, isDefault: true },
+  { id: 'design', label: 'Design', order: 4, visible: true, isDefault: true },
+  { id: 'updates', label: 'Updates', order: 5, visible: true, isDefault: true },
+];
+
 export interface AdminCmsConfig {
   branding: BrandingConfig;
   announcement: AnnouncementConfig;
@@ -1051,6 +1125,7 @@ export interface AdminCmsConfig {
   dashboard: DashboardConfig;
   permissions: Partial<Record<AppTab, UserRole[]>>;
   roleCapabilities?: Partial<Record<RoleCapabilityKey, UserRole[]>>;
+  feedGroups?: FeedGroupConfig[];
   updatedAt?: Timestamp | null;
   updatedBy?: string;
 }
@@ -1220,28 +1295,29 @@ export const ACCENT_PRESETS: Record<
 };
 
 export const DEFAULT_MENU_ITEMS: MenuItemConfig[] = [
-  { id: 'dashboard', label: 'Dashboard', section: 'Core', order: 0, visible: true, mobilePinned: true },
-  { id: 'ichat', label: 'iChat', section: 'Core', order: 1, visible: true, mobilePinned: true },
-  { id: 'notifications', label: 'Notifications', section: 'Core', order: 2, visible: true, mobilePinned: false },
-  { id: 'leads', label: 'Leads', section: 'Sales', order: 3, visible: true, mobilePinned: false },
-  { id: 'audits', label: 'Website Audits', section: 'Sales', order: 4, visible: true, mobilePinned: false },
-  { id: 'proposals', label: 'Proposals', section: 'Sales', order: 5, visible: true, mobilePinned: false },
-  { id: 'deals', label: 'Deals', section: 'Sales', order: 6, visible: true, mobilePinned: false },
-  { id: 'services', label: 'Services', section: 'Sales', order: 7, visible: true, mobilePinned: false },
-  { id: 'orders', label: 'Orders', section: 'Sales', order: 8, visible: true, mobilePinned: false },
-  { id: 'clients', label: 'Clients', section: 'Delivery', order: 9, visible: true, mobilePinned: false },
-  { id: 'projects', label: 'Projects', section: 'Delivery', order: 10, visible: true, mobilePinned: true },
-  { id: 'tasks', label: 'Tasks', section: 'Delivery', order: 11, visible: true, mobilePinned: true },
-  { id: 'reports', label: 'Work Reports', section: 'Delivery', order: 12, visible: true, mobilePinned: false },
-  { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 13, visible: true, mobilePinned: false },
-  { id: 'workdiary', label: 'Work Diary', section: 'Delivery', order: 14, visible: true, mobilePinned: false },
-  { id: 'files', label: 'Files', section: 'Delivery', order: 15, visible: true, mobilePinned: false },
-  { id: 'finance', label: 'Finance', section: 'Operations', order: 16, visible: true, mobilePinned: false },
-  { id: 'approvals', label: 'Approvals', section: 'Operations', order: 17, visible: true, mobilePinned: false },
-  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 18, visible: true, mobilePinned: false },
-  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 19, visible: true, mobilePinned: false },
-  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 20, visible: true, mobilePinned: false },
-  { id: 'settings', label: 'Settings', section: 'Administration', order: 21, visible: true, mobilePinned: false },
+  { id: 'feed', label: 'Feed', section: 'Core', order: 0, visible: true, mobilePinned: true },
+  { id: 'dashboard', label: 'Dashboard', section: 'Core', order: 1, visible: true, mobilePinned: false },
+  { id: 'ichat', label: 'iChat', section: 'Core', order: 2, visible: true, mobilePinned: true },
+  { id: 'notifications', label: 'Notifications', section: 'Core', order: 3, visible: true, mobilePinned: false },
+  { id: 'leads', label: 'Leads', section: 'Sales', order: 4, visible: true, mobilePinned: false },
+  { id: 'audits', label: 'Website Audits', section: 'Sales', order: 5, visible: true, mobilePinned: false },
+  { id: 'proposals', label: 'Proposals', section: 'Sales', order: 6, visible: true, mobilePinned: false },
+  { id: 'deals', label: 'Deals', section: 'Sales', order: 7, visible: true, mobilePinned: false },
+  { id: 'services', label: 'Services', section: 'Sales', order: 8, visible: true, mobilePinned: false },
+  { id: 'orders', label: 'Orders', section: 'Sales', order: 9, visible: true, mobilePinned: false },
+  { id: 'clients', label: 'Clients', section: 'Delivery', order: 10, visible: true, mobilePinned: false },
+  { id: 'projects', label: 'Projects', section: 'Delivery', order: 11, visible: true, mobilePinned: true },
+  { id: 'tasks', label: 'Tasks', section: 'Delivery', order: 12, visible: true, mobilePinned: true },
+  { id: 'reports', label: 'Work Reports', section: 'Delivery', order: 13, visible: true, mobilePinned: false },
+  { id: 'timelogs', label: 'Time Logs', section: 'Delivery', order: 14, visible: true, mobilePinned: false },
+  { id: 'workdiary', label: 'Work Diary', section: 'Delivery', order: 15, visible: true, mobilePinned: false },
+  { id: 'files', label: 'Files', section: 'Delivery', order: 16, visible: true, mobilePinned: false },
+  { id: 'finance', label: 'Finance', section: 'Operations', order: 17, visible: true, mobilePinned: false },
+  { id: 'approvals', label: 'Approvals', section: 'Operations', order: 18, visible: true, mobilePinned: false },
+  { id: 'team', label: 'Team & Audit', section: 'Operations', order: 19, visible: true, mobilePinned: false },
+  { id: 'sheets', label: 'Sheets Studio', section: 'Operations', order: 20, visible: true, mobilePinned: false },
+  { id: 'admin', label: 'Admin Control', section: 'Administration', order: 21, visible: true, mobilePinned: false },
+  { id: 'settings', label: 'Settings', section: 'Administration', order: 22, visible: true, mobilePinned: false },
 ];
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
@@ -1254,6 +1330,7 @@ export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
 ];
 
 export const DEFAULT_PERMISSIONS: Partial<Record<AppTab, UserRole[]>> = {
+  feed: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   dashboard: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   ichat: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   notifications: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
@@ -1320,4 +1397,5 @@ export const DEFAULT_ADMIN_CMS: AdminCmsConfig = {
   },
   permissions: DEFAULT_PERMISSIONS,
   roleCapabilities: DEFAULT_ROLE_CAPABILITIES,
+  feedGroups: DEFAULT_FEED_GROUPS,
 };

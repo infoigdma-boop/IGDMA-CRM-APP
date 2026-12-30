@@ -283,7 +283,7 @@ service cloud.firestore {
 
     function isValidAdminCms(data) {
       return data.keys().hasAll(['branding', 'announcement', 'hero', 'menuItems', 'dashboard', 'permissions', 'updatedAt', 'updatedBy'])
-        && data.keys().hasOnly(['branding', 'announcement', 'hero', 'menuItems', 'dashboard', 'permissions', 'roleCapabilities', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['branding', 'announcement', 'hero', 'menuItems', 'dashboard', 'permissions', 'roleCapabilities', 'feedGroups', 'updatedAt', 'updatedBy'])
         && data.branding is map
         && data.branding.keys().hasAll(['wordmark', 'agencyName', 'tagline', 'logoUrl', 'footerNote', 'accentPreset'])
         && data.branding.keys().hasOnly(['wordmark', 'agencyName', 'tagline', 'logoUrl', 'footerNote', 'accentPreset'])
@@ -316,8 +316,76 @@ service cloud.firestore {
         && data.dashboard.quickLinks is list && data.dashboard.quickLinks.size() <= 12
         && data.permissions is map && data.permissions.size() <= 30
         && (!('roleCapabilities' in data) || (data.roleCapabilities is map && data.roleCapabilities.size() <= 30))
+        && (!('feedGroups' in data) || (data.feedGroups is list && data.feedGroups.size() <= 30))
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() <= 200;
+    }
+
+    function isValidClientPublicProfile(data) {
+      return data.keys().hasAll(['clientId', 'clientName', 'runningProjectCount', 'runningProjectTypes', 'runningProjectTitles', 'exactInvestedUsd', 'currency', 'updatedAt'])
+        && data.keys().hasOnly(['clientId', 'clientName', 'runningProjectCount', 'runningProjectTypes', 'runningProjectTitles', 'exactInvestedUsd', 'currency', 'updatedAt'])
+        && isValidId(data.clientId)
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 140
+        && data.runningProjectCount is number && data.runningProjectCount >= 0 && data.runningProjectCount <= 1000
+        && data.runningProjectTypes is list && data.runningProjectTypes.size() <= 20
+        && data.runningProjectTitles is list && data.runningProjectTitles.size() <= 20
+        && data.exactInvestedUsd is number && data.exactInvestedUsd >= 0 && data.exactInvestedUsd <= 100000000
+        && isValidCurrency(data.currency)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedPost(data) {
+      return data.keys().hasAll(['id', 'authorUid', 'authorName', 'authorRole', 'groupId', 'groupLabel', 'body', 'reactionCount', 'commentCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'authorUid', 'authorName', 'authorRole', 'authorPhotoUrl',
+          'clientId', 'clientName', 'groupId', 'groupLabel', 'body',
+          'imageUrls', 'projectType', 'investedAmountUsd', 'runningProjectCount',
+          'pinned', 'reactionCount', 'reactionBreakdown', 'commentCount',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 140
+        && data.authorRole in ['Client', 'Agency']
+        && isOptStr(data, 'authorPhotoUrl', 600)
+        && isOptId(data, 'clientId')
+        && isOptStr(data, 'clientName', 140)
+        && data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 60
+        && data.groupLabel is string && data.groupLabel.size() >= 1 && data.groupLabel.size() <= 60
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 3000
+        && (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 3))
+        && isOptStr(data, 'projectType', 120)
+        && (!('investedAmountUsd' in data) || (data.investedAmountUsd is number && data.investedAmountUsd >= 0 && data.investedAmountUsd <= 100000000))
+        && (!('runningProjectCount' in data) || (data.runningProjectCount is number && data.runningProjectCount >= 0 && data.runningProjectCount <= 1000))
+        && (!('pinned' in data) || data.pinned is bool)
+        && data.reactionCount is number && data.reactionCount >= 0 && data.reactionCount <= 1000000
+        && (!('reactionBreakdown' in data) || (data.reactionBreakdown is map && data.reactionBreakdown.size() <= 10))
+        && data.commentCount is number && data.commentCount >= 0 && data.commentCount <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedComment(data) {
+      return data.keys().hasAll(['id', 'postId', 'authorUid', 'authorName', 'authorRole', 'body', 'createdAt'])
+        && data.keys().hasOnly(['id', 'postId', 'authorUid', 'authorName', 'authorRole', 'authorPhotoUrl', 'body', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.postId)
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 140
+        && data.authorRole in ['Client', 'Agency']
+        && isOptStr(data, 'authorPhotoUrl', 600)
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFeedReaction(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'type', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'type', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 140
+        && data.role in ['Client', 'Agency']
+        && data.type in ['like', 'love', 'celebrate', 'support', 'insightful']
+        && data.updatedAt is timestamp;
     }
 
     function isValidEmailTemplates(data) {
@@ -1739,6 +1807,92 @@ service cloud.firestore {
         allow delete: if isValidId(roomId) && isValidId(messageId) && (
           isOwnerOrAdmin() || (isVerified() && existing().senderUid == request.auth.uid)
         );
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Public Non-PII Client Momentum Snapshots (for Community Feed)
+    // Strictly NO email, phone, billing address, invoices, or files
+    // -------------------------------------------------------------------------
+    match /crm_client_public_profiles/{clientId} {
+      allow get: if isValidId(clientId) && isVerified();
+      allow list: if isVerified();
+      allow create, update: if isValidId(clientId) && isVerified()
+        && isValidClientPublicProfile(incoming())
+        && incoming().clientId == clientId
+        && (
+          isStaff() ||
+          (isClient() && (clientId in callerClientIds() || clientId == ('cli_' + request.auth.uid)))
+        );
+      allow delete: if isValidId(clientId) && isOwnerOrAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Community Feed Posts, Comments & Reactions (Web + iClient APK)
+    // -------------------------------------------------------------------------
+    match /crm_feed_posts/{postId} {
+      allow get: if isValidId(postId) && isVerified();
+      allow list: if isVerified();
+      allow create: if isValidId(postId) && isVerified()
+        && isValidFeedPost(incoming())
+        && incoming().id == postId
+        && incoming().authorUid == request.auth.uid
+        && incoming().reactionCount == 0
+        && incoming().commentCount == 0
+        && (
+          (isStaff() && incoming().authorRole == 'Agency') ||
+          (isClient() && incoming().authorRole == 'Client' && !('pinned' in incoming() && incoming().pinned == true))
+        );
+      allow update: if isValidId(postId) && isVerified()
+        && isValidFeedPost(incoming())
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['reactionCount', 'reactionBreakdown', 'commentCount', 'updatedAt']) ||
+          (isOwnerOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'groupId', 'groupLabel', 'imageUrls', 'projectType', 'pinned', 'updatedAt'])) ||
+          (existing().authorUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'groupId', 'groupLabel', 'imageUrls', 'projectType', 'updatedAt']))
+        );
+      allow delete: if isValidId(postId) && (
+        isOwnerOrAdmin() || (isVerified() && existing().authorUid == request.auth.uid)
+      );
+
+      match /comments/{commentId} {
+        allow get: if isValidId(postId) && isValidId(commentId) && isVerified();
+        allow list: if isValidId(postId) && isVerified();
+        allow create: if isValidId(postId) && isValidId(commentId) && isVerified()
+          && exists(/databases/$(database)/documents/crm_feed_posts/$(postId))
+          && isValidFeedComment(incoming())
+          && incoming().id == commentId
+          && incoming().postId == postId
+          && incoming().authorUid == request.auth.uid
+          && (
+            (isStaff() && incoming().authorRole == 'Agency') ||
+            (isClient() && incoming().authorRole == 'Client')
+          );
+        allow update: if isValidId(postId) && isValidId(commentId) && isVerified()
+          && isValidFeedComment(incoming())
+          && existing().authorUid == request.auth.uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['body']);
+        allow delete: if isValidId(postId) && isValidId(commentId) && (
+          isOwnerOrAdmin() || (isVerified() && existing().authorUid == request.auth.uid)
+        );
+      }
+
+      match /reactions/{reactorUid} {
+        allow get: if isValidId(postId) && isValidId(reactorUid) && isVerified();
+        allow list: if isValidId(postId) && isVerified();
+        allow create, update: if isValidId(postId) && isValidId(reactorUid) && isVerified()
+          && reactorUid == request.auth.uid
+          && isValidFeedReaction(incoming())
+          && incoming().uid == request.auth.uid
+          && (
+            (isStaff() && incoming().role == 'Agency') ||
+            (isClient() && incoming().role == 'Client')
+          );
+        allow delete: if isValidId(postId) && isValidId(reactorUid) && isVerified()
+          && reactorUid == request.auth.uid;
       }
     }
   }

@@ -65,7 +65,7 @@ function writeDismissedVersion(version: string): void {
   }
 }
 
-export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion = '1.1.2' }) => {
+export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion = '1.2.0' }) => {
   const [updateAvailable, setUpdateAvailable] = useState<{
     release: GithubReleaseInfo;
     version: string;

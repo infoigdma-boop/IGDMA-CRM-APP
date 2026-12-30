@@ -1,9 +1,14 @@
 package com.igdma.client;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -20,6 +25,7 @@ import android.os.SystemClock;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
+import android.provider.Settings;
 import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -48,6 +54,9 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -70,17 +79,53 @@ import org.json.JSONObject;
 import java.io.OutputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
 
     private static final String APP_HOST = "appassets.androidplatform.net";
     private static final String START_URL = "https://" + APP_HOST + "/index.html";
+    private static final String UPDATE_CHANNEL_ID = "iclient_updates";
+    private static final String ALERTS_CHANNEL_ID = "iclient_alerts";
+    private static final int UPDATE_NOTIFICATION_ID = 2048;
+    private static final int REQ_POST_NOTIFICATIONS = 1042;
+    private static final String PREFS_NAME = "iclient_prefs";
+    private static final String PREF_LAST_NOTIFIED_VERSION = "last_notified_update_version";
+    private static final String PREF_NOTIFIED_ALERT_IDS = "notified_alert_ids_csv";
+    private static final String PREF_ASKED_NOTIF_PERM = "asked_post_notifications";
+    private static final String EXTRA_NAV_TAB = "extra_nav_tab";
+    private static final int MAX_REMEMBERED_ALERT_IDS = 60;
+    private static final int MAX_PENDING_ALERTS = 3;
+
+    private static final class PendingAlert {
+        final String id;
+        final String title;
+        final String body;
+        final String linkTab;
+        final String priority;
+
+        PendingAlert(String id, String title, String body, String linkTab, String priority) {
+            this.id = id;
+            this.title = title;
+            this.body = body;
+            this.linkTab = linkTab;
+            this.priority = priority;
+        }
+    }
 
     private WebView webView;
     private LinearLayout offlineOverlay;
     private ValueCallback<Uri[]> filePathCallback;
     private CancellationSignal googleAuthCancellation;
     private byte[] pendingExportBytes;
+    private String pendingEmailSignInLink;
+    private String pendingNavTab;
+    private String pendingUpdateVersion;
+    private String pendingUpdateUrl;
+    private final List<PendingAlert> pendingAppAlerts = new ArrayList<>();
+    private boolean pageReady = false;
     private long lastBackPressAt = 0L;
     private boolean mainFrameError = false;
 
@@ -131,6 +176,9 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        ensureNotificationChannels();
+        requestNotificationPermissionOnce();
+        captureIncomingIntent(getIntent(), false);
         applySystemBarsTheme(false);
 
         FrameLayout root = new FrameLayout(this);
@@ -206,9 +254,12 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                pageReady = true;
                 if (!mainFrameError && offlineOverlay != null) {
                     offlineOverlay.setVisibility(View.GONE);
                 }
+                dispatchPendingEmailLink();
+                dispatchPendingNavTab();
             }
 
             @Override
@@ -569,6 +620,403 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public boolean isOnline() {
             return isNetworkConnected();
+        }
+
+        @JavascriptInterface
+        public void showUpdateNotification(String version, String downloadUrl) {
+            runOnUiThread(() -> postUpdateNotification(version, downloadUrl));
+        }
+
+        @JavascriptInterface
+        public void showAppNotification(String id, String title, String body, String linkTab, String priority) {
+            runOnUiThread(() -> postAppNotification(id, title, body, linkTab, priority));
+        }
+
+        @JavascriptInterface
+        public boolean areNotificationsEnabled() {
+            if (!NotificationManagerCompat.from(MainActivity.this).areNotificationsEnabled()) {
+                return false;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                return ContextCompat.checkSelfPermission(
+                    MainActivity.this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED;
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            runOnUiThread(() -> requestOrOpenNotificationSettings());
+        }
+
+        @JavascriptInterface
+        public String consumePendingEmailSignInLink() {
+            String link = pendingEmailSignInLink;
+            pendingEmailSignInLink = null;
+            return link != null ? link : "";
+        }
+
+        @JavascriptInterface
+        public String consumePendingNavTab() {
+            String tab = pendingNavTab;
+            pendingNavTab = null;
+            return tab != null ? tab : "";
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        captureIncomingIntent(intent, true);
+    }
+
+    private void captureIncomingIntent(@Nullable Intent intent, boolean dispatchIfReady) {
+        if (intent == null) return;
+
+        // 1. Tap on mobile notification bar alert -> route straight to target tab
+        String extraTab = intent.getStringExtra(EXTRA_NAV_TAB);
+        if (extraTab != null && !extraTab.trim().isEmpty()) {
+            String safeTab = extraTab.trim().toLowerCase();
+            if (safeTab.matches("[a-z]{2,24}")) {
+                pendingNavTab = safeTab;
+                if (dispatchIfReady && pageReady) {
+                    dispatchPendingNavTab();
+                }
+            }
+        }
+
+        // 2. Passwordless email magic sign-in deep link (iclient://auth?link=...)
+        if (!Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        Uri data = intent.getData();
+        if (data == null) return;
+        String scheme = data.getScheme();
+        String host = data.getHost();
+        if (!"iclient".equalsIgnoreCase(scheme) || !"auth".equalsIgnoreCase(host)) return;
+
+        String rawLink = data.getQueryParameter("link");
+        if (rawLink == null || rawLink.trim().isEmpty()) return;
+        String cleanLink = rawLink.trim();
+        Uri parsedLink = Uri.parse(cleanLink);
+        if (parsedLink == null || !"https".equalsIgnoreCase(parsedLink.getScheme())) return;
+        if (!cleanLink.contains("oobCode=")) return;
+
+        pendingEmailSignInLink = cleanLink;
+        if (dispatchIfReady && pageReady) {
+            dispatchPendingEmailLink();
+        }
+    }
+
+    private void dispatchPendingEmailLink() {
+        if (webView == null || pendingEmailSignInLink == null) return;
+        String linkArg = JSONObject.quote(pendingEmailSignInLink);
+        String script = "if(window.__iClientEmailLinkCallback){window.__iClientEmailLinkCallback(" + linkArg + ");}";
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            webView.evaluateJavascript(script, result -> {
+                if (result != null && result.contains("consumed")) {
+                    pendingEmailSignInLink = null;
+                }
+            });
+        });
+    }
+
+    private void dispatchPendingNavTab() {
+        if (webView == null || pendingNavTab == null) return;
+        String tabArg = JSONObject.quote(pendingNavTab);
+        String script = "if(window.__iClientNavigateCallback){window.__iClientNavigateCallback(" + tabArg + ");}";
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            webView.evaluateJavascript(script, result -> {
+                if (result != null && result.contains("consumed")) {
+                    pendingNavTab = null;
+                }
+            });
+        });
+    }
+
+    private void ensureNotificationChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return;
+
+        NotificationChannel updatesChannel = new NotificationChannel(
+            UPDATE_CHANNEL_ID,
+            "iClient App Updates",
+            NotificationManager.IMPORTANCE_HIGH
+        );
+        updatesChannel.setDescription("Alerts when a new iClient Android APK update is available.");
+        manager.createNotificationChannel(updatesChannel);
+
+        NotificationChannel alertsChannel = new NotificationChannel(
+            ALERTS_CHANNEL_ID,
+            "iClient Alerts & Messages",
+            NotificationManager.IMPORTANCE_HIGH
+        );
+        alertsChannel.setDescription("Real-time messages, task updates, invoices, proposals, and announcements.");
+        alertsChannel.enableVibration(true);
+        alertsChannel.enableLights(true);
+        alertsChannel.setLightColor(Color.parseColor("#2563EB"));
+        manager.createNotificationChannel(alertsChannel);
+    }
+
+    private void ensureUpdateNotificationChannel() {
+        ensureNotificationChannels();
+    }
+
+    private void requestNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (prefs.getBoolean(PREF_ASKED_NOTIF_PERM, false)) return;
+        prefs.edit().putBoolean(PREF_ASKED_NOTIF_PERM, true).apply();
+        ActivityCompat.requestPermissions(
+            this,
+            new String[]{Manifest.permission.POST_NOTIFICATIONS},
+            REQ_POST_NOTIFICATIONS
+        );
+    }
+
+    private void requestOrOpenNotificationSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            if (!ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.POST_NOTIFICATIONS)
+                && getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(PREF_ASKED_NOTIF_PERM, false)) {
+                openAppNotificationSettings();
+                return;
+            }
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(PREF_ASKED_NOTIF_PERM, true)
+                .apply();
+            ActivityCompat.requestPermissions(
+                this,
+                new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                REQ_POST_NOTIFICATIONS
+            );
+            return;
+        }
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+            openAppNotificationSettings();
+        }
+    }
+
+    private void openAppNotificationSettings() {
+        try {
+            Intent intent = new Intent();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent.setAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            } else {
+                intent.setAction(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.fromParts("package", getPackageName(), null));
+            }
+            startActivity(intent);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean hasNotifiedAlertId(String alertId) {
+        String csv = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .getString(PREF_NOTIFIED_ALERT_IDS, "");
+        if (csv == null || csv.isEmpty()) return false;
+        return Arrays.asList(csv.split(",")).contains(alertId);
+    }
+
+    private void rememberAlertId(String alertId) {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String csv = prefs.getString(PREF_NOTIFIED_ALERT_IDS, "");
+        List<String> ids = new ArrayList<>();
+        if (csv != null && !csv.isEmpty()) {
+            for (String item : csv.split(",")) {
+                if (!item.isEmpty() && !item.equals(alertId)) {
+                    ids.add(item);
+                }
+            }
+        }
+        ids.add(alertId);
+        while (ids.size() > MAX_REMEMBERED_ALERT_IDS) {
+            ids.remove(0);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < ids.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(ids.get(i));
+        }
+        prefs.edit().putString(PREF_NOTIFIED_ALERT_IDS, sb.toString()).apply();
+    }
+
+    private void postAppNotification(
+        @Nullable String id,
+        @Nullable String title,
+        @Nullable String body,
+        @Nullable String linkTab,
+        @Nullable String priority
+    ) {
+        String cleanTitle = title != null ? title.trim() : "";
+        String cleanBody = body != null ? body.trim() : "";
+        if (cleanTitle.isEmpty()) return;
+
+        String cleanId = (id != null && !id.trim().isEmpty())
+            ? id.trim().replace(",", "_")
+            : String.valueOf((cleanTitle + "|" + cleanBody).hashCode());
+        if (hasNotifiedAlertId(cleanId)) return;
+
+        String safeTab = (linkTab != null && linkTab.trim().toLowerCase().matches("[a-z]{2,24}"))
+            ? linkTab.trim().toLowerCase()
+            : "notifications";
+        String cleanPriority = priority != null ? priority.trim().toLowerCase() : "normal";
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            if (pendingAppAlerts.size() < MAX_PENDING_ALERTS) {
+                pendingAppAlerts.add(new PendingAlert(cleanId, cleanTitle, cleanBody, safeTab, cleanPriority));
+            }
+            ActivityCompat.requestPermissions(
+                this,
+                new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                REQ_POST_NOTIFICATIONS
+            );
+            return;
+        }
+
+        showAppNotificationNow(cleanId, cleanTitle, cleanBody, safeTab, cleanPriority);
+    }
+
+    private void showAppNotificationNow(
+        String id,
+        String title,
+        String body,
+        String safeTab,
+        String priority
+    ) {
+        try {
+            ensureNotificationChannels();
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            openIntent.putExtra(EXTRA_NAV_TAB, safeTab);
+
+            int notifId = 3000 + (Math.abs(id.hashCode()) % 100000);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pendingIntent = PendingIntent.getActivity(this, notifId, openIntent, flags);
+
+            String displayTitle = "urgent".equals(priority) ? "[Urgent] " + title : title;
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(this, ALERTS_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_iclient)
+                .setContentTitle(displayTitle)
+                .setContentText(body.isEmpty() ? "Open iClient to view details." : body)
+                .setStyle(new NotificationCompat.BigTextStyle()
+                    .bigText(body.isEmpty() ? "Open iClient to view details." : body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent);
+
+            NotificationManagerCompat.from(this).notify(notifId, builder.build());
+            rememberAlertId(id);
+        } catch (SecurityException ignored) {
+            // Permission revoked between check and notify
+        } catch (Exception ignored) {
+            // Never crash on notification failure
+        }
+    }
+
+    private void postUpdateNotification(@Nullable String version, @Nullable String downloadUrl) {
+        if (version == null || version.trim().isEmpty() || downloadUrl == null || downloadUrl.trim().isEmpty()) {
+            return;
+        }
+        String cleanVersion = version.trim();
+        String cleanUrl = downloadUrl.trim();
+        Uri parsed = Uri.parse(cleanUrl);
+        if (parsed == null || !"https".equalsIgnoreCase(parsed.getScheme())) {
+            return;
+        }
+
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (cleanVersion.equals(prefs.getString(PREF_LAST_NOTIFIED_VERSION, ""))) {
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            pendingUpdateVersion = cleanVersion;
+            pendingUpdateUrl = cleanUrl;
+            ActivityCompat.requestPermissions(
+                this,
+                new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                REQ_POST_NOTIFICATIONS
+            );
+            return;
+        }
+
+        showUpdateNotificationNow(cleanVersion, cleanUrl);
+    }
+
+    private void showUpdateNotificationNow(String version, String downloadUrl) {
+        try {
+            ensureUpdateNotificationChannel();
+            Intent downloadIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
+            downloadIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, downloadIntent, flags);
+
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(this, UPDATE_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_iclient)
+                .setContentTitle("iClient Update v" + version + " Available")
+                .setContentText("Tap to download and install the latest iClient APK.")
+                .setStyle(new NotificationCompat.BigTextStyle()
+                    .bigText("Version " + version + " of iClient is ready. Tap to download the latest APK update."))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent);
+
+            NotificationManagerCompat.from(this).notify(UPDATE_NOTIFICATION_ID, builder.build());
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(PREF_LAST_NOTIFIED_VERSION, version)
+                .apply();
+        } catch (SecurityException ignored) {
+            // Permission revoked between check and notify
+        } catch (Exception ignored) {
+            // Never crash on notification failure
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            String ver = pendingUpdateVersion;
+            String url = pendingUpdateUrl;
+            pendingUpdateVersion = null;
+            pendingUpdateUrl = null;
+            List<PendingAlert> queued = new ArrayList<>(pendingAppAlerts);
+            pendingAppAlerts.clear();
+            if (granted) {
+                if (ver != null && url != null) {
+                    showUpdateNotificationNow(ver, url);
+                }
+                for (PendingAlert alert : queued) {
+                    showAppNotificationNow(alert.id, alert.title, alert.body, alert.linkTab, alert.priority);
+                }
+            }
+            if (webView != null) {
+                webView.evaluateJavascript(
+                    "if(window.__iClientNotificationPermCallback){window.__iClientNotificationPermCallback(" + granted + ");}",
+                    null
+                );
+            }
         }
     }
 

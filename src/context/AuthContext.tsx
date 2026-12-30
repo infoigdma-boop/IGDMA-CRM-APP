@@ -3,6 +3,7 @@ import {
   createUserWithEmailAndPassword,
   EmailAuthProvider,
   GoogleAuthProvider,
+  isSignInWithEmailLink,
   linkWithCredential,
   onAuthStateChanged,
   reauthenticateWithCredential,
@@ -10,8 +11,10 @@ import {
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
+  sendSignInLinkToEmail,
   signInWithCredential,
   signInWithEmailAndPassword,
+  signInWithEmailLink,
   signInWithPopup,
   signOut as firebaseSignOut,
   updatePassword,
@@ -30,8 +33,64 @@ import {
 } from '../config/firebase';
 import { clampStr, makeId, stripUndefined, writeAuditLog } from '../services/firestoreService';
 import { notifyActivity } from '../services/notificationService';
-import { isAndroidNativeShell, signInWithNativeGoogle } from '../utils/androidBridge';
+import {
+  consumePendingEmailSignInLink,
+  isAndroidNativeShell,
+  signInWithNativeGoogle,
+} from '../utils/androidBridge';
 import type { CrmUser, UserRole } from '../types/crm';
+
+export const EMAIL_LINK_STORAGE_KEY = 'igdma_email_link_address';
+const DEFAULT_EMAIL_LINK_REDIRECT_URL = 'https://igdma-agency-crm.ai.studio/?app=iclient';
+
+function getEmailLinkRedirectUrl(): string {
+  const configured = (import.meta.env.VITE_EMAIL_LINK_REDIRECT_URL || '').trim();
+  if (configured) return configured;
+  if (isAndroidNativeShell() || import.meta.env.VITE_CLIENT_ONLY === 'true') {
+    return DEFAULT_EMAIL_LINK_REDIRECT_URL;
+  }
+  if (typeof window !== 'undefined' && window.location.origin.startsWith('https://')) {
+    return `${window.location.origin}/`;
+  }
+  return DEFAULT_EMAIL_LINK_REDIRECT_URL;
+}
+
+function readSavedEmailForLink(): string {
+  try {
+    return (localStorage.getItem(EMAIL_LINK_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function writeSavedEmailForLink(email: string): void {
+  try {
+    localStorage.setItem(EMAIL_LINK_STORAGE_KEY, email.trim().toLowerCase());
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearSavedEmailForLink(): void {
+  try {
+    localStorage.removeItem(EMAIL_LINK_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function cleanCurrentUrlAuthParams(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    ['apiKey', 'oobCode', 'mode', 'lang', 'continueUrl', 'tenantId', 'app'].forEach((k) =>
+      url.searchParams.delete(k),
+    );
+    window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+  } catch {
+    // Ignore history API errors
+  }
+}
 
 interface AuthContextValue {
   firebaseUser: User | null;
@@ -41,10 +100,17 @@ interface AuthContextValue {
   needsVerification: boolean;
   error: string | null;
   profileError: string | null;
+  pendingEmailLinkUrl: string | null;
+  emailLinkHandoffUrl: string | null;
+  emailLinkSubmitting: boolean;
   clearError: () => void;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
+  sendMagicSignInLink: (email: string) => Promise<void>;
+  completeMagicSignInLink: (linkUrl: string, emailOverride?: string) => Promise<boolean>;
+  continueMagicLinkInBrowser: () => Promise<void>;
+  clearPendingEmailLink: () => void;
   resendVerificationEmail: () => Promise<void>;
   refreshVerificationStatus: () => Promise<boolean>;
   signOut: () => Promise<void>;
@@ -80,7 +146,19 @@ function formatAuthError(err: unknown, fallback: string): string {
     return 'Network error during sign-in. Check your internet connection and try again.';
   }
   if (code === 'auth/operation-not-allowed' || raw.includes('operation-not-allowed')) {
-    return 'This sign-in method is not enabled in Firebase Console → Authentication → Sign-in method.';
+    return 'Email link sign-in is not enabled yet. In Firebase Console → Authentication → Sign-in method → Email/Password, turn on "Email link (passwordless sign-in)".';
+  }
+  if (code === 'auth/invalid-action-code' || raw.includes('invalid-action-code')) {
+    return 'This login link has already been used or is invalid. Request a new sign-in link.';
+  }
+  if (code === 'auth/expired-action-code' || raw.includes('expired-action-code')) {
+    return 'This login link has expired. Enter your email to receive a fresh link.';
+  }
+  if (code === 'auth/invalid-email' || raw.includes('invalid-email')) {
+    return 'Please enter a valid email address.';
+  }
+  if (code === 'auth/unauthorized-continue-uri' || raw.includes('unauthorized-continue-uri') || code === 'auth/invalid-continue-uri') {
+    return 'The sign-in redirect domain is not allowlisted in Firebase Console. Add igdma-agency-crm.ai.studio under Authentication → Settings → Authorized domains.';
   }
   return raw.replace('Firebase: ', '');
 }
@@ -354,7 +432,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authReady, setAuthReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [pendingEmailLinkUrl, setPendingEmailLinkUrl] = useState<string | null>(null);
+  const [emailLinkHandoffUrl, setEmailLinkHandoffUrl] = useState<string | null>(null);
+  const [emailLinkSubmitting, setEmailLinkSubmitting] = useState(false);
   const inFlightProfileLoad = React.useRef<{ uid: string; promise: Promise<void> } | null>(null);
+  const handledEmailLinksRef = React.useRef<Set<string>>(new Set());
 
   const loadProfileForUser = useCallback(async (user: User | null) => {
     if (!user) {
@@ -419,6 +501,146 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
     return unsub;
   }, [loadProfileForUser]);
+
+  const completeMagicSignInLink = useCallback(
+    async (linkUrl: string, emailOverride?: string): Promise<boolean> => {
+      const cleanLink = (linkUrl || '').trim();
+      if (!cleanLink || !isSignInWithEmailLink(auth, cleanLink)) {
+        return false;
+      }
+
+      const candidateEmail = (emailOverride || readSavedEmailForLink()).trim().toLowerCase();
+      if (!candidateEmail) {
+        setPendingEmailLinkUrl(cleanLink);
+        setEmailLinkHandoffUrl(null);
+        setLoading(false);
+        setAuthReady(true);
+        return false;
+      }
+
+      if (handledEmailLinksRef.current.has(cleanLink)) {
+        return false;
+      }
+      handledEmailLinksRef.current.add(cleanLink);
+      setEmailLinkSubmitting(true);
+      setError(null);
+      setProfileError(null);
+
+      try {
+        const cred = await signInWithEmailLink(auth, candidateEmail, cleanLink);
+        clearSavedEmailForLink();
+        setPendingEmailLinkUrl(null);
+        setEmailLinkHandoffUrl(null);
+        cleanCurrentUrlAuthParams();
+        setFirebaseUser(cred.user);
+        await loadProfileForUser(cred.user);
+        void writeAuditLog({
+          action: 'LOGIN',
+          entityType: 'auth',
+          entityId: cred.user.uid,
+          summary: `${cred.user.email || candidateEmail} signed in via Email Magic Link${isAndroidNativeShell() ? ' (iClient APK)' : ''}.`,
+        });
+        return true;
+      } catch (err) {
+        handledEmailLinksRef.current.delete(cleanLink);
+        const msg = formatAuthError(err, 'Could not complete email link sign-in.');
+        setError(msg);
+        setPendingEmailLinkUrl(null);
+        setEmailLinkHandoffUrl(null);
+        cleanCurrentUrlAuthParams();
+        throw new Error(msg);
+      } finally {
+        setEmailLinkSubmitting(false);
+      }
+    },
+    [loadProfileForUser],
+  );
+
+  const sendMagicSignInLink = useCallback(async (email: string): Promise<void> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      throw new Error('Please enter your email address first.');
+    }
+    setError(null);
+    setProfileError(null);
+    try {
+      await sendSignInLinkToEmail(auth, cleanEmail, {
+        url: getEmailLinkRedirectUrl(),
+        handleCodeInApp: true,
+      });
+      writeSavedEmailForLink(cleanEmail);
+    } catch (err) {
+      const msg = formatAuthError(err, 'Could not send login link. Please try again.');
+      setError(msg);
+      throw new Error(msg);
+    }
+  }, []);
+
+  const continueMagicLinkInBrowser = useCallback(async (): Promise<void> => {
+    if (!emailLinkHandoffUrl) return;
+    const link = emailLinkHandoffUrl;
+    setEmailLinkHandoffUrl(null);
+    try {
+      await completeMagicSignInLink(link);
+    } catch {
+      // Error already surfaced via context
+    }
+  }, [completeMagicSignInLink, emailLinkHandoffUrl]);
+
+  const clearPendingEmailLink = useCallback(() => {
+    setPendingEmailLinkUrl(null);
+    setEmailLinkHandoffUrl(null);
+    cleanCurrentUrlAuthParams();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    // 1. Register live callback for Android deep links arriving while app is already open
+    window.__iClientEmailLinkCallback = (incomingLink: string) => {
+      if (incomingLink && incomingLink.trim()) {
+        void completeMagicSignInLink(incomingLink.trim()).catch(() => {
+          // Error shown in UI
+        });
+        return 'consumed';
+      }
+      return undefined;
+    };
+
+    // 2. Cold start inside Android APK shell: consume queued intent link
+    if (isAndroidNativeShell()) {
+      const queuedLink = consumePendingEmailSignInLink();
+      if (queuedLink) {
+        void completeMagicSignInLink(queuedLink).catch(() => {
+          // Error shown in UI
+        });
+      }
+    } else {
+      // 3. Regular browser: check current URL for Firebase email sign-in link
+      const href = window.location.href;
+      if (isSignInWithEmailLink(auth, href)) {
+        try {
+          const parsed = new URL(href);
+          if (parsed.searchParams.get('app') === 'iclient') {
+            // Do NOT consume single-use oobCode in the browser; hand off to iClient APK first!
+            setEmailLinkHandoffUrl(href);
+            return () => {
+              window.__iClientEmailLinkCallback = undefined;
+            };
+          }
+        } catch {
+          // Fall through to standard web completion
+        }
+        void completeMagicSignInLink(href).catch(() => {
+          // Error shown in UI
+        });
+      }
+    }
+
+    return () => {
+      window.__iClientEmailLinkCallback = undefined;
+    };
+  }, [completeMagicSignInLink]);
 
   const clearError = () => {
     setError(null);
@@ -635,10 +857,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         needsVerification,
         error,
         profileError,
+        pendingEmailLinkUrl,
+        emailLinkHandoffUrl,
+        emailLinkSubmitting,
         clearError,
         signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,
+        sendMagicSignInLink,
+        completeMagicSignInLink,
+        continueMagicLinkInBrowser,
+        clearPendingEmailLink,
         resendVerificationEmail,
         refreshVerificationStatus,
         signOut,

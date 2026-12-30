@@ -5,6 +5,7 @@ export const IS_CLIENT_APK = import.meta.env.VITE_CLIENT_ONLY === 'true';
 export const ICLIENT_APP_NAME = 'iClient';
 
 export const CLIENT_APK_ALLOWED_TABS = new Set<AppTab>([
+  'feed',
   'dashboard',
   'services',
   'audits',
@@ -24,7 +25,7 @@ export const CLIENT_APK_ALLOWED_TABS = new Set<AppTab>([
 ]);
 
 export const ICLIENT_BOTTOM_TAB_IDS: AppTab[] = [
-  'dashboard',
+  'feed',
   'projects',
   'workdiary',
   'ichat',

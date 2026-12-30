@@ -13,6 +13,7 @@ import {
   EyeOff,
   FileText,
   Hash,
+  Layers,
   LayoutDashboard,
   Lock,
   Mail,
@@ -33,6 +34,7 @@ import { useSiteConfig } from '../context/SiteConfigContext';
 import { useToast } from '../components/ui/Toast';
 import { Modal } from '../components/ui/Modal';
 import { SmtpSettingsPanel } from '../components/admin/SmtpSettingsPanel';
+import { FeedGroupsPanel } from '../components/admin/FeedGroupsPanel';
 import { PaymentSettingsPanel } from '../components/finance/PaymentSettingsPanel';
 import { AdminNotificationComposer } from '../components/notifications/AdminNotificationComposer';
 import { seedMissingStarterData } from '../config/seedData';
@@ -50,6 +52,7 @@ import {
   ACCENT_PRESETS,
   ALL_CURRENCIES,
   DEFAULT_ADMIN_CMS,
+  DEFAULT_FEED_GROUPS,
   DEFAULT_MENU_ITEMS,
   DEFAULT_PERMISSIONS,
   DEFAULT_ROLE_CAPABILITIES,
@@ -91,6 +94,7 @@ const SECTION_NAV: {
   { id: 'announcement', label: 'Announcement & Hero', shortLabel: 'Banner', description: 'Top bar, dashboard headline & notices', icon: Megaphone },
   { id: 'notifications', label: 'Notifications & Roles', shortLabel: 'Alerts', description: 'Send role-targeted updates & broadcast log', icon: Bell },
   { id: 'menus', label: 'Menus & Navigation', shortLabel: 'Menus', description: 'Rename, reorder, hide & pin tabs', icon: Menu },
+  { id: 'feed_groups', label: 'Feed Groups', shortLabel: 'Groups', description: 'Add, rename, reorder & hide feed tabs', icon: Layers },
   { id: 'dashboard', label: 'Dashboard Builder', shortLabel: 'Dashboard', description: 'Widget order, KPI labels & quick links', icon: LayoutDashboard },
   { id: 'services', label: 'Services & Templates', shortLabel: 'Services', description: 'Agency catalog rates & task blueprints', icon: Briefcase },
   { id: 'channels', label: 'iChat Channels', shortLabel: 'Channels', description: 'Create, rename & clean up chat rooms', icon: Hash },
@@ -117,6 +121,7 @@ function cloneConfig(c: AdminCmsConfig): AdminCmsConfig {
     dashboard: c.dashboard,
     permissions: c.permissions,
     roleCapabilities: c.roleCapabilities ?? DEFAULT_ROLE_CAPABILITIES,
+    feedGroups: c.feedGroups ?? DEFAULT_FEED_GROUPS,
   })) as AdminCmsConfig;
 }
 
@@ -756,7 +761,7 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
   const pinnedMobileCount = draft.menuItems.filter((m) => m.mobilePinned).length;
   const activeAccent = ACCENT_PRESETS[draft.branding.accentPreset] ?? ACCENT_PRESETS.cobalt;
   const hasUnsaved = dirty || wsDirty;
-  const isConfigTab = section === 'branding' || section === 'announcement' || section === 'menus' || section === 'dashboard' || section === 'permissions';
+  const isConfigTab = section === 'branding' || section === 'announcement' || section === 'menus' || section === 'feed_groups' || section === 'dashboard' || section === 'permissions';
 
   return (
     <div className="space-y-5">
@@ -2053,6 +2058,19 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
                 </p>
               </div>
             </div>
+          )}
+
+          {/* SECTION: Community Feed Groups */}
+          {section === 'feed_groups' && (
+            <FeedGroupsPanel
+              groups={draft.feedGroups ?? DEFAULT_FEED_GROUPS}
+              onChange={(nextGroups) =>
+                updateDraft((p) => ({
+                  ...p,
+                  feedGroups: nextGroups,
+                }))
+              }
+            />
           )}
 
           {/* SECTION: Notifications & Role Broadcasts */}

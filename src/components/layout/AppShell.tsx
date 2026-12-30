@@ -13,6 +13,7 @@ import {
   FileText,
   FolderOpen,
   Globe,
+  Home,
   LayoutDashboard,
   LayoutGrid,
   LifeBuoy,
@@ -61,6 +62,13 @@ interface NavItem {
 }
 
 export const NAV_ITEMS: NavItem[] = [
+  {
+    id: 'feed',
+    label: 'Feed',
+    section: 'Core',
+    icon: Home,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  },
   {
     id: 'dashboard',
     label: 'Dashboard',
