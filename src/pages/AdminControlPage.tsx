@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bell,
+  Bot,
   Briefcase,
   Check,
   CreditCard,
@@ -26,6 +27,7 @@ import {
   Search,
   Shield,
   Smartphone,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -38,6 +40,7 @@ import { FeedGroupsPanel } from '../components/admin/FeedGroupsPanel';
 import { ClientReleasePanel } from '../components/admin/ClientReleasePanel';
 import { PaymentSettingsPanel } from '../components/finance/PaymentSettingsPanel';
 import { AdminNotificationComposer } from '../components/notifications/AdminNotificationComposer';
+import { AdminAiAssistantPanel } from '../components/admin/AdminAiAssistantPanel';
 import { seedMissingStarterData } from '../config/seedData';
 import {
   clampStr,
@@ -91,6 +94,7 @@ const SECTION_NAV: {
   description: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
+  { id: 'ai_assistant', label: 'AI Assistant & Client Access', shortLabel: 'AI & Clients', description: 'Executive Admin AI Assistant & Verified Client AI Access Control', icon: Bot },
   { id: 'branding', label: 'Identity & Branding', shortLabel: 'Branding', description: 'Logo, name, accent & billing defaults', icon: Palette },
   { id: 'announcement', label: 'Announcement & Hero', shortLabel: 'Banner', description: 'Top bar, dashboard headline & notices', icon: Megaphone },
   { id: 'notifications', label: 'Notifications & Roles', shortLabel: 'Alerts', description: 'Send role-targeted updates & broadcast log', icon: Bell },
@@ -857,6 +861,8 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
 
         {/* Active Editor Surface */}
         <div className="space-y-5 min-w-0">
+          {section === 'ai_assistant' && <AdminAiAssistantPanel />}
+
           {/* SECTION 1: Identity & Branding */}
           {section === 'branding' && (
             <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-5 items-start">

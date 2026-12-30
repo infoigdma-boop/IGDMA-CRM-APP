@@ -7,6 +7,7 @@ export const ICLIENT_APP_NAME = 'iClient';
 export const CLIENT_APK_ALLOWED_TABS = new Set<AppTab>([
   'feed',
   'dashboard',
+  'client_ai',
   'services',
   'audits',
   'proposals',

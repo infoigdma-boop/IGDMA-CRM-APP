@@ -1,10 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
+  Archive,
+  Bell,
+  Bot,
   Briefcase,
+  Check,
   ChevronRight,
+  ExternalLink,
   FolderKanban,
+  Hash,
+  Heart,
   ImagePlus,
   LayoutDashboard,
+  Lightbulb,
   MessageCircle,
   Pin,
   Plus,
@@ -12,9 +21,10 @@ import {
   Send,
   Share2,
   SlidersHorizontal,
-  ThumbsUp,
+  Sparkles,
   Trash2,
   TrendingUp,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -22,33 +32,53 @@ import { useSiteConfig } from '../context/SiteConfigContext';
 import { useToast } from '../components/ui/Toast';
 import { Modal } from '../components/ui/Modal';
 import { ProfilePhotoActionModal } from '../components/profile/ProfilePhotoActionModal';
+import { AiFeedControlsPanel } from '../components/feed/AiFeedControlsPanel';
+import { AiFeedChatbox } from '../components/feed/AiFeedChatbox';
 import {
   addFeedComment,
   createFeedPost,
   deleteFeedComment,
   deleteFeedPost,
+  FEED_PAGE_SIZE,
   FEED_REACTIONS,
+  fetchNextFeedPostsPage,
   getUserReactionForPost,
   isStaffRole,
+  listAgencyStaffProfiles,
   listPostReactions,
+  sanitizeCitationUrl,
+  shareFeedPostToIChat,
+  subscribeAiFeedConfig,
   subscribeClientPublicProfiles,
   subscribeFeedPosts,
   subscribePostComments,
   syncClientPublicMomentumSnapshots,
+  toggleFeedLike,
   toggleFeedReaction,
   togglePinFeedPost,
+  updateFeedPostStatus,
 } from '../services/feedService';
+import {
+  getBrowserNotificationPermission,
+  requestBrowserNotificationPermission,
+} from '../services/notificationService';
 import { getEffectiveClientIds } from '../utils/clientScope';
 import {
+  DEFAULT_AI_FEED_CONFIG,
   DEFAULT_FEED_GROUPS,
+  FEED_CATEGORIES,
   isOwnerOrAdminRole,
+  type AiFeedChatDraft,
+  type AiFeedConfig,
   type AppTab,
   type CrmClientPublicProfile,
   type CrmFeedComment,
-  type CrmFeedPost,
   type CrmFeedReaction,
+  type CrmStaffPublic,
   type Currency,
+  type FeedCategory,
   type FeedGroupConfig,
+  type FeedPost,
   type FeedReactionType,
 } from '../types/crm';
 
@@ -57,6 +87,8 @@ interface FeedPageProps {
   isGuest?: boolean;
   onRequireAuth?: (mode?: 'signin' | 'signup', reason?: string) => void;
 }
+
+type FeedPrimaryTab = 'all' | 'trends' | 'tips' | 'drafts' | 'ai_chat' | 'ai_controls';
 
 const CURRENCY_SYMBOLS: Record<Currency, string> = {
   USD: '$',
@@ -78,7 +110,7 @@ function formatMoney(amount: number | undefined, currency: Currency = 'USD'): st
   })}`;
 }
 
-function formatRelativeTime(ts: CrmFeedPost['createdAt'] | CrmFeedComment['createdAt']): string {
+function formatRelativeTime(ts: FeedPost['createdAt'] | CrmFeedComment['createdAt']): string {
   const ms = ts?.toMillis?.();
   if (!ms) return 'Just now';
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -102,14 +134,16 @@ const FeedAvatar: React.FC<{
   name: string;
   photoUrl?: string;
   size?: 'sm' | 'md';
-  tone?: 'agency' | 'client';
+  tone?: 'agency' | 'client' | 'ai';
 }> = ({ name, photoUrl, size = 'md', tone = 'client' }) => {
   const [failed, setFailed] = useState(false);
   const dim = size === 'sm' ? 'w-8 h-8 text-[11px]' : 'w-10 h-10 text-xs';
   const bg =
-    tone === 'agency'
-      ? 'bg-slate-900 dark:bg-sky-900 text-white'
-      : 'bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-200 border border-blue-200/70 dark:border-blue-800/70';
+    tone === 'ai'
+      ? 'bg-indigo-600 text-white'
+      : tone === 'agency'
+        ? 'bg-slate-900 dark:bg-sky-900 text-white'
+        : 'bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-200 border border-blue-200/70 dark:border-blue-800/70';
 
   if (photoUrl && !failed) {
     return (
@@ -121,6 +155,17 @@ const FeedAvatar: React.FC<{
           onError={() => setFailed(true)}
           className="w-full h-full object-cover"
         />
+      </div>
+    );
+  }
+
+  if (tone === 'ai') {
+    return (
+      <div
+        className={`${dim} rounded-full shrink-0 flex items-center justify-center ${bg}`}
+        aria-hidden="true"
+      >
+        <Sparkles className={size === 'sm' ? 'w-4 h-4' : 'w-4 h-4'} />
       </div>
     );
   }
@@ -156,11 +201,7 @@ const PostImageGrid: React.FC<{ urls: string[] }> = ({ urls }) => {
   }
 
   return (
-    <div
-      className={`grid gap-0.5 bg-slate-200 dark:bg-slate-800 ${
-        valid.length === 2 ? 'grid-cols-2' : 'grid-cols-2'
-      }`}
-    >
+    <div className="grid gap-0.5 bg-slate-200 dark:bg-slate-800 grid-cols-2">
       {valid.slice(0, 3).map((url, idx) => (
         <div
           key={url}
@@ -197,41 +238,50 @@ const FeedSkeleton: React.FC = () => (
           </div>
         </div>
         <div className="space-y-2">
+          <div className="h-4 w-3/4 rounded bg-slate-200 dark:bg-slate-800" />
           <div className="h-3.5 w-full rounded bg-slate-100 dark:bg-slate-800/70" />
           <div className="h-3.5 w-5/6 rounded bg-slate-100 dark:bg-slate-800/70" />
         </div>
-        <div className="h-9 border-t border-slate-100 dark:border-slate-800" />
+        <div className="h-10 border-t border-slate-100 dark:border-slate-800" />
       </div>
     ))}
   </div>
 );
 
 interface FeedPostCardProps {
-  post: CrmFeedPost;
+  post: FeedPost;
   currentUserUid: string;
   isAdmin: boolean;
+  isStaff: boolean;
   isGuest?: boolean;
   onRequireAuth?: (mode?: 'signin' | 'signup', reason?: string) => void;
   publicProfile?: CrmClientPublicProfile;
   onInspectClient: (snapshot: CrmClientPublicProfile) => void;
-  onOpenReactions: (post: CrmFeedPost) => void;
-  onTogglePin: (post: CrmFeedPost) => void;
-  onDelete: (post: CrmFeedPost) => void;
-  onShare: (post: CrmFeedPost) => void;
+  onOpenReactions: (post: FeedPost) => void;
+  onTogglePin: (post: FeedPost) => void;
+  onPublishDraft: (post: FeedPost) => void;
+  onArchivePost: (post: FeedPost) => void;
+  onDelete: (post: FeedPost) => void;
+  onShare: (post: FeedPost) => void;
+  onOpenShareToIChat: (post: FeedPost) => void;
 }
 
 const FeedPostCard: React.FC<FeedPostCardProps> = ({
   post,
   currentUserUid,
   isAdmin,
+  isStaff,
   isGuest = false,
   onRequireAuth,
   publicProfile,
   onInspectClient,
   onOpenReactions,
   onTogglePin,
+  onPublishDraft,
+  onArchivePost,
   onDelete,
   onShare,
+  onOpenShareToIChat,
 }) => {
   const { profile } = useAuth();
   const { showToast } = useToast();
@@ -239,12 +289,24 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
   const [myReaction, setMyReaction] = useState<FeedReactionType | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [reacting, setReacting] = useState(false);
+  const [liking, setLiking] = useState(false);
+  const [expandedBody, setExpandedBody] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [comments, setComments] = useState<CrmFeedComment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
   const longPressRef = useRef<number | null>(null);
+
+  const isLikedByMe = Boolean(
+    currentUserUid && Array.isArray(post.likedBy) && post.likedBy.includes(currentUserUid),
+  );
+  const likesCount =
+    typeof post.likesCount === 'number'
+      ? post.likesCount
+      : Array.isArray(post.likedBy)
+        ? post.likedBy.length
+        : 0;
 
   useEffect(() => {
     if (isGuest || !currentUserUid) {
@@ -301,7 +363,37 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
       ? publicProfile.runningProjectCount
       : post.runningProjectCount;
 
-  const canDeletePost = !isGuest && (isAdmin || (Boolean(currentUserUid) && post.authorUid === currentUserUid));
+  const canDeletePost =
+    !isGuest && (isAdmin || (Boolean(currentUserUid) && post.authorUid === currentUserUid));
+  const postStatus = post.status || 'Published';
+  const categoryLabel = post.category || post.groupLabel;
+
+  const safeSources = useMemo(() => {
+    if (!Array.isArray(post.sources)) return [];
+    return post.sources
+      .map((s) => {
+        const cleanUrl = sanitizeCitationUrl(s?.url || '');
+        if (!cleanUrl) return null;
+        return { title: s.title || cleanUrl, url: cleanUrl };
+      })
+      .filter((s): s is { title: string; url: string } => Boolean(s));
+  }, [post.sources]);
+
+  const handleToggleLike = async () => {
+    if (isGuest || !profile) {
+      onRequireAuth?.('signin', 'Sign in or create a free Client account to like posts.');
+      return;
+    }
+    if (liking) return;
+    setLiking(true);
+    try {
+      await toggleFeedLike(post.id, profile.uid);
+    } catch {
+      showToast('Could not update like. Please try again.', 'error');
+    } finally {
+      setLiking(false);
+    }
+  };
 
   const handleSelectReaction = async (type: FeedReactionType) => {
     if (isGuest || !profile) {
@@ -372,34 +464,58 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
     }
   };
 
+  const isLongBody = (post.body || '').length > 420 && !expandedBody;
+  const renderedBody = isLongBody ? `${post.body.slice(0, 420).trimEnd()}...` : post.body;
+
   return (
     <article className="bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl overflow-hidden">
       {/* Header */}
-      <div className="px-4 pt-3.5 pb-2 flex items-start justify-between gap-3">
+      <div className="px-4 pt-3.5 pb-2 flex items-start justify-between gap-2">
         <div className="flex items-start gap-2.5 min-w-0">
           <FeedAvatar
             name={post.authorName}
             photoUrl={post.authorPhotoUrl}
-            tone={post.authorRole === 'Agency' ? 'agency' : 'client'}
+            tone={post.isAiGenerated ? 'ai' : post.authorRole === 'Agency' ? 'agency' : 'client'}
           />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap leading-snug">
               <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {post.authorName}
               </span>
+              {post.isAiGenerated ? (
+                <span className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
+                  <Sparkles className="w-3 h-3" />
+                  AI Researched
+                </span>
+              ) : (
+                <span className="rounded-md px-1.5 py-0.5 text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  {post.authorRole}
+                </span>
+              )}
+              {postStatus !== 'Published' && (
+                <span className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200">
+                  {postStatus}
+                </span>
+              )}
               {post.pinned && (
-                <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-accent">
+                <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-accent">
                   <Pin className="w-3 h-3" />
                   Pinned
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
-              <span>{post.authorRole}</span>
-              <span className="mx-1">·</span>
-              <span className="font-medium text-slate-600 dark:text-slate-300">{post.groupLabel}</span>
-              <span className="mx-1">·</span>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug mt-0.5 flex items-center gap-1.5 flex-wrap">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                {categoryLabel}
+              </span>
+              <span>·</span>
               <span className="tabular-nums">{formatRelativeTime(post.createdAt)}</span>
+              {post.contentType && (
+                <>
+                  <span>·</span>
+                  <span>{post.contentType}</span>
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -411,7 +527,7 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
               onClick={() => onTogglePin(post)}
               aria-label={post.pinned ? 'Unpin post' : 'Pin post'}
               title={post.pinned ? 'Unpin post' : 'Pin post'}
-              className={`min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center transition-colors ${
+              className={`min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center transition-colors ${
                 post.pinned
                   ? 'text-accent bg-accent-soft'
                   : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -426,7 +542,7 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
               onClick={() => onDelete(post)}
               aria-label="Delete post"
               title="Delete post"
-              className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+              className="min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
             >
               <Trash2 className="w-4 h-4" />
             </button>
@@ -473,12 +589,86 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
         </div>
       )}
 
-      {/* Body */}
-      <div className="px-4 pb-3">
+      {/* Headline & Summary */}
+      {(post.title || post.summary) && (
+        <div className="px-4 pb-2 space-y-1.5">
+          {post.title && (
+            <h3 className="text-[16px] sm:text-[17px] font-bold tracking-tight text-slate-900 dark:text-slate-50 leading-snug">
+              {post.title}
+            </h3>
+          )}
+          {post.summary && (
+            <p className="text-[13.5px] font-medium text-slate-600 dark:text-slate-300 leading-relaxed">
+              {post.summary}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Main Body */}
+      <div className="px-4 pb-3 space-y-1.5">
         <p className="text-[14px] leading-relaxed text-slate-800 dark:text-slate-100 whitespace-pre-line break-words">
-          {post.body}
+          {renderedBody}
         </p>
+        {isLongBody && (
+          <button
+            type="button"
+            onClick={() => setExpandedBody(true)}
+            className="min-h-[44px] inline-flex items-center text-xs font-semibold text-accent hover:underline"
+          >
+            Read full briefing
+          </button>
+        )}
       </div>
+
+      {/* Actionable Takeaway Callout */}
+      {post.actionableTakeaway && (
+        <div className="px-4 pb-3">
+          <div className="rounded-xl border border-amber-200/80 dark:border-amber-800/60 bg-amber-50/75 dark:bg-amber-950/25 px-3.5 py-2.5 space-y-1">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+              <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+              <span>Actionable Takeaway</span>
+            </div>
+            <p className="text-[13px] leading-relaxed text-slate-800 dark:text-slate-100">
+              {post.actionableTakeaway}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Tags */}
+      {post.tags && post.tags.length > 0 && (
+        <div className="px-4 pb-3 flex flex-wrap gap-2 text-xs text-slate-500 dark:text-slate-400">
+          {post.tags.slice(0, 6).map((tag) => (
+            <span key={tag} className="font-medium">
+              #{tag}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Source Citation Chips */}
+      {safeSources.length > 0 && (
+        <div className="px-4 pb-3 space-y-1.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            Verified Sources
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {safeSources.map((src, idx) => (
+              <a
+                key={`${src.url}_${idx}`}
+                href={src.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 hover:border-accent hover:text-accent text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                <span className="truncate max-w-[190px]">{src.title}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Images */}
       {post.imageUrls && post.imageUrls.length > 0 && (
@@ -487,33 +677,69 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
         </div>
       )}
 
+      {/* Draft Moderation Bar (Owner/Admin Only) */}
+      {isAdmin && postStatus !== 'Published' && (
+        <div className="px-4 py-2.5 border-t border-amber-200/70 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-xs font-medium text-amber-800 dark:text-amber-200">
+            {postStatus === 'Draft' ? 'Draft pending review' : 'Archived post'}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onPublishDraft(post)}
+              className="min-h-[44px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Approve & Publish</span>
+            </button>
+            {postStatus === 'Draft' && (
+              <button
+                type="button"
+                onClick={() => onArchivePost(post)}
+                className="min-h-[44px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span>Archive</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Quiet Counts Summary */}
-      {(post.reactionCount > 0 || post.commentCount > 0) && (
+      {(likesCount > 0 || post.reactionCount > 0 || post.commentCount > 0) && (
         <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-          <button
-            type="button"
-            onClick={() => onOpenReactions(post)}
-            disabled={post.reactionCount <= 0}
-            className="inline-flex items-center gap-1.5 hover:underline disabled:no-underline"
-          >
-            {topReactionEmojis.length > 0 && (
-              <span className="inline-flex -space-x-1" aria-hidden="true">
-                {topReactionEmojis.map((r) => (
-                  <span
-                    key={r.type}
-                    className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 ring-1 ring-white dark:ring-slate-900 flex items-center justify-center text-[11px]"
-                  >
-                    {r.emoji}
-                  </span>
-                ))}
+          <div className="flex items-center gap-3">
+            {likesCount > 0 && (
+              <span className="inline-flex items-center gap-1 font-medium">
+                <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" />
+                {likesCount} {likesCount === 1 ? 'like' : 'likes'}
               </span>
             )}
-            <span>
-              {post.reactionCount > 0
-                ? `${post.reactionCount} ${post.reactionCount === 1 ? 'reaction' : 'reactions'}`
-                : ''}
-            </span>
-          </button>
+            {post.reactionCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onOpenReactions(post)}
+                className="inline-flex items-center gap-1.5 hover:underline"
+              >
+                {topReactionEmojis.length > 0 && (
+                  <span className="inline-flex -space-x-1" aria-hidden="true">
+                    {topReactionEmojis.map((r) => (
+                      <span
+                        key={r.type}
+                        className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 ring-1 ring-white dark:ring-slate-900 flex items-center justify-center text-[11px]"
+                      >
+                        {r.emoji}
+                      </span>
+                    ))}
+                  </span>
+                )}
+                <span>
+                  {post.reactionCount} {post.reactionCount === 1 ? 'reaction' : 'reactions'}
+                </span>
+              </button>
+            )}
+          </div>
 
           <button
             type="button"
@@ -549,18 +775,22 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
             type="button"
             onClick={() => setPickerOpen(false)}
             aria-label="Close reactions"
-            className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            className="min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* 3-button Facebook Action Bar */}
-      <div className="mx-3 border-t border-slate-100 dark:border-slate-800 py-1 grid grid-cols-3 gap-1">
+      {/* Scannable Action Bar (44px+ minimum touch targets) */}
+      <div
+        className={`mx-3 border-t border-slate-100 dark:border-slate-800 py-1 grid gap-1 ${
+          isStaff && !isGuest ? 'grid-cols-4' : 'grid-cols-3'
+        }`}
+      >
         <button
           type="button"
-          onClick={() => void handleSelectReaction(myReaction || 'like')}
+          onClick={() => void handleToggleLike()}
           onContextMenu={(e) => {
             e.preventDefault();
             setPickerOpen((v) => !v);
@@ -575,17 +805,15 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
             if (longPressRef.current) window.clearTimeout(longPressRef.current);
           }}
           className={`min-h-[44px] rounded-lg flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors ${
-            activeReactionMeta
-              ? `${activeReactionMeta.colorClass} bg-slate-50 dark:bg-slate-800/70`
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+            isLikedByMe
+              ? 'text-rose-600 dark:text-rose-400 bg-rose-50/70 dark:bg-rose-950/30'
+              : activeReactionMeta
+                ? `${activeReactionMeta.colorClass} bg-slate-50 dark:bg-slate-800/70`
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
           }`}
         >
-          {activeReactionMeta ? (
-            <span className="text-base leading-none">{activeReactionMeta.emoji}</span>
-          ) : (
-            <ThumbsUp className="w-4 h-4" />
-          )}
-          <span>{activeReactionMeta ? activeReactionMeta.label : 'Like'}</span>
+          <Heart className={`w-4 h-4 ${isLikedByMe ? 'fill-rose-500 text-rose-500' : ''}`} />
+          <span>{likesCount > 0 ? `Like (${likesCount})` : 'Like'}</span>
         </button>
 
         <button
@@ -600,6 +828,17 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
           <MessageCircle className="w-4 h-4" />
           <span>Comment</span>
         </button>
+
+        {isStaff && !isGuest && (
+          <button
+            type="button"
+            onClick={() => onOpenShareToIChat(post)}
+            className="min-h-[44px] rounded-lg flex items-center justify-center gap-1.5 text-xs font-semibold text-accent hover:bg-accent-soft/60 transition-colors"
+          >
+            <Hash className="w-4 h-4 shrink-0" />
+            <span className="truncate">iChat</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -617,7 +856,7 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
-            className="text-[11px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
+            className="min-h-[32px] text-[11px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
           >
             Choose reaction
           </button>
@@ -677,8 +916,10 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
           {isGuest ? (
             <button
               type="button"
-              onClick={() => onRequireAuth?.('signin', 'Sign in or create a free Client account to write a comment.')}
-              className="w-full min-h-[40px] px-4 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-left text-xs text-slate-500 dark:text-slate-400 hover:border-accent transition-colors"
+              onClick={() =>
+                onRequireAuth?.('signin', 'Sign in or create a free Client account to write a comment.')
+              }
+              className="w-full min-h-[44px] px-4 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-left text-xs text-slate-500 dark:text-slate-400 hover:border-accent transition-colors"
             >
               Sign in to write a comment...
             </button>
@@ -696,13 +937,13 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
                 onChange={(e) => setCommentText(e.target.value)}
                 maxLength={1500}
                 placeholder="Write a comment..."
-                className="flex-1 min-w-0 h-10 px-3.5 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-accent"
+                className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-accent"
               />
               <button
                 type="submit"
                 disabled={!commentText.trim() || postingComment}
                 aria-label="Send comment"
-                className="min-w-[40px] min-h-[40px] rounded-full bg-accent hover:bg-accent-hover disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition-colors"
+                className="min-w-[44px] min-h-[44px] rounded-full bg-accent hover:bg-accent-hover disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition-colors"
               >
                 <Send className="w-4 h-4" />
               </button>
@@ -728,9 +969,10 @@ export const FeedPage: React.FC<FeedPageProps> = ({
   const isAdmin = !guestMode && profile ? isOwnerOrAdminRole(profile.role) : false;
 
   const visibleGroups = useMemo<FeedGroupConfig[]>(() => {
-    const raw = Array.isArray(config.feedGroups) && config.feedGroups.length > 0
-      ? config.feedGroups
-      : DEFAULT_FEED_GROUPS;
+    const raw =
+      Array.isArray(config.feedGroups) && config.feedGroups.length > 0
+        ? config.feedGroups
+        : DEFAULT_FEED_GROUPS;
     const active = raw
       .filter((g) => g.id === 'all' || g.visible !== false)
       .sort((a, b) => {
@@ -746,13 +988,20 @@ export const FeedPage: React.FC<FeedPageProps> = ({
     [visibleGroups],
   );
 
-  const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
+  // Navigation & Filter State
+  const [primaryTab, setPrimaryTab] = useState<FeedPrimaryTab>('all');
+  const [selectedCategory, setSelectedCategory] = useState<'All' | FeedCategory>('All');
   const [searchMode, setSearchMode] = useState(false);
   const [searchText, setSearchText] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [posts, setPosts] = useState<CrmFeedPost[]>([]);
+  // Paginated Feed State (limit 15 per load)
+  const [livePosts, setLivePosts] = useState<FeedPost[]>([]);
+  const [olderPosts, setOlderPosts] = useState<FeedPost[]>([]);
+  const [cursorDoc, setCursorDoc] = useState<QueryDocumentSnapshot | null>(null);
+  const [hasMorePosts, setHasMorePosts] = useState(false);
   const [loadingPosts, setLoadingPosts] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [feedError, setFeedError] = useState('');
 
   const [clientProfiles, setClientProfiles] = useState<CrmClientPublicProfile[]>([]);
@@ -760,9 +1009,14 @@ export const FeedPage: React.FC<FeedPageProps> = ({
   const [momentumSheetOpen, setMomentumSheetOpen] = useState(false);
   const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
 
+  // Share to iChat modal (#general or #sales)
+  const [ichatSharePost, setIchatSharePost] = useState<FeedPost | null>(null);
+  const [sharingToChannel, setSharingToChannel] = useState<'#general' | '#sales' | null>(null);
+
   useEffect(() => {
     const onGoHome = () => {
-      setSelectedGroupId('all');
+      setPrimaryTab('all');
+      setSelectedCategory('All');
       setSearchText('');
       setSearchMode(false);
     };
@@ -771,30 +1025,44 @@ export const FeedPage: React.FC<FeedPageProps> = ({
   }, []);
 
   // Reactions modal
-  const [reactionsModalPost, setReactionsModalPost] = useState<CrmFeedPost | null>(null);
+  const [reactionsModalPost, setReactionsModalPost] = useState<FeedPost | null>(null);
   const [reactionsList, setReactionsList] = useState<CrmFeedReaction[]>([]);
   const [reactionsLoading, setReactionsLoading] = useState(false);
 
   // Composer modal
   const [composerOpen, setComposerOpen] = useState(false);
   const [draftGroupId, setDraftGroupId] = useState<string>('updates');
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftCategory, setDraftCategory] = useState<FeedCategory | ''>('');
+  const [draftSummary, setDraftSummary] = useState('');
   const [draftBody, setDraftBody] = useState('');
+  const [draftTakeaway, setDraftTakeaway] = useState('');
+  const [draftSourceUrl, setDraftSourceUrl] = useState('');
   const [draftProjectType, setDraftProjectType] = useState('');
   const [draftImageInput, setDraftImageInput] = useState('');
   const [draftImageUrls, setDraftImageUrls] = useState<string[]>([]);
   const [draftClientId, setDraftClientId] = useState('');
   const [draftPinned, setDraftPinned] = useState(false);
+  const [composerPostAsMain, setComposerPostAsMain] = useState(true);
+  const [composerIsAi, setComposerIsAi] = useState(false);
+  const [composerAiModel, setComposerAiModel] = useState('');
+  const [composerTags, setComposerTags] = useState<string[]>([]);
   const [submittingPost, setSubmittingPost] = useState(false);
 
-  // Ensure selected group remains valid when admin updates groups
+  const [aiConfig, setAiConfig] = useState<AiFeedConfig>({
+    ...DEFAULT_AI_FEED_CONFIG,
+    updatedAt: null,
+  });
+  const [staffProfiles, setStaffProfiles] = useState<CrmStaffPublic[]>([]);
+  const [browserNotifPerm, setBrowserNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    getBrowserNotificationPermission(),
+  );
+
   useEffect(() => {
-    if (!visibleGroups.some((g) => g.id === selectedGroupId)) {
-      setSelectedGroupId('all');
-    }
     if (postableGroups.length > 0 && !postableGroups.some((g) => g.id === draftGroupId)) {
       setDraftGroupId(postableGroups[0].id);
     }
-  }, [visibleGroups, postableGroups, selectedGroupId, draftGroupId]);
+  }, [postableGroups, draftGroupId]);
 
   useEffect(() => {
     if (searchMode) {
@@ -805,14 +1073,25 @@ export const FeedPage: React.FC<FeedPageProps> = ({
   useEffect(() => {
     if (guestMode || !profile) return;
     void syncClientPublicMomentumSnapshots(profile);
-  }, [profile, guestMode]);
+    if (isStaff) {
+      void listAgencyStaffProfiles().then((list) => setStaffProfiles(list));
+    }
+    if (!isAdmin) return;
+    const unsubCfg = subscribeAiFeedConfig(
+      (cfg) => setAiConfig(cfg),
+      () => {},
+    );
+    return () => unsubCfg();
+  }, [profile, guestMode, isStaff, isAdmin]);
 
   useEffect(() => {
     setLoadingPosts(true);
     setFeedError('');
     const unsubPosts = subscribeFeedPosts(
-      (list) => {
-        setPosts(list);
+      (list, meta) => {
+        setLivePosts(list);
+        setCursorDoc((prev) => (olderPosts.length === 0 ? meta.lastDoc : prev));
+        setHasMorePosts((prev) => (olderPosts.length === 0 ? meta.hasMore : prev));
         setLoadingPosts(false);
       },
       (err) => {
@@ -820,6 +1099,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
         setFeedError('Could not load community feed right now.');
         setLoadingPosts(false);
       },
+      FEED_PAGE_SIZE,
     );
     const unsubClients = subscribeClientPublicProfiles(
       (list) => setClientProfiles(list),
@@ -829,7 +1109,45 @@ export const FeedPage: React.FC<FeedPageProps> = ({
       unsubPosts();
       unsubClients();
     };
-  }, []);
+  }, [olderPosts.length]);
+
+  const handleLoadMore = async () => {
+    if (loadingMore || !cursorDoc || !hasMorePosts) return;
+    setLoadingMore(true);
+    try {
+      const page = await fetchNextFeedPostsPage(cursorDoc, FEED_PAGE_SIZE);
+      setOlderPosts((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...page.items.filter((x) => !seen.has(x.id))];
+      });
+      setCursorDoc(page.lastDoc);
+      setHasMorePosts(page.hasMore);
+    } catch {
+      showToast('Could not load older posts.', 'error');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const posts = useMemo<FeedPost[]>(() => {
+    const merged = new Map<string, FeedPost>();
+    for (const p of livePosts) merged.set(p.id, p);
+    for (const p of olderPosts) {
+      if (!merged.has(p.id)) merged.set(p.id, p);
+    }
+    return Array.from(merged.values()).sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      const at = a.createdAt?.toMillis?.() ?? 0;
+      const bt = b.createdAt?.toMillis?.() ?? 0;
+      return bt - at;
+    });
+  }, [livePosts, olderPosts]);
+
+  const draftPosts = useMemo(
+    () => posts.filter((p) => p.status === 'Draft'),
+    [posts],
+  );
 
   const clientProfileMap = useMemo(() => {
     const map = new Map<string, CrmClientPublicProfile>();
@@ -859,29 +1177,85 @@ export const FeedPage: React.FC<FeedPageProps> = ({
   const filteredPosts = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     return posts.filter((p) => {
-      if (selectedGroupId !== 'all' && p.groupId !== selectedGroupId) return false;
+      const status = p.status || 'Published';
+      if (primaryTab === 'drafts') {
+        if (!isAdmin || status !== 'Draft') return false;
+      } else if (status !== 'Published') {
+        return false;
+      }
+
+      if (primaryTab === 'trends') {
+        if (p.contentType !== 'Trend' && p.category !== 'Trend') return false;
+      } else if (primaryTab === 'tips') {
+        if (p.contentType !== 'Business Tip' && p.category !== 'Business Tip') return false;
+      }
+
+      if (selectedCategory !== 'All') {
+        const matchesCat =
+          p.category === selectedCategory ||
+          p.groupLabel.toLowerCase() === selectedCategory.toLowerCase();
+        if (!matchesCat) return false;
+      }
+
       if (!q) return true;
       return (
+        (p.title || '').toLowerCase().includes(q) ||
+        (p.summary || '').toLowerCase().includes(q) ||
         (p.body || '').toLowerCase().includes(q) ||
+        (p.actionableTakeaway || '').toLowerCase().includes(q) ||
+        (p.category || '').toLowerCase().includes(q) ||
         (p.authorName || '').toLowerCase().includes(q) ||
         (p.clientName || '').toLowerCase().includes(q) ||
         (p.groupLabel || '').toLowerCase().includes(q) ||
-        (p.projectType || '').toLowerCase().includes(q)
+        (p.projectType || '').toLowerCase().includes(q) ||
+        (p.tags || []).some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [posts, selectedGroupId, searchText]);
+  }, [posts, primaryTab, selectedCategory, searchText, isAdmin]);
 
   const openComposer = () => {
     if (guestMode) {
-      onRequireAuth?.('signup', 'Sign in or create a free Client account to publish posts in the feed.');
+      onRequireAuth?.(
+        'signup',
+        'Sign in or create a free Client account to publish posts in the feed.',
+      );
       return;
     }
-    if (selectedGroupId !== 'all') {
-      setDraftGroupId(selectedGroupId);
-    } else if (postableGroups[0]) {
-      setDraftGroupId(postableGroups[0].id);
+    setComposerIsAi(false);
+    setComposerAiModel('');
+    setComposerTags([]);
+    if (selectedCategory !== 'All') {
+      setDraftCategory(selectedCategory);
     }
     setComposerOpen(true);
+  };
+
+  const handleEditAiDraftInComposer = (
+    draft: AiFeedChatDraft,
+    modelLabel: string,
+    useMainProfile: boolean,
+  ) => {
+    setDraftTitle(draft.title);
+    setDraftSummary(draft.summary);
+    setDraftBody(draft.body);
+    setDraftCategory(draft.category);
+    setDraftTakeaway(draft.actionableTakeaway);
+    setDraftSourceUrl(draft.sources?.[0]?.url || '');
+    setComposerPostAsMain(useMainProfile);
+    setComposerIsAi(true);
+    setComposerAiModel(modelLabel);
+    setComposerTags(draft.tags || []);
+    setComposerOpen(true);
+  };
+
+  const handleEnableBrowserAlerts = async () => {
+    const next = await requestBrowserNotificationPermission();
+    setBrowserNotifPerm(next);
+    if (next === 'granted') {
+      showToast('Web notifications enabled! You will receive live browser alerts for published Feed posts.', 'success');
+    } else if (next === 'denied') {
+      showToast('Browser notifications were blocked. Allow them in your browser site settings.', 'info');
+    }
   };
 
   const handleAddImageUrl = () => {
@@ -921,26 +1295,74 @@ export const FeedPage: React.FC<FeedPageProps> = ({
         : null
       : ownClientSnapshot;
 
+    const cleanSource = sanitizeCitationUrl(draftSourceUrl);
+    const sources = cleanSource
+      ? [{ title: new URL(cleanSource).hostname.replace(/^www\./, ''), url: cleanSource }]
+      : [];
+
+    const mainProfileResolved =
+      isStaff && composerPostAsMain
+        ? (() => {
+            if (isAdmin && aiConfig.mainProfileUid) {
+              const matchedStaff = staffProfiles.find((s) => s.uid === aiConfig.mainProfileUid);
+              return {
+                uid: aiConfig.mainProfileUid,
+                displayName:
+                  matchedStaff?.displayName ||
+                  aiConfig.mainProfileName ||
+                  profile.displayName ||
+                  'IGDMA',
+                photoURL: matchedStaff?.avatarUrl || aiConfig.mainProfilePhotoUrl || profile.photoURL,
+              };
+            }
+            return {
+              uid: profile.uid,
+              displayName: profile.displayName || profile.email.split('@')[0] || 'IGDMA',
+              photoURL: profile.photoURL,
+            };
+          })()
+        : null;
+
     setSubmittingPost(true);
     try {
-      await createFeedPost({
+      const result = await createFeedPost({
         profile,
         groupId: chosenGroup.id,
         groupLabel: chosenGroup.label,
+        title: draftTitle.trim() || undefined,
+        summary: draftSummary.trim() || undefined,
         body: draftBody,
+        category: draftCategory || undefined,
+        actionableTakeaway: draftTakeaway.trim() || undefined,
+        sources,
+        tags: composerTags,
+        isAiGenerated: composerIsAi,
+        aiModel: composerAiModel || undefined,
+        mainProfile: mainProfileResolved,
         imageUrls: draftImageUrls,
         projectType: draftProjectType.trim() || undefined,
         clientSnapshot: attachedSnapshot,
         pinned: isStaff && draftPinned,
       });
+      setDraftTitle('');
+      setDraftSummary('');
       setDraftBody('');
+      setDraftTakeaway('');
+      setDraftSourceUrl('');
+      setDraftCategory('');
       setDraftProjectType('');
       setDraftImageInput('');
       setDraftImageUrls([]);
       setDraftClientId('');
       setDraftPinned(false);
+      setComposerIsAi(false);
+      setComposerAiModel('');
+      setComposerTags([]);
       setComposerOpen(false);
-      showToast('Posted to the community feed.', 'success');
+      showToast(
+        `Published to Feed! Notified ${result.inAppCount} app/web & ${result.emailCount} email recipients.`,
+        'success',
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not publish post.', 'error');
     } finally {
@@ -948,7 +1370,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
     }
   };
 
-  const handleOpenReactions = async (post: CrmFeedPost) => {
+  const handleOpenReactions = async (post: FeedPost) => {
     setReactionsModalPost(post);
     setReactionsLoading(true);
     setReactionsList([]);
@@ -962,7 +1384,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
     }
   };
 
-  const handleTogglePin = async (post: CrmFeedPost) => {
+  const handleTogglePin = async (post: FeedPost) => {
     try {
       await togglePinFeedPost(post.id, !post.pinned);
       showToast(post.pinned ? 'Post unpinned.' : 'Post pinned to top.', 'success');
@@ -971,7 +1393,28 @@ export const FeedPage: React.FC<FeedPageProps> = ({
     }
   };
 
-  const handleDeletePost = async (post: CrmFeedPost) => {
+  const handlePublishDraft = async (post: FeedPost) => {
+    try {
+      const notifyStats = await updateFeedPostStatus(post.id, 'Published', profile);
+      showToast(
+        `Post published! Notified ${notifyStats.inAppCount} app/web & ${notifyStats.emailCount} email recipients.`,
+        'success',
+      );
+    } catch {
+      showToast('Could not publish post.', 'error');
+    }
+  };
+
+  const handleArchivePost = async (post: FeedPost) => {
+    try {
+      await updateFeedPostStatus(post.id, 'Archived');
+      showToast('Post archived.', 'success');
+    } catch {
+      showToast('Could not archive post.', 'error');
+    }
+  };
+
+  const handleDeletePost = async (post: FeedPost) => {
     try {
       await deleteFeedPost(post.id);
       showToast('Post deleted.', 'success');
@@ -980,18 +1423,36 @@ export const FeedPage: React.FC<FeedPageProps> = ({
     }
   };
 
-  const handleSharePost = async (post: CrmFeedPost) => {
+  const handleSharePost = async (post: FeedPost) => {
     const url = `${window.location.origin}${window.location.pathname}#/feed`;
-    const snippet = `${post.authorName} in ${post.groupLabel}: ${post.body.slice(0, 120)}`;
+    const snippet = `${post.title || post.authorName}: ${(post.summary || post.body).slice(0, 120)}`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: `${post.authorName} · IGDMA Feed`, text: snippet, url });
+        await navigator.share({ title: `${post.title || post.authorName} · IGDMA Feed`, text: snippet, url });
         return;
       }
       await navigator.clipboard?.writeText(url);
       showToast('Feed link copied.', 'success');
     } catch {
       // user cancelled native share sheet
+    }
+  };
+
+  const handleSendToIChatChannel = async (channel: '#general' | '#sales') => {
+    if (!profile || !ichatSharePost || sharingToChannel) return;
+    setSharingToChannel(channel);
+    try {
+      const res = await shareFeedPostToIChat({
+        post: ichatSharePost,
+        targetChannel: channel,
+        profile,
+      });
+      setIchatSharePost(null);
+      showToast(`Shared briefing to ${res.roomName} in iChat.`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not share to iChat.', 'error');
+    } finally {
+      setSharingToChannel(null);
     }
   };
 
@@ -1011,10 +1472,10 @@ export const FeedPage: React.FC<FeedPageProps> = ({
 
   return (
     <div className="space-y-0 md:space-y-4">
-      {/* Sticky Horizontal Group Tabs Bar with Right-Side Full-Width Search Takeover */}
+      {/* Sticky Top Feed Tabs + Search + Category Filter Strip */}
       <div className="sticky top-[52px] md:top-14 z-20 mx-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl overflow-hidden">
         {searchMode ? (
-          <div className="flex items-center gap-2 px-3 h-12">
+          <div className="flex items-center gap-2 px-3 min-h-[48px]">
             <Search className="w-4 h-4 text-slate-400 shrink-0" />
             <input
               ref={searchInputRef}
@@ -1024,15 +1485,15 @@ export const FeedPage: React.FC<FeedPageProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Escape') closeSearch();
               }}
-              placeholder="Search posts, clients, authors, project types..."
-              aria-label="Search community feed"
-              className="flex-1 min-w-0 h-10 bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+              placeholder="Search headlines, trends, SEO, takeaways, authors..."
+              aria-label="Search AI marketing & community feed"
+              className="flex-1 min-w-0 min-h-[44px] bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
             />
             {searchText && (
               <button
                 type="button"
                 onClick={() => setSearchText('')}
-                className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 px-2 min-h-[36px]"
+                className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 px-2 min-h-[44px]"
               >
                 Clear
               </button>
@@ -1041,169 +1502,288 @@ export const FeedPage: React.FC<FeedPageProps> = ({
               type="button"
               onClick={closeSearch}
               aria-label="Close feed search"
-              className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+              className="min-w-[44px] min-h-[44px] -mr-1 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         ) : (
-          <div className="flex items-center h-12">
+          <div className="flex items-center min-h-[48px]">
             <div className="flex-1 min-w-0 flex items-center gap-1 px-2 overflow-x-auto no-scrollbar">
-              {visibleGroups.map((group) => {
-                const active = selectedGroupId === group.id;
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'trends', label: 'Trends' },
+                  { id: 'tips', label: 'Business Tips' },
+                  ...(isAdmin && draftPosts.length > 0
+                    ? [{ id: 'drafts' as const, label: `Drafts (${draftPosts.length})` }]
+                    : []),
+                  ...(isStaff && !guestMode
+                    ? [{ id: 'ai_chat' as const, label: 'AI Post Chat' }]
+                    : []),
+                  ...(isAdmin
+                    ? [{ id: 'ai_controls' as const, label: 'AI Controls' }]
+                    : []),
+                ] as { id: FeedPrimaryTab; label: string }[]
+              ).map((tab) => {
+                const active = primaryTab === tab.id;
                 return (
                   <button
-                    key={group.id}
+                    key={tab.id}
                     type="button"
-                    onClick={() => setSelectedGroupId(group.id)}
-                    className={`shrink-0 whitespace-nowrap min-h-[36px] px-3.5 rounded-full text-[13px] font-medium transition-colors ${
+                    onClick={() => setPrimaryTab(tab.id)}
+                    className={`shrink-0 whitespace-nowrap min-h-[44px] px-3.5 text-[13px] font-semibold border-b-2 transition-colors inline-flex items-center gap-1.5 ${
                       active
-                        ? 'bg-slate-900 dark:bg-sky-600 text-white'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        ? 'border-slate-900 dark:border-sky-400 text-slate-900 dark:text-sky-300'
+                        : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                     }`}
                   >
-                    {group.label}
+                    {tab.id === 'ai_chat' && <Bot className="w-3.5 h-3.5" />}
+                    {tab.id === 'ai_controls' && <Sparkles className="w-3.5 h-3.5" />}
+                    <span>{tab.label}</span>
                   </button>
                 );
               })}
             </div>
+            {!guestMode && browserNotifPerm === 'default' && (
+              <button
+                type="button"
+                onClick={() => void handleEnableBrowserAlerts()}
+                title="Enable Web Browser Alerts for new Feed posts"
+                className="shrink-0 whitespace-nowrap min-h-[48px] px-3 border-l border-slate-200 dark:border-slate-800 inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:bg-accent-soft/50 transition-colors"
+              >
+                <Bell className="w-4 h-4" />
+                <span className="hidden sm:inline">Web Alerts</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSearchMode(true)}
               aria-label="Search feed"
               title="Search feed"
-              className="shrink-0 min-w-[48px] h-12 border-l border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="shrink-0 min-w-[48px] min-h-[48px] border-l border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               <Search className="w-[18px] h-[18px]" />
             </button>
           </div>
         )}
+
+        {/* Category Filter Pills (shown when browsing posts) */}
+        {primaryTab !== 'ai_controls' && primaryTab !== 'ai_chat' && (
+          <div className="border-t border-slate-100 dark:border-slate-800/80 px-2 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {(['All', ...FEED_CATEGORIES] as const).map((cat) => {
+              const active = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`shrink-0 whitespace-nowrap min-h-[44px] sm:min-h-[36px] px-3.5 rounded-full text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-slate-900 dark:bg-sky-600 text-white'
+                      : 'bg-slate-100/80 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* Main Layout: Center Facebook Stream + Right Public Client Momentum Rail */}
+      {/* Main Layout */}
       <div className="flex flex-col lg:flex-row lg:items-start gap-0 lg:gap-5">
-        {/* Feed Column */}
-        <div className="flex-1 min-w-0 max-w-[700px] lg:mx-auto space-y-0 md:space-y-3 mx-0">
-          {/* Compact Composer Card */}
-          <div className="bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-4 py-3 flex items-center gap-3">
-            {!guestMode ? (
-              <button
-                type="button"
-                onClick={() => setPhotoMenuOpen(true)}
-                aria-label="See, upload, or edit profile picture"
-                className="shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-              >
-                <FeedAvatar
-                  name={profile?.displayName || profile?.email || 'Member'}
-                  photoUrl={profile?.photoURL}
-                  tone={isStaff ? 'agency' : 'client'}
-                />
-              </button>
-            ) : (
-              <FeedAvatar
-                name={profile?.displayName || profile?.email || 'Member'}
-                photoUrl={profile?.photoURL}
-                tone={isStaff ? 'agency' : 'client'}
-              />
-            )}
-            <button
-              type="button"
-              onClick={openComposer}
-              className="flex-1 min-w-0 min-h-[44px] px-4 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 text-left text-sm text-slate-500 dark:text-slate-400 truncate transition-colors"
-            >
-              What&apos;s happening with your project?
-            </button>
-            <button
-              type="button"
-              onClick={openComposer}
-              aria-label="Create post"
-              className="min-w-[44px] min-h-[44px] rounded-full bg-accent hover:bg-accent-hover text-white flex items-center justify-center shrink-0 transition-colors"
-            >
-              <Plus className="w-5 h-5" />
-            </button>
-          </div>
-
-          {/* Mobile/Tablet Quick Public Client Momentum Bar */}
-          {clientProfiles.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setMomentumSheetOpen(true)}
-              className="lg:hidden w-full bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-left"
-            >
-              <div className="min-w-0 flex items-center gap-2.5">
-                <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <p className="text-xs text-slate-700 dark:text-slate-200 truncate tabular-nums">
-                  <span className="font-semibold">Active Client Momentum</span>
-                  <span className="mx-1.5 text-slate-400">·</span>
-                  <span>{clientProfiles.length} clients</span>
-                  <span className="mx-1.5 text-slate-400">·</span>
-                  <span className="font-mono text-emerald-700 dark:text-emerald-400">
-                    {formatMoney(totalInvested)}
-                  </span>
-                </p>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-            </button>
-          )}
-
-          {/* Error state */}
-          {feedError && (
-            <div className="bg-rose-50 dark:bg-rose-950/40 border-b md:border border-rose-200 dark:border-rose-800 md:rounded-xl px-4 py-3 text-xs text-rose-700 dark:text-rose-200">
-              {feedError}
-            </div>
-          )}
-
-          {/* Posts */}
-          {loadingPosts ? (
-            <FeedSkeleton />
-          ) : filteredPosts.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-6 py-12 text-center space-y-3">
-              <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto text-slate-400">
-                <MessageCircle className="w-6 h-6" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  {searchText.trim()
-                    ? 'No matching posts'
-                    : selectedGroupId === 'all'
-                      ? 'Welcome to the Community Feed'
-                      : `No updates in ${visibleGroups.find((g) => g.id === selectedGroupId)?.label || 'this group'} yet`}
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-                  {searchText.trim()
-                    ? 'Try another keyword or clear your search to view all updates.'
-                    : 'Share a project win, milestone, or question with clients and the agency team.'}
-                </p>
-              </div>
-              <div className="pt-1">
+        <div className="flex-1 min-w-0 max-w-[720px] lg:mx-auto space-y-0 md:space-y-3 mx-0">
+          {primaryTab === 'ai_controls' && isAdmin && profile ? (
+            <AiFeedControlsPanel
+              profile={profile}
+              draftPosts={draftPosts}
+              onOpenChat={() => setPrimaryTab('ai_chat')}
+            />
+          ) : primaryTab === 'ai_chat' && isStaff && profile ? (
+            <AiFeedChatbox
+              profile={profile}
+              onPostPublished={() => setPrimaryTab('all')}
+              onEditInComposer={handleEditAiDraftInComposer}
+            />
+          ) : (
+            <>
+              {/* Compact Composer Card */}
+              <div className="bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-4 py-3 flex items-center gap-2.5 sm:gap-3">
+                {!guestMode ? (
+                  <button
+                    type="button"
+                    onClick={() => setPhotoMenuOpen(true)}
+                    aria-label="See, upload, or edit profile picture"
+                    className="shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  >
+                    <FeedAvatar
+                      name={profile?.displayName || profile?.email || 'Member'}
+                      photoUrl={profile?.photoURL}
+                      tone={isStaff ? 'agency' : 'client'}
+                    />
+                  </button>
+                ) : (
+                  <FeedAvatar
+                    name={profile?.displayName || profile?.email || 'Member'}
+                    photoUrl={profile?.photoURL}
+                    tone={isStaff ? 'agency' : 'client'}
+                  />
+                )}
                 <button
                   type="button"
-                  onClick={searchText.trim() ? closeSearch : openComposer}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold transition-colors"
+                  onClick={openComposer}
+                  className="flex-1 min-w-0 min-h-[44px] px-4 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 text-left text-sm text-slate-500 dark:text-slate-400 truncate transition-colors"
                 >
-                  {searchText.trim() ? 'Clear Search' : 'Create First Post'}
+                  Share a marketing insight or project milestone...
+                </button>
+                {isStaff && !guestMode && (
+                  <button
+                    type="button"
+                    onClick={() => setPrimaryTab('ai_chat')}
+                    aria-label="Create post with AI Chat"
+                    title="Chat with free AI models to draft a post"
+                    className="min-h-[44px] px-3 rounded-full border border-slate-300 dark:border-slate-700 hover:border-accent text-slate-700 dark:text-slate-200 hover:text-accent text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+                  >
+                    <Bot className="w-4 h-4 text-accent" />
+                    <span className="hidden sm:inline">AI Chat</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={openComposer}
+                  aria-label="Create post"
+                  className="min-w-[44px] min-h-[44px] rounded-full bg-accent hover:bg-accent-hover text-white flex items-center justify-center shrink-0 transition-colors"
+                >
+                  <Plus className="w-5 h-5" />
                 </button>
               </div>
-            </div>
-          ) : (
-            <div className="space-y-0 md:space-y-3">
-              {filteredPosts.map((post) => (
-                <FeedPostCard
-                  key={post.id}
-                  post={post}
-                  currentUserUid={profile?.uid || ''}
-                  isAdmin={isAdmin}
-                  isGuest={guestMode}
-                  onRequireAuth={onRequireAuth}
-                  publicProfile={post.clientId ? clientProfileMap.get(post.clientId) : undefined}
-                  onInspectClient={(snap) => setInspectedClient(snap)}
-                  onOpenReactions={(p) => void handleOpenReactions(p)}
-                  onTogglePin={(p) => void handleTogglePin(p)}
-                  onDelete={(p) => void handleDeletePost(p)}
-                  onShare={(p) => void handleSharePost(p)}
-                />
-              ))}
-            </div>
+
+              {/* Mobile/Tablet Quick Public Client Momentum Bar */}
+              {clientProfiles.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMomentumSheetOpen(true)}
+                  className="lg:hidden w-full min-h-[44px] bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-left"
+                >
+                  <div className="min-w-0 flex items-center gap-2.5">
+                    <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <p className="text-xs text-slate-700 dark:text-slate-200 truncate tabular-nums">
+                      <span className="font-semibold">Active Client Momentum</span>
+                      <span className="mx-1.5 text-slate-400">·</span>
+                      <span>{clientProfiles.length} clients</span>
+                      <span className="mx-1.5 text-slate-400">·</span>
+                      <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                        {formatMoney(totalInvested)}
+                      </span>
+                    </p>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+              )}
+
+              {/* Error state */}
+              {feedError && (
+                <div className="bg-rose-50 dark:bg-rose-950/40 border-b md:border border-rose-200 dark:border-rose-800 md:rounded-xl px-4 py-3 text-xs text-rose-700 dark:text-rose-200">
+                  {feedError}
+                </div>
+              )}
+
+              {/* Posts */}
+              {loadingPosts ? (
+                <FeedSkeleton />
+              ) : filteredPosts.length === 0 ? (
+                <div className="bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-6 py-12 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto text-slate-400">
+                    <Sparkles className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                      {searchText.trim()
+                        ? 'No matching briefings or posts'
+                        : selectedCategory !== 'All'
+                          ? `No ${selectedCategory} posts yet`
+                          : 'AI Marketing & Community Feed'}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+                      {searchText.trim() || selectedCategory !== 'All'
+                        ? 'Try another keyword or switch category filters to view more insights.'
+                        : 'Share a project win, marketing insight, or launch automated Gemini research from AI Controls.'}
+                    </p>
+                  </div>
+                  <div className="pt-1 flex items-center justify-center gap-2 flex-wrap">
+                    {(searchText.trim() || selectedCategory !== 'All') ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory('All');
+                          closeSearch();
+                        }}
+                        className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold transition-colors"
+                      >
+                        Reset Filters
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={openComposer}
+                        className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold transition-colors"
+                      >
+                        Create First Post
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setPrimaryTab('ai_controls')}
+                        className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Open AI Controls
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-0 md:space-y-3">
+                  {filteredPosts.map((post) => (
+                    <FeedPostCard
+                      key={post.id}
+                      post={post}
+                      currentUserUid={profile?.uid || ''}
+                      isAdmin={isAdmin}
+                      isStaff={isStaff}
+                      isGuest={guestMode}
+                      onRequireAuth={onRequireAuth}
+                      publicProfile={post.clientId ? clientProfileMap.get(post.clientId) : undefined}
+                      onInspectClient={(snap) => setInspectedClient(snap)}
+                      onOpenReactions={(p) => void handleOpenReactions(p)}
+                      onTogglePin={(p) => void handleTogglePin(p)}
+                      onPublishDraft={(p) => void handlePublishDraft(p)}
+                      onArchivePost={(p) => void handleArchivePost(p)}
+                      onDelete={(p) => void handleDeletePost(p)}
+                      onShare={(p) => void handleSharePost(p)}
+                      onOpenShareToIChat={(p) => setIchatSharePost(p)}
+                    />
+                  ))}
+
+                  {/* Spark-Quota-Friendly Cursor Pagination (15 per load) */}
+                  {hasMorePosts && (
+                    <div className="pt-2 pb-4 flex justify-center">
+                      <button
+                        type="button"
+                        disabled={loadingMore}
+                        onClick={() => void handleLoadMore()}
+                        className="min-h-[44px] px-5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+                      >
+                        {loadingMore ? 'Loading more...' : `Load More (${FEED_PAGE_SIZE} per page)`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -1256,49 +1836,116 @@ export const FeedPage: React.FC<FeedPageProps> = ({
           </div>
 
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2 space-y-1">
-            <button
-              type="button"
-              onClick={() => onNavigate('dashboard')}
-              className="w-full min-h-[40px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-            >
-              <LayoutDashboard className="w-4 h-4 text-slate-400" />
-              <span>Open Dashboard</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('projects')}
-              className="w-full min-h-[40px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-            >
-              <FolderKanban className="w-4 h-4 text-slate-400" />
-              <span>View Projects</span>
-            </button>
-            {isAdmin && (
+            {!guestMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('dashboard')}
+                  className="w-full min-h-[44px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <LayoutDashboard className="w-4 h-4 text-slate-400" />
+                  <span>Open Dashboard</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('projects')}
+                  className="w-full min-h-[44px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <FolderKanban className="w-4 h-4 text-slate-400" />
+                  <span>View Projects</span>
+                </button>
+              </>
+            )}
+            {isStaff && !guestMode && (
               <button
                 type="button"
-                onClick={() => onNavigate('admin', 'feed_groups')}
-                className="w-full min-h-[40px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-medium text-accent hover:bg-accent-soft transition-colors"
+                onClick={() => setPrimaryTab('ai_chat')}
+                className="w-full min-h-[44px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
               >
-                <SlidersHorizontal className="w-4 h-4" />
-                <span>Manage Feed Groups</span>
+                <Bot className="w-4 h-4 text-accent" />
+                <span>AI Post Chatbox</span>
               </button>
+            )}
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPrimaryTab('ai_controls')}
+                  className="w-full min-h-[44px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/30 transition-colors"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>AI Feed Controls</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('admin', 'feed_groups')}
+                  className="w-full min-h-[44px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-medium text-accent hover:bg-accent-soft transition-colors"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  <span>Manage Feed Groups</span>
+                </button>
+              </>
             )}
           </div>
         </aside>
       </div>
+
+      {/* Share to iChat Channel Modal (#general or #sales) */}
+      <Modal
+        open={Boolean(ichatSharePost)}
+        onClose={() => setIchatSharePost(null)}
+        title="Share Briefing to iChat"
+        description="Send this post directly into an agency team channel with its actionable takeaway and top source."
+        size="sm"
+      >
+        {ichatSharePost && (
+          <div className="space-y-4">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1">
+              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                {ichatSharePost.title || ichatSharePost.groupLabel}
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-3">
+                {ichatSharePost.summary || ichatSharePost.body}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={Boolean(sharingToChannel)}
+                onClick={() => void handleSendToIChatChannel('#general')}
+                className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 hover:border-accent hover:bg-accent-soft/50 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <Hash className="w-4 h-4 text-accent" />
+                <span>{sharingToChannel === '#general' ? 'Sending...' : 'Send to #general'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(sharingToChannel)}
+                onClick={() => void handleSendToIChatChannel('#sales')}
+                className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 hover:border-accent hover:bg-accent-soft/50 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <Hash className="w-4 h-4 text-emerald-600" />
+                <span>{sharingToChannel === '#sales' ? 'Sending...' : 'Send to #sales'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Create Post Modal */}
       <Modal
         open={composerOpen}
         onClose={() => setComposerOpen(false)}
         title="Create Feed Post"
-        description="Visible to all clients and the agency team. Private contact & billing files stay hidden."
+        description="Publish a marketing insight, trend briefing, or project update."
         size="md"
         footer={
           <>
             <button
               type="button"
               onClick={() => setComposerOpen(false)}
-              className="min-h-[40px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-h-[44px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               Cancel
             </button>
@@ -1306,7 +1953,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
               type="submit"
               form="feed-composer-form"
               disabled={submittingPost || !draftBody.trim()}
-              className="min-h-[40px] px-5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+              className="min-h-[44px] px-5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-white text-xs font-semibold transition-colors"
             >
               {submittingPost ? 'Publishing...' : 'Publish Post'}
             </button>
@@ -1317,16 +1964,17 @@ export const FeedPage: React.FC<FeedPageProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                Group
+                Category
               </label>
               <select
-                value={draftGroupId}
-                onChange={(e) => setDraftGroupId(e.target.value)}
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+                value={draftCategory}
+                onChange={(e) => setDraftCategory(e.target.value as FeedCategory | '')}
+                className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
               >
-                {postableGroups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.label}
+                <option value="">General Community Update</option>
+                {FEED_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
                   </option>
                 ))}
               </select>
@@ -1334,7 +1982,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                Project Type (optional)
+                Group / Project Type
               </label>
               <input
                 type="text"
@@ -1342,28 +1990,97 @@ export const FeedPage: React.FC<FeedPageProps> = ({
                 onChange={(e) => setDraftProjectType(e.target.value)}
                 maxLength={120}
                 placeholder="e.g. Local SEO, Meta Ads"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+                className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
               />
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-              Update
+              Headline (optional)
+            </label>
+            <input
+              type="text"
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              maxLength={200}
+              placeholder="e.g. Google AI Overviews CTR Shift — Q2 Playbook"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+              Summary (optional)
+            </label>
+            <input
+              type="text"
+              value={draftSummary}
+              onChange={(e) => setDraftSummary(e.target.value)}
+              maxLength={800}
+              placeholder="1-2 sentence executive highlight shown above the body"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+              Update / Briefing
             </label>
             <textarea
               value={draftBody}
               onChange={(e) => setDraftBody(e.target.value)}
-              maxLength={3000}
+              maxLength={5000}
               rows={4}
               required
-              placeholder="Share progress, milestones, results, or feedback..."
+              placeholder="Share progress, campaign benchmarks, or strategy insights..."
               className="w-full p-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 resize-none focus:outline-none focus:border-accent"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+              Actionable Takeaway (optional)
+            </label>
+            <input
+              type="text"
+              value={draftTakeaway}
+              onChange={(e) => setDraftTakeaway(e.target.value)}
+              maxLength={1200}
+              placeholder="Concrete next step readers can execute this week..."
+              className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+              Reference Source URL (optional HTTPS)
+            </label>
+            <input
+              type="url"
+              value={draftSourceUrl}
+              onChange={(e) => setDraftSourceUrl(e.target.value)}
+              placeholder="https://developers.google.com/search/blog"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
             />
           </div>
 
           {isStaff ? (
             <div className="space-y-3">
+              {isAdmin && (
+                <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-200 cursor-pointer min-h-[44px]">
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <UserCheck className="w-4 h-4 text-accent" />
+                    Post with Main Profile ({aiConfig.mainProfileName || profile?.displayName || 'Agency'})
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={composerPostAsMain}
+                    onChange={(e) => setComposerPostAsMain(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600"
+                  />
+                </label>
+              )}
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
                   Attach Public Client Snapshot (optional)
@@ -1371,7 +2088,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
                 <select
                   value={draftClientId}
                   onChange={(e) => setDraftClientId(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
                 >
                   <option value="">Agency update (no client attached)</option>
                   {clientProfiles.map((cp) => (
@@ -1382,7 +2099,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
                   ))}
                 </select>
               </div>
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer min-h-[44px]">
                 <input
                   type="checkbox"
                   checked={draftPinned}
@@ -1420,12 +2137,12 @@ export const FeedPage: React.FC<FeedPageProps> = ({
                 value={draftImageInput}
                 onChange={(e) => setDraftImageInput(e.target.value)}
                 placeholder="https://example.com/screenshot.png"
-                className="flex-1 min-w-0 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                className="flex-1 min-w-0 min-h-[44px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
               />
               <button
                 type="button"
                 onClick={handleAddImageUrl}
-                className="px-3 h-9 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 shrink-0"
+                className="px-3 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 shrink-0"
               >
                 <ImagePlus className="w-3.5 h-3.5" />
                 Add
@@ -1554,7 +2271,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
         </div>
       </Modal>
 
-      {/* Reactions Roster Modal (Shows Every Reactor's Real Name) */}
+      {/* Reactions Roster Modal */}
       <Modal
         open={Boolean(reactionsModalPost)}
         onClose={() => setReactionsModalPost(null)}
@@ -1602,7 +2319,6 @@ export const FeedPage: React.FC<FeedPageProps> = ({
       <ProfilePhotoActionModal
         open={photoMenuOpen}
         onClose={() => setPhotoMenuOpen(false)}
-        onEditProfile={() => onNavigate('settings')}
       />
     </div>
   );

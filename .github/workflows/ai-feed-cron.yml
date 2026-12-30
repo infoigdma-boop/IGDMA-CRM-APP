@@ -1,0 +1,51 @@
+name: AI Marketing Feed Auto-Research
+
+on:
+  schedule:
+    # Runs daily at 03:00 UTC
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      force_run:
+        description: 'Run even if paused or within schedule cooldown'
+        required: false
+        default: true
+        type: boolean
+      content_type:
+        description: 'Optional content type override (Trend | Business Tip | Tactical)'
+        required: false
+        default: ''
+        type: string
+
+jobs:
+  ai-feed-research:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Run AI Marketing Feed worker
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FIREBASE_WORKER_EMAIL: ${{ secrets.FIREBASE_WORKER_EMAIL }}
+          FIREBASE_WORKER_PASSWORD: ${{ secrets.FIREBASE_WORKER_PASSWORD }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_SECURE: ${{ secrets.SMTP_SECURE }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SMTP_FROM_NAME: ${{ secrets.SMTP_FROM_NAME }}
+          SMTP_FROM_EMAIL: ${{ secrets.SMTP_FROM_EMAIL }}
+          PUBLIC_APP_URL: ${{ vars.PUBLIC_APP_URL }}
+          FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.force_run || 'false' }}
+          CONTENT_TYPE_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && inputs.content_type || '' }}
+        run: npx tsx scripts/ai-feed-worker.ts

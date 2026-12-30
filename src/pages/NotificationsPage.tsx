@@ -91,6 +91,7 @@ const EVENT_RULE_OPTIONS: { key: NotificationEventKey; label: string; descriptio
   { key: 'payment_recorded', label: 'Payments Recorded', description: 'Payment confirmations & receipts' },
   { key: 'file_shared', label: 'Shared Files & Assets', description: 'New deliverables or asset links uploaded' },
   { key: 'chat_message', label: 'iChat Messages', description: 'Direct messages and client channel updates' },
+  { key: 'feed_published', label: 'Feed Posts Published', description: 'App, Web & Email alerts whenever a Feed post is published' },
   { key: 'admin_broadcast', label: 'Admin Broadcasts', description: 'Role-targeted workspace announcements' },
 ];
 

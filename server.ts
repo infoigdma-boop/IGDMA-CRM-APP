@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import nodemailer from 'nodemailer';
+import { GoogleGenAI } from '@google/genai';
 import type { Request, Response, NextFunction } from 'express';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -220,6 +221,8 @@ interface VerifiedCaller {
   role: string;
   isOwnerOrAdmin: boolean;
   isStaff: boolean;
+  active: boolean;
+  aiAssistantEnabled: boolean;
 }
 
 async function verifyCaller(req: Request): Promise<{ caller?: VerifiedCaller; status: number; message: string }> {
@@ -258,28 +261,36 @@ async function verifyCaller(req: Request): Promise<{ caller?: VerifiedCaller; st
     const uid = account.localId;
     const email = account.email.trim().toLowerCase();
     let role = email === BOOTSTRAP_ADMIN_EMAIL ? 'Owner' : 'Client';
+    let active = true;
+    let aiAssistantEnabled = email === BOOTSTRAP_ADMIN_EMAIL;
 
-    if (role !== 'Owner') {
-      const dbId = FIREBASE_CFG.firestoreDatabaseId || '(default)';
-      const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-        FIREBASE_CFG.projectId,
-      )}/databases/${encodeURIComponent(dbId)}/documents/crm_users/${encodeURIComponent(uid)}`;
-      const roleRes = await fetch(docUrl, {
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      if (roleRes.ok) {
-        const docJson = (await roleRes.json()) as {
-          fields?: { role?: { stringValue?: string } };
+    const dbId = FIREBASE_CFG.firestoreDatabaseId || '(default)';
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      FIREBASE_CFG.projectId,
+    )}/databases/${encodeURIComponent(dbId)}/documents/crm_users/${encodeURIComponent(uid)}`;
+    const roleRes = await fetch(docUrl, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (roleRes.ok) {
+      const docJson = (await roleRes.json()) as {
+        fields?: {
+          role?: { stringValue?: string };
+          active?: { booleanValue?: boolean };
+          aiAssistantEnabled?: { booleanValue?: boolean };
         };
-        const fetchedRole = docJson.fields?.role?.stringValue;
-        if (fetchedRole) role = fetchedRole;
-      }
+      };
+      const fetchedRole = docJson.fields?.role?.stringValue;
+      if (fetchedRole) role = fetchedRole;
+      if (docJson.fields?.active?.booleanValue === false) active = false;
+      if (docJson.fields?.aiAssistantEnabled?.booleanValue === true) aiAssistantEnabled = true;
     }
 
     const isOwnerOrAdmin = role === 'Owner' || role === 'Admin';
     const isStaff = role !== 'Client';
+    if (isOwnerOrAdmin) aiAssistantEnabled = true;
+
     return {
-      caller: { uid, email, role, isOwnerOrAdmin, isStaff },
+      caller: { uid, email, role, isOwnerOrAdmin, isStaff, active, aiAssistantEnabled },
       status: 200,
       message: 'OK',
     };
@@ -295,7 +306,7 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction) {
     return;
   }
   if (!result.caller.isOwnerOrAdmin) {
-    res.status(403).json({ ok: false, error: 'Only Owner and Admin roles can manage SMTP.' });
+    res.status(403).json({ ok: false, error: 'Only Owner and Admin roles can perform this action.' });
     return;
   }
   res.locals.caller = result.caller;
@@ -309,7 +320,28 @@ async function requireStaff(req: Request, res: Response, next: NextFunction) {
     return;
   }
   if (!result.caller.isStaff) {
-    res.status(403).json({ ok: false, error: 'Only staff accounts can send agency emails.' });
+    res.status(403).json({ ok: false, error: 'Only staff accounts can perform this action.' });
+    return;
+  }
+  res.locals.caller = result.caller;
+  next();
+}
+
+async function requireVerifiedApprovedClient(req: Request, res: Response, next: NextFunction) {
+  const result = await verifyCaller(req);
+  if (!result.caller) {
+    res.status(result.status).json({ ok: false, error: result.message });
+    return;
+  }
+  if (result.caller.active === false) {
+    res.status(403).json({ ok: false, error: 'Your account is currently inactive.' });
+    return;
+  }
+  if (!result.caller.isStaff && !result.caller.aiAssistantEnabled) {
+    res.status(403).json({
+      ok: false,
+      error: 'AI Assistant access is not enabled for your verified client account. Ask your agency admin to grant access from the Admin Dashboard.',
+    });
     return;
   }
   res.locals.caller = result.caller;
@@ -515,10 +547,12 @@ async function bootstrap() {
     invoice_sent: { badge: 'Invoice', accent: '#b45309' },
     payment_recorded: { badge: 'Payment', accent: '#059669' },
     file_shared: { badge: 'Shared Asset', accent: '#334155' },
+    feed_published: { badge: 'New Feed Post', accent: '#2563eb' },
     admin_broadcast: { badge: 'Announcement', accent: '#2563eb' },
   };
 
   const ALLOWED_CTA_TABS = new Set([
+    'feed',
     'dashboard',
     'ichat',
     'notifications',
@@ -1169,6 +1203,915 @@ async function bootstrap() {
       res.json({ ok: true, emailed: true });
     } catch (err) {
       res.status(502).json({ ok: false, error: formatSmtpError(err, settings.host) });
+    }
+  });
+
+  // Broadcast published Feed post email alert to all active workspace users (BCC batching)
+  app.post('/api/notifications/feed-published', requireStaff, async (req, res) => {
+    const caller = res.locals.caller as VerifiedCaller;
+    if (!checkNotifRateLimit(caller.uid)) {
+      res.status(429).json({ ok: false, error: 'Notification rate limit reached.' });
+      return;
+    }
+
+    const { settings, configured } = readSmtpSettings();
+    if (!configured) {
+      res.json({ ok: true, skipped: true, reason: 'SMTP not configured.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      title?: unknown;
+      summary?: unknown;
+      actionableTakeaway?: unknown;
+      category?: unknown;
+      authorName?: unknown;
+      isAiGenerated?: unknown;
+      recipientEmails?: unknown;
+    };
+
+    const title = sanitizeHeaderText(body.title, 180) || 'New Growth Briefing Published';
+    const summary = String(body.summary ?? '').trim().slice(0, 1200);
+    if (!summary) {
+      res.status(400).json({ ok: false, error: 'Post summary is required.' });
+      return;
+    }
+    const takeaway = String(body.actionableTakeaway ?? '').trim().slice(0, 500);
+    const category = sanitizeHeaderText(body.category || 'Marketing Feed', 60);
+    const authorName = sanitizeHeaderText(body.authorName || caller.email, 120);
+    const isAiGenerated = Boolean(body.isAiGenerated);
+
+    const emailSet = new Set<string>();
+    if (Array.isArray(body.recipientEmails)) {
+      for (const raw of body.recipientEmails.slice(0, 200)) {
+        const cleaned = sanitizeHeaderText(raw, 200).toLowerCase();
+        if (isValidEmail(cleaned)) emailSet.add(cleaned);
+      }
+    }
+    if (isValidEmail(settings.fromEmail)) {
+      emailSet.add(settings.fromEmail.toLowerCase());
+    }
+
+    const allRecipients = Array.from(emailSet);
+    if (allRecipients.length === 0) {
+      res.json({ ok: true, skipped: true, reason: 'No valid email recipients matched.' });
+      return;
+    }
+
+    const feedUrl = buildWorkspaceCtaUrl('feed');
+    const loginUrl = buildWorkspaceCtaUrl('dashboard');
+    const summaryBlocks = [
+      summary,
+      takeaway ? `Actionable Takeaway: ${takeaway}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const details = [
+      { label: 'Published By', value: authorName },
+      { label: 'Category', value: category },
+      { label: 'Source', value: isAiGenerated ? 'AI Assisted & Verified' : 'Workspace Post' },
+    ];
+
+    const badge = isAiGenerated ? 'AI Feed Briefing' : 'New Feed Post';
+    const subject = sanitizeHeaderText(`[${category}] ${title}`, 160);
+    const html = buildNotificationEmailHtml({
+      agencyName: settings.fromName,
+      badge,
+      accentHex: '#2563eb',
+      title,
+      summary: summaryBlocks,
+      actorName: authorName,
+      details,
+      ctaUrl: feedUrl,
+      ctaLabel: 'Read Full Post in Feed →',
+      footerNote: `Published in ${settings.fromName} Feed · Open directly at ${feedUrl} (${loginUrl})`,
+    });
+    const text = `${badge}: ${title}\n\n${summaryBlocks}\n\nPublished by: ${authorName} (${category})\nRead in Feed: ${feedUrl}`;
+
+    try {
+      const transporter = createTransporter(settings);
+      const chunkSize = 45;
+      let sentCount = 0;
+      for (let i = 0; i < allRecipients.length; i += chunkSize) {
+        const chunk = allRecipients.slice(i, i + chunkSize);
+        await transporter.sendMail({
+          from: `"${settings.fromName.replace(/"/g, '')}" <${settings.fromEmail}>`,
+          to: chunk.length === 1 ? chunk[0] : settings.fromEmail,
+          bcc: chunk.length > 1 ? chunk.join(', ') : undefined,
+          replyTo: settings.fromEmail,
+          subject,
+          text,
+          html,
+        });
+        sentCount += chunk.length;
+      }
+      res.json({ ok: true, count: sentCount });
+    } catch (err) {
+      res.status(502).json({ ok: false, error: formatSmtpError(err, settings.host) });
+    }
+  });
+
+  type FreeProviderKey =
+    | 'Google Gemini'
+    | 'OpenRouter Free'
+    | 'Groq Free'
+    | 'Hugging Face Free'
+    | 'GitHub Models';
+
+  interface ServerFreeAiModelDef {
+    id: string;
+    label: string;
+    provider: FreeProviderKey;
+    description: string;
+    supportsSearch: boolean;
+    envSecretName: 'GEMINI_API_KEY' | 'OPENROUTER_API_KEY' | 'GROQ_API_KEY' | 'HF_TOKEN' | 'GITHUB_MODELS_TOKEN';
+    endpoint?: string;
+  }
+
+  const FREE_AI_MODEL_CATALOG: ServerFreeAiModelDef[] = [
+    {
+      id: 'gemini-helium',
+      label: 'Gemini 4 Flash',
+      provider: 'Google Gemini',
+      description: 'Fast AI strategist with live Google Search web grounding & citations.',
+      supportsSearch: true,
+      envSecretName: 'GEMINI_API_KEY',
+    },
+    {
+      id: 'gemini-4-hydrogen',
+      label: 'Gemini 4 Hydrogen',
+      provider: 'Google Gemini',
+      description: 'Deeper reasoning & strategy synthesis with live Google Search citations.',
+      supportsSearch: true,
+      envSecretName: 'GEMINI_API_KEY',
+    },
+    {
+      id: 'gemini-3.5-flash-lite',
+      label: 'Gemini 3.5 Flash Lite',
+      provider: 'Google Gemini',
+      description: 'Ultra-fast copywriting, hooks & rapid post ideation.',
+      supportsSearch: false,
+      envSecretName: 'GEMINI_API_KEY',
+    },
+    {
+      id: 'meta-llama/llama-3.3-70b-instruct:free',
+      label: 'Llama 3.3 70B Instruct (Free)',
+      provider: 'OpenRouter Free',
+      description: 'Meta Llama 3.3 70B via OpenRouter zero-cost :free route.',
+      supportsSearch: false,
+      envSecretName: 'OPENROUTER_API_KEY',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    },
+    {
+      id: 'deepseek/deepseek-r1:free',
+      label: 'DeepSeek R1 Reasoning (Free)',
+      provider: 'OpenRouter Free',
+      description: 'Structured strategic reasoning model via OpenRouter :free.',
+      supportsSearch: false,
+      envSecretName: 'OPENROUTER_API_KEY',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    },
+    {
+      id: 'qwen/qwen-2.5-72b-instruct:free',
+      label: 'Qwen 2.5 72B Instruct (Free)',
+      provider: 'OpenRouter Free',
+      description: 'Alibaba Qwen 2.5 72B multilingual marketing strategist via OpenRouter :free.',
+      supportsSearch: false,
+      envSecretName: 'OPENROUTER_API_KEY',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    },
+    {
+      id: 'mistralai/mistral-small-3.1-24b-instruct:free',
+      label: 'Mistral Small 3.1 24B (Free)',
+      provider: 'OpenRouter Free',
+      description: 'Concise editorial & copywriting model via OpenRouter :free.',
+      supportsSearch: false,
+      envSecretName: 'OPENROUTER_API_KEY',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    },
+    {
+      id: 'openrouter/free',
+      label: 'OpenRouter Auto Free Router',
+      provider: 'OpenRouter Free',
+      description: 'Automatically selects the best online free OpenRouter model.',
+      supportsSearch: false,
+      envSecretName: 'OPENROUTER_API_KEY',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    },
+    {
+      id: 'llama-3.3-70b-versatile',
+      label: 'Llama 3.3 70B Versatile (Groq)',
+      provider: 'Groq Free',
+      description: 'High-speed LPU inference on Groq free tier.',
+      supportsSearch: false,
+      envSecretName: 'GROQ_API_KEY',
+      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+    },
+    {
+      id: 'llama-3.1-8b-instant',
+      label: 'Llama 3.1 8B Instant (Groq)',
+      provider: 'Groq Free',
+      description: 'Sub-second brainstorming & quick post rewrites on Groq.',
+      supportsSearch: false,
+      envSecretName: 'GROQ_API_KEY',
+      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+    },
+    {
+      id: 'meta-llama/Llama-3.3-70B-Instruct',
+      label: 'Llama 3.3 70B (Hugging Face)',
+      provider: 'Hugging Face Free',
+      description: 'Serverless Llama 3.3 70B via Hugging Face Inference Router.',
+      supportsSearch: false,
+      envSecretName: 'HF_TOKEN',
+      endpoint: 'https://router.huggingface.co/v1/chat/completions',
+    },
+    {
+      id: 'Qwen/Qwen2.5-72B-Instruct',
+      label: 'Qwen 2.5 72B (Hugging Face)',
+      provider: 'Hugging Face Free',
+      description: 'Serverless Qwen 2.5 72B via Hugging Face Inference Router.',
+      supportsSearch: false,
+      envSecretName: 'HF_TOKEN',
+      endpoint: 'https://router.huggingface.co/v1/chat/completions',
+    },
+    {
+      id: 'gpt-4o-mini',
+      label: 'GPT-4o mini (GitHub Models)',
+      provider: 'GitHub Models',
+      description: 'OpenAI GPT-4o mini on GitHub Models free developer tier.',
+      supportsSearch: false,
+      envSecretName: 'GITHUB_MODELS_TOKEN',
+      endpoint: 'https://models.inference.ai.azure.com/chat/completions',
+    },
+  ];
+
+  function readEnvSecret(name: ServerFreeAiModelDef['envSecretName']): string {
+    const val = (process.env[name] || '').trim();
+    if (!val || val === 'MY_GEMINI_API_KEY') return '';
+    return val;
+  }
+
+  function parsePostDraftFromRaw(
+    raw: string,
+    fallbackCategory: string,
+    fallbackContentType: string,
+  ): {
+    title: string;
+    summary: string;
+    body: string;
+    category: string;
+    contentType: string;
+    actionableTakeaway: string;
+    tags: string[];
+  } | null {
+    const fencedJson =
+      raw.match(/```(?:feed_post_json|json)\s*([\s\S]*?)```/i) ||
+      raw.match(/<post_json>\s*([\s\S]*?)<\/post_json>/i);
+    const candidate = fencedJson ? fencedJson[1].trim() : raw.trim();
+    const startIdx = candidate.indexOf('{');
+    const endIdx = candidate.lastIndexOf('}');
+    if (startIdx === -1 || endIdx <= startIdx) return null;
+
+    try {
+      const parsed = JSON.parse(candidate.slice(startIdx, endIdx + 1)) as {
+        title?: unknown;
+        summary?: unknown;
+        body?: unknown;
+        category?: unknown;
+        contentType?: unknown;
+        actionableTakeaway?: unknown;
+        tags?: unknown;
+      };
+      const validCategories = new Set([
+        'Trend',
+        'Business Tip',
+        'SEO',
+        'Paid Ads',
+        'AI & Automation',
+        'CRO',
+        'Social Media',
+      ]);
+      const validContentTypes = new Set(['Trend', 'Business Tip', 'Tactical']);
+
+      const title = String(parsed.title ?? '').trim().slice(0, 200);
+      const summary = String(parsed.summary ?? '').trim().slice(0, 800);
+      const body = String(parsed.body ?? '').trim().slice(0, 5000);
+      const actionableTakeaway = String(parsed.actionableTakeaway ?? '').trim().slice(0, 1200);
+      if (!title || !body) return null;
+
+      const catRaw = typeof parsed.category === 'string' ? parsed.category.trim() : fallbackCategory;
+      const category = validCategories.has(catRaw) ? catRaw : 'Trend';
+      const ctRaw =
+        typeof parsed.contentType === 'string' ? parsed.contentType.trim() : fallbackContentType;
+      const contentType = validContentTypes.has(ctRaw) ? ctRaw : 'Trend';
+      const tags = Array.isArray(parsed.tags)
+        ? parsed.tags
+            .map((t) => String(t ?? '').trim().replace(/^#/, '').slice(0, 40))
+            .filter(Boolean)
+            .slice(0, 8)
+        : [];
+
+      return {
+        title,
+        summary: summary || body.slice(0, 240),
+        body,
+        category,
+        contentType,
+        actionableTakeaway:
+          actionableTakeaway || 'Review with your account team and schedule a quick test this week.',
+        tags,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // List all supported Free AI Models and live server readiness (no keys exposed)
+  app.get('/api/ai-feed/models', requireStaff, (_req, res) => {
+    const models = FREE_AI_MODEL_CATALOG.map((m) => ({
+      id: m.id,
+      label: m.label,
+      provider: m.provider,
+      description: m.description,
+      supportsSearch: m.supportsSearch,
+      available: Boolean(readEnvSecret(m.envSecretName)),
+      envSecretName: m.envSecretName,
+    }));
+    res.json({ ok: true, models });
+  });
+
+  // Multi-turn AI Post Creator Chatbox across all configured free AI models
+  const aiChatRateBuckets = new Map<string, { count: number; resetAt: number }>();
+  function checkAiChatRateLimit(uid: string): boolean {
+    const now = Date.now();
+    const windowMs = 10 * 60 * 1000;
+    const current = aiChatRateBuckets.get(uid);
+    if (!current || current.resetAt <= now) {
+      aiChatRateBuckets.set(uid, { count: 1, resetAt: now + windowMs });
+      return true;
+    }
+    if (current.count >= 40) return false;
+    current.count += 1;
+    return true;
+  }
+
+  app.post('/api/ai-feed/chat', requireStaff, async (req, res) => {
+    const caller = res.locals.caller as VerifiedCaller;
+    if (!checkAiChatRateLimit(caller.uid)) {
+      res.status(429).json({ ok: false, error: 'AI Chat rate limit reached. Try again in a few minutes.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      modelId?: unknown;
+      messages?: unknown;
+      category?: unknown;
+      contentType?: unknown;
+      generatePost?: unknown;
+      focusIndustries?: unknown;
+      excludedDomains?: unknown;
+    };
+
+    const requestedModelId = typeof body.modelId === 'string' ? body.modelId.trim() : 'gemini-helium';
+    const modelMeta =
+      FREE_AI_MODEL_CATALOG.find((m) => m.id === requestedModelId) || FREE_AI_MODEL_CATALOG[0];
+    const apiKey = readEnvSecret(modelMeta.envSecretName);
+    if (!apiKey) {
+      res.status(400).json({
+        ok: false,
+        error: `${modelMeta.label} requires ${modelMeta.envSecretName} in server Secrets. Pick another ready free model or add ${modelMeta.envSecretName} in Settings → Secrets.`,
+      });
+      return;
+    }
+
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const messages = rawMessages
+      .slice(-14)
+      .map((item) => {
+        const msg = (item ?? {}) as { role?: unknown; content?: unknown };
+        const role = msg.role === 'assistant' ? ('assistant' as const) : ('user' as const);
+        const content = String(msg.content ?? '').trim().slice(0, 3000);
+        return { role, content };
+      })
+      .filter((m) => m.content.length > 0);
+
+    if (messages.length === 0) {
+      res.status(400).json({ ok: false, error: 'Write a message or topic to start chatting.' });
+      return;
+    }
+
+    const preferredCategory = sanitizeHeaderText(body.category || 'Trend', 40);
+    const preferredType = sanitizeHeaderText(body.contentType || 'Trend', 40);
+    const generatePost = Boolean(body.generatePost);
+
+    const focusIndustries = Array.isArray(body.focusIndustries)
+      ? body.focusIndustries.map((x) => sanitizeHeaderText(x, 80)).filter(Boolean).slice(0, 10)
+      : [];
+    const excludedDomains = Array.isArray(body.excludedDomains)
+      ? body.excludedDomains
+          .map((x) =>
+            sanitizeHeaderText(x, 120)
+              .toLowerCase()
+              .replace(/^https?:\/\//, '')
+              .replace(/^www\./, '')
+              .split('/')[0],
+          )
+          .filter(Boolean)
+          .slice(0, 30)
+      : [];
+
+    const systemInstructions = [
+      'You are the IGDMA AI Post Strategist helping agency staff craft authoritative, high-engagement marketing & business posts.',
+      focusIndustries.length > 0 ? `Agency focus industries: ${focusIndustries.join(', ')}.` : '',
+      excludedDomains.length > 0 ? `Avoid citing these excluded domains: ${excludedDomains.join(', ')}.` : '',
+      `Preferred default category: ${preferredCategory} (${preferredType}).`,
+      generatePost
+        ? 'The user wants a publish-ready Feed Post right now. Write a short helpful note first (1-2 sentences), then include a fenced ```feed_post_json code block with a valid JSON object containing exact keys: {"title", "summary", "body", "category", "contentType", "actionableTakeaway", "tags"}. Allowed categories: Trend | Business Tip | SEO | Paid Ads | AI & Automation | CRO | Social Media. Allowed contentType: Trend | Business Tip | Tactical.'
+        : 'Answer concisely and practically. Whenever the user asks to draft, write, refine, or turn an idea into a Feed post, include a fenced ```feed_post_json code block with exact keys: {"title", "summary", "body", "category", "contentType", "actionableTakeaway", "tags"} so the UI can render a one-click Publish preview card.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const startedAt = Date.now();
+    try {
+      let rawReply = '';
+      const sources: Array<{ title: string; url: string }> = [];
+
+      if (modelMeta.provider === 'Google Gemini') {
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
+        const transcript = messages
+          .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+          .join('\n\n');
+        const fullPrompt = `${systemInstructions}\n\nConversation:\n${transcript}\n\nAssistant:`;
+
+        const interaction = await ai.interactions.create({
+          model: modelMeta.id,
+          input: fullPrompt,
+          ...(modelMeta.supportsSearch ? { tools: [{ type: 'google_search' }] } : {}),
+          store: false,
+        });
+        rawReply = (interaction.output_text || '').trim();
+
+        const seenUrls = new Set<string>();
+        for (const step of interaction.steps ?? []) {
+          if (step.type === 'model_output') {
+            for (const block of step.content ?? []) {
+              if (block.type === 'text') {
+                for (const ann of block.annotations ?? []) {
+                  if (ann.type === 'url_citation' && ann.url) {
+                    try {
+                      const u = new URL(ann.url);
+                      if (u.protocol !== 'https:' && u.protocol !== 'http:') continue;
+                      const host = u.hostname.toLowerCase().replace(/^www\./, '');
+                      if (excludedDomains.some((d) => host === d || host.endsWith(`.${d}`))) continue;
+                      const cleanUrl = u.toString().slice(0, 600);
+                      if (seenUrls.has(cleanUrl)) continue;
+                      seenUrls.add(cleanUrl);
+                      sources.push({
+                        title: String(ann.title || host).trim().slice(0, 140),
+                        url: cleanUrl,
+                      });
+                    } catch {
+                      // ignore invalid URL
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else {
+        if (!modelMeta.endpoint) {
+          res.status(400).json({ ok: false, error: 'Invalid model endpoint.' });
+          return;
+        }
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        };
+        if (modelMeta.provider === 'OpenRouter Free') {
+          headers['HTTP-Referer'] = resolveWorkspaceOrigin();
+          headers['X-Title'] = 'IGDMA CRM AI Feed';
+        }
+        const apiRes = await fetch(modelMeta.endpoint, {
+          method: 'POST',
+          headers,
+          signal: AbortSignal.timeout(45_000),
+          body: JSON.stringify({
+            model: modelMeta.id,
+            messages: [
+              { role: 'system', content: systemInstructions },
+              ...messages.map((m) => ({ role: m.role, content: m.content })),
+            ],
+            temperature: 0.7,
+            max_tokens: 1800,
+          }),
+        });
+        const json = (await apiRes.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+          error?: { message?: string } | string;
+        };
+        if (!apiRes.ok) {
+          const errDetail =
+            typeof json.error === 'string'
+              ? json.error
+              : json.error?.message || `Provider returned HTTP ${apiRes.status}`;
+          res.status(502).json({ ok: false, error: `${modelMeta.label}: ${errDetail.slice(0, 220)}` });
+          return;
+        }
+        rawReply = (json.choices?.[0]?.message?.content || '').trim();
+      }
+
+      if (!rawReply) {
+        res.status(502).json({ ok: false, error: `${modelMeta.label} returned an empty response.` });
+        return;
+      }
+
+      const parsedDraft = parsePostDraftFromRaw(rawReply, preferredCategory, preferredType);
+      const cleanedDisplayReply = rawReply
+        .replace(/```(?:feed_post_json|json)\s*[\s\S]*?```/gi, '')
+        .replace(/<post_json>\s*[\s\S]*?<\/post_json>/gi, '')
+        .trim();
+
+      res.json({
+        ok: true,
+        modelId: modelMeta.id,
+        modelLabel: modelMeta.label,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        reply:
+          cleanedDisplayReply ||
+          (parsedDraft
+            ? `Draft ready: "${parsedDraft.title}". Review and publish below whenever you're ready.`
+            : rawReply),
+        draftPost: parsedDraft
+          ? {
+              ...parsedDraft,
+              sources: sources.slice(0, 10),
+            }
+          : undefined,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 240) : 'AI chat request failed.',
+      });
+    }
+  });
+
+  // On-demand AI Marketing Feed Research (Owner/Admin only, strictly server-side GEMINI_API_KEY)
+  app.post('/api/ai-feed/generate', requireAdmin, async (req, res) => {
+    const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!geminiApiKey || geminiApiKey === 'MY_GEMINI_API_KEY') {
+      res.status(400).json({
+        ok: false,
+        error: 'GEMINI_API_KEY is not configured in server Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      contentType?: unknown;
+      focusIndustries?: unknown;
+      excludedDomains?: unknown;
+      avoidTopics?: unknown;
+    };
+
+    const allowedContentTypes = new Set(['Trend', 'Business Tip', 'Tactical']);
+    const rawType = typeof body.contentType === 'string' ? body.contentType.trim() : 'Trend';
+    const contentType = allowedContentTypes.has(rawType) ? rawType : 'Trend';
+
+    const focusIndustries = Array.isArray(body.focusIndustries)
+      ? body.focusIndustries
+          .map((item) => sanitizeHeaderText(item, 80))
+          .filter(Boolean)
+          .slice(0, 12)
+      : ['E-commerce', 'SaaS & B2B', 'Local Service Businesses'];
+
+    const excludedDomains = Array.isArray(body.excludedDomains)
+      ? body.excludedDomains
+          .map((item) =>
+            sanitizeHeaderText(item, 120)
+              .toLowerCase()
+              .replace(/^https?:\/\//, '')
+              .replace(/^www\./, '')
+              .split('/')[0],
+          )
+          .filter(Boolean)
+          .slice(0, 40)
+      : [];
+
+    const avoidTopics = Array.isArray(body.avoidTopics)
+      ? body.avoidTopics.map((item) => sanitizeHeaderText(item, 120)).filter(Boolean).slice(0, 15)
+      : [];
+
+    const industriesText =
+      focusIndustries.length > 0
+        ? focusIndustries.join(', ')
+        : 'E-commerce, SaaS & B2B, Local Service Businesses';
+    const excludedText =
+      excludedDomains.length > 0
+        ? `Avoid citing or relying on these excluded domains: ${excludedDomains.join(', ')}.`
+        : '';
+    const avoidText =
+      avoidTopics.length > 0
+        ? `Do NOT repeat or closely overlap these already-covered angles/headlines today: ${avoidTopics.join(' | ')}.`
+        : '';
+
+    const typeInstruction =
+      contentType === 'Trend'
+        ? 'Focus on a recent, high-signal 2025/2026 digital marketing, search, ad-platform, or AI shift verified via live search.'
+        : contentType === 'Business Tip'
+          ? 'Focus on an executive agency/business growth tip backed by fresh industry benchmarks, ROI studies, or buyer behavior shifts.'
+          : 'Focus on a tactical, step-by-step execution playbook (SEO, Paid Ads, CRO, AI automation, or Social Media) backed by recent platform updates or data.';
+
+    const prompt = [
+      'You are the Senior Growth Strategist for IGDMA Digital Marketing Agency.',
+      'Research the live web using Google Search and produce one original, high-value feed briefing for agency staff and growth clients.',
+      `Content focus type: ${contentType}.`,
+      typeInstruction,
+      `Target industries: ${industriesText}.`,
+      excludedText,
+      avoidText,
+      '',
+      'Return ONLY a single valid JSON object (no commentary outside JSON) with these exact keys:',
+      '{',
+      '  "title": "Crisp, specific headline under 110 characters",',
+      '  "summary": "2-sentence executive summary under 280 characters explaining why this matters now",',
+      '  "body": "Well-structured 2 to 4 short paragraphs with concrete metrics, platform nuances, or execution steps",',
+      '  "category": "One exact value from: Trend | Business Tip | SEO | Paid Ads | AI & Automation | CRO | Social Media",',
+      '  "actionableTakeaway": "1-2 concrete next steps a marketing team or client business can apply this week",',
+      '  "tags": ["3 to 5 concise lowercase topic tags"]',
+      '}',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const startedAt = Date.now();
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: geminiApiKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      });
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+
+      const rawText = (interaction.output_text || '').trim();
+      const fenced = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      const candidate = fenced ? fenced[1].trim() : rawText;
+      const startIdx = candidate.indexOf('{');
+      const endIdx = candidate.lastIndexOf('}');
+      if (startIdx === -1 || endIdx <= startIdx) {
+        res.status(502).json({ ok: false, error: 'AI response did not return structured JSON.' });
+        return;
+      }
+
+      const parsed = JSON.parse(candidate.slice(startIdx, endIdx + 1)) as {
+        title?: unknown;
+        summary?: unknown;
+        body?: unknown;
+        category?: unknown;
+        actionableTakeaway?: unknown;
+        tags?: unknown;
+      };
+
+      const validCategories = new Set([
+        'Trend',
+        'Business Tip',
+        'SEO',
+        'Paid Ads',
+        'AI & Automation',
+        'CRO',
+        'Social Media',
+      ]);
+      const categoryStr = typeof parsed.category === 'string' ? parsed.category.trim() : 'Trend';
+      const category = validCategories.has(categoryStr) ? categoryStr : 'Trend';
+
+      const title = String(parsed.title ?? '').trim().slice(0, 200);
+      const summary = String(parsed.summary ?? '').trim().slice(0, 800);
+      const postBody = String(parsed.body ?? '').trim().slice(0, 5000);
+      const actionableTakeaway = String(parsed.actionableTakeaway ?? '').trim().slice(0, 1200);
+      const tags = Array.isArray(parsed.tags)
+        ? parsed.tags
+            .map((t) => String(t ?? '').trim().replace(/^#/, '').slice(0, 40))
+            .filter(Boolean)
+            .slice(0, 8)
+        : [];
+
+      if (!title || !summary || !postBody || !actionableTakeaway) {
+        res.status(502).json({ ok: false, error: 'Generated briefing was incomplete. Please try again.' });
+        return;
+      }
+
+      const sources: Array<{ title: string; url: string }> = [];
+      const seenUrls = new Set<string>();
+      for (const step of interaction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url) {
+                  try {
+                    const u = new URL(ann.url);
+                    if (u.protocol !== 'https:' && u.protocol !== 'http:') continue;
+                    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+                    const isExcluded = excludedDomains.some(
+                      (d) => host === d || host.endsWith(`.${d}`),
+                    );
+                    if (isExcluded) continue;
+                    const cleanUrl = u.toString().slice(0, 600);
+                    if (seenUrls.has(cleanUrl)) continue;
+                    seenUrls.add(cleanUrl);
+                    sources.push({
+                      title: String(ann.title || host).trim().slice(0, 140),
+                      url: cleanUrl,
+                    });
+                  } catch {
+                    // ignore invalid citation URL
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      res.json({
+        ok: true,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        model: 'gemini-helium',
+        draft: {
+          title,
+          summary,
+          body: postBody,
+          category,
+          contentType,
+          actionableTakeaway,
+          tags,
+          sources: sources.slice(0, 10),
+        },
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 240) : 'Gemini research request failed.',
+      });
+    }
+  });
+
+  // Admin Main AI Assistant endpoint
+  app.post('/api/ai-assistant/admin/chat', requireAdmin, async (req, res) => {
+    const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!geminiApiKey || geminiApiKey === 'MY_GEMINI_API_KEY') {
+      res.status(400).json({ ok: false, error: 'GEMINI_API_KEY is not configured in server Secrets.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { modelId?: unknown; messages?: unknown };
+    const modelId = typeof body.modelId === 'string' && body.modelId.trim() ? body.modelId.trim() : 'gemini-4-hydrogen';
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const messages = rawMessages.slice(-12).map((m: any) => ({
+      role: m.role === 'user' ? 'user' : 'assistant',
+      content: String(m.content || '').trim().slice(0, 4000),
+    }));
+
+    const systemPrompt = [
+      'You are the Executive AI Chief of Staff for IGDMA Agency CRM.',
+      'You have complete oversight of agency live operations, clients, projects, tasks, leads, deals, orders, invoices, and team metrics.',
+      'Answer clearly, professionally, and provide precise data insights and actionable next steps.',
+      'If the user asks to create or update CRM entities (projects, tasks, leads, deals, orders, feed posts, client AI access, or notifications), include a fenced ```crm_actions_json code block containing an array of action objects:',
+      '[',
+      '  {',
+      '    "actionType": "create_project" | "create_task" | "update_project_status" | "update_task_status" | "create_lead" | "create_deal" | "update_order_status" | "set_client_ai_access" | "publish_feed_post" | "broadcast_notification",',
+      '    "params": { ... }',
+      '  }',
+      ']',
+    ].join('\n');
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: geminiApiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const transcript = messages.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n\n');
+      const fullInput = `${systemPrompt}\n\nConversation:\n${transcript}\n\nAssistant:`;
+
+      const interaction = await ai.interactions.create({
+        model: modelId.includes('gemini') ? modelId : 'gemini-4-hydrogen',
+        input: fullInput,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+
+      const reply = (interaction.output_text || '').trim();
+      let actions: any[] = [];
+      const fenced = reply.match(/```(?:crm_actions_json|json)\s*([\s\S]*?)```/i);
+      if (fenced) {
+        try {
+          const parsed = JSON.parse(fenced[1].trim());
+          if (Array.isArray(parsed)) actions = parsed;
+        } catch {
+          // ignore parse error
+        }
+      }
+
+      res.json({
+        ok: true,
+        reply,
+        modelLabel: modelId.includes('hydrogen') ? 'Gemini 4 Hydrogen' : 'Gemini 4 Flash',
+        actions,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 240) : 'Admin AI Assistant error.',
+      });
+    }
+  });
+
+  // Client Free-Model AI Assistant endpoint
+  app.post('/api/ai-assistant/client/chat', requireVerifiedApprovedClient, async (req, res) => {
+    const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!geminiApiKey || geminiApiKey === 'MY_GEMINI_API_KEY') {
+      res.status(400).json({ ok: false, error: 'GEMINI_API_KEY is not configured in server Secrets.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { modelId?: unknown; messages?: unknown };
+    const requestedModel = typeof body.modelId === 'string' && body.modelId.trim() ? body.modelId.trim() : 'gemini-helium';
+    const freeModels = new Set(['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']);
+    const modelId = freeModels.has(requestedModel) ? requestedModel : 'gemini-helium';
+
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const messages = rawMessages.slice(-12).map((m: any) => ({
+      role: m.role === 'user' ? 'user' : 'assistant',
+      content: String(m.content || '').trim().slice(0, 4000),
+    }));
+
+    const systemPrompt = [
+      'You are the Free Client AI Assistant for IGDMA Agency clients.',
+      'Your job is to help verified clients effortlessly create projects (which are submitted for agency approval), create action tasks, draft messages for iChat support, and explain their deliverables clearly.',
+      'Keep answers helpful, friendly, and practical.',
+      'Whenever the client wants to create a project, task, or send a message, include a fenced ```client_actions_json code block with an array of action objects:',
+      '[',
+      '  {',
+      '    "actionType": "create_project" | "create_task" | "send_message",',
+      '    "title": "...",',
+      '    "description": "...",',
+      '    "budgetUsd": 500,',
+      '    "billingCycle": "one-time" | "monthly",',
+      '    "priority": "Medium" | "High",',
+      '    "dueDate": "YYYY-MM-DD",',
+      '    "messageText": "..."',
+      '  }',
+      ']',
+    ].join('\n');
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: geminiApiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const transcript = messages.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n\n');
+      const fullInput = `${systemPrompt}\n\nConversation:\n${transcript}\n\nAssistant:`;
+
+      const interaction = await ai.interactions.create({
+        model: modelId,
+        input: fullInput,
+        store: false,
+      });
+
+      const reply = (interaction.output_text || '').trim();
+      let actions: any[] = [];
+      const fenced = reply.match(/```(?:client_actions_json|json)\s*([\s\S]*?)```/i);
+      if (fenced) {
+        try {
+          const parsed = JSON.parse(fenced[1].trim());
+          if (Array.isArray(parsed)) actions = parsed;
+        } catch {
+          // ignore parse error
+        }
+      }
+
+      res.json({
+        ok: true,
+        reply,
+        modelLabel: modelId === 'gemini-4-hydrogen' ? 'Gemini 4 Hydrogen' : modelId === 'gemini-3.5-flash-lite' ? 'Gemini 3.5 Flash Lite' : 'Gemini 4 Flash',
+        actions,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 240) : 'Client AI Assistant error.',
+      });
     }
   });
 

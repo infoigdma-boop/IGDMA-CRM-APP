@@ -168,7 +168,7 @@ service cloud.firestore {
           'jobTitle', 'phone', 'country', 'timezone', 'bio',
           'skills', 'availability', 'linkedinUrl',
           'companyName', 'websiteUrl', 'industry', 'billingAddress', 'preferredContact',
-          'active', 'createdAt', 'updatedAt'
+          'active', 'aiAssistantEnabled', 'aiAssistantGrantedAt', 'aiAssistantGrantedBy', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid.size() <= 128
         && data.email is string && data.email.size() <= 200
@@ -191,6 +191,9 @@ service cloud.firestore {
         && isOptStr(data, 'billingAddress', 300)
         && (!('preferredContact' in data) || data.preferredContact in ['Email', 'iChat', 'WhatsApp', 'Phone'])
         && data.active is bool
+        && (!('aiAssistantEnabled' in data) || data.aiAssistantEnabled is bool)
+        && (!('aiAssistantGrantedAt' in data) || data.aiAssistantGrantedAt is timestamp)
+        && isOptStr(data, 'aiAssistantGrantedBy', 200)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -357,13 +360,19 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidFeedCategory(cat) {
+      return cat in ['Trend', 'Business Tip', 'SEO', 'Paid Ads', 'AI & Automation', 'CRO', 'Social Media'];
+    }
+
     function isValidFeedPost(data) {
       return data.keys().hasAll(['id', 'authorUid', 'authorName', 'authorRole', 'groupId', 'groupLabel', 'body', 'reactionCount', 'commentCount', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'authorUid', 'authorName', 'authorRole', 'authorPhotoUrl',
-          'clientId', 'clientName', 'groupId', 'groupLabel', 'body',
-          'imageUrls', 'projectType', 'investedAmountUsd', 'runningProjectCount',
-          'pinned', 'reactionCount', 'reactionBreakdown', 'commentCount',
+          'clientId', 'clientName', 'groupId', 'groupLabel', 'title', 'summary', 'body',
+          'category', 'contentType', 'actionableTakeaway', 'sources', 'tags',
+          'status', 'isAiGenerated', 'aiModel', 'imageUrls', 'projectType',
+          'investedAmountUsd', 'runningProjectCount', 'pinned',
+          'likesCount', 'likedBy', 'reactionCount', 'reactionBreakdown', 'commentCount',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -375,17 +384,84 @@ service cloud.firestore {
         && isOptStr(data, 'clientName', 140)
         && data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 60
         && data.groupLabel is string && data.groupLabel.size() >= 1 && data.groupLabel.size() <= 60
-        && data.body is string && data.body.size() >= 1 && data.body.size() <= 3000
+        && isOptStr(data, 'title', 200)
+        && isOptStr(data, 'summary', 800)
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 5000
+        && (!('category' in data) || isValidFeedCategory(data.category))
+        && (!('contentType' in data) || data.contentType in ['Trend', 'Business Tip', 'Tactical'])
+        && isOptStr(data, 'actionableTakeaway', 1200)
+        && (!('sources' in data) || (data.sources is list && data.sources.size() <= 15))
+        && (!('tags' in data) || isBoundedStrList(data.tags, 12))
+        && (!('status' in data) || data.status in ['Published', 'Draft', 'Archived'])
+        && (!('isAiGenerated' in data) || data.isAiGenerated is bool)
+        && isOptStr(data, 'aiModel', 80)
         && (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 3))
         && isOptStr(data, 'projectType', 120)
         && (!('investedAmountUsd' in data) || (data.investedAmountUsd is number && data.investedAmountUsd >= 0 && data.investedAmountUsd <= 100000000))
         && (!('runningProjectCount' in data) || (data.runningProjectCount is number && data.runningProjectCount >= 0 && data.runningProjectCount <= 1000))
         && (!('pinned' in data) || data.pinned is bool)
+        && (!('likesCount' in data) || (data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 1000000))
+        && (!('likedBy' in data) || isBoundedStrList(data.likedBy, 500))
         && data.reactionCount is number && data.reactionCount >= 0 && data.reactionCount <= 1000000
         && (!('reactionBreakdown' in data) || (data.reactionBreakdown is map && data.reactionBreakdown.size() <= 10))
         && data.commentCount is number && data.commentCount >= 0 && data.commentCount <= 1000000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidAiFeedConfig(data) {
+      return data.keys().hasAll(['id', 'enabled', 'postMode', 'frequency', 'contentMix', 'focusIndustries', 'excludedDomains', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'enabled', 'postMode', 'frequency', 'dailyPostCount',
+          'postAsMainProfile', 'mainProfileUid', 'mainProfileName', 'mainProfilePhotoUrl',
+          'lastRunDate', 'postsCreatedToday',
+          'contentMix', 'focusIndustries', 'excludedDomains', 'lastRunAt', 'updatedAt', 'updatedBy'
+        ])
+        && isValidId(data.id)
+        && data.enabled is bool
+        && data.postMode in ['auto_publish', 'draft_review']
+        && data.frequency in ['daily', 'twice_daily', 'weekly']
+        && (!('dailyPostCount' in data) || (data.dailyPostCount is number && data.dailyPostCount >= 1 && data.dailyPostCount <= 20))
+        && (!('postAsMainProfile' in data) || data.postAsMainProfile is bool)
+        && isOptId(data, 'mainProfileUid')
+        && isOptStr(data, 'mainProfileName', 140)
+        && isOptAvatarStr(data, 'mainProfilePhotoUrl')
+        && isOptStr(data, 'lastRunDate', 20)
+        && (!('postsCreatedToday' in data) || (data.postsCreatedToday is number && data.postsCreatedToday >= 0 && data.postsCreatedToday <= 50))
+        && data.contentMix is map
+        && data.contentMix.keys().hasAll(['trends', 'businessTips', 'tactical'])
+        && data.contentMix.keys().hasOnly(['trends', 'businessTips', 'tactical'])
+        && data.contentMix.trends is number && data.contentMix.trends >= 0 && data.contentMix.trends <= 100
+        && data.contentMix.businessTips is number && data.contentMix.businessTips >= 0 && data.contentMix.businessTips <= 100
+        && data.contentMix.tactical is number && data.contentMix.tactical >= 0 && data.contentMix.tactical <= 100
+        && (data.contentMix.trends + data.contentMix.businessTips + data.contentMix.tactical) == 100
+        && isBoundedStrList(data.focusIndustries, 20)
+        && isBoundedStrList(data.excludedDomains, 50)
+        && (!('lastRunAt' in data) || data.lastRunAt is timestamp || data.lastRunAt == null)
+        && isOptStr(data, 'updatedBy', 200)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiRunLog(data) {
+      return data.keys().hasAll(['id', 'runAt', 'status', 'message'])
+        && data.keys().hasOnly([
+          'id', 'runAt', 'status', 'contentType', 'category',
+          'postId', 'postTitle', 'postStatus', 'sourcesCount',
+          'message', 'model', 'trigger', 'durationMs'
+        ])
+        && isValidId(data.id)
+        && data.runAt is timestamp
+        && data.status in ['success', 'skipped', 'error']
+        && (!('contentType' in data) || data.contentType in ['Trend', 'Business Tip', 'Tactical'])
+        && (!('category' in data) || isValidFeedCategory(data.category))
+        && isOptId(data, 'postId')
+        && isOptStr(data, 'postTitle', 200)
+        && (!('postStatus' in data) || data.postStatus in ['Published', 'Draft', 'Archived'])
+        && (!('sourcesCount' in data) || (data.sourcesCount is number && data.sourcesCount >= 0 && data.sourcesCount <= 20))
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
+        && isOptStr(data, 'model', 80)
+        && (!('trigger' in data) || data.trigger in ['cron', 'manual', 'worker'])
+        && (!('durationMs' in data) || (data.durationMs is number && data.durationMs >= 0 && data.durationMs <= 600000));
     }
 
     function isValidFeedComment(data) {
@@ -1100,7 +1176,7 @@ service cloud.firestore {
       allow list: if isVerified() && (isStaff() || existing().uid == request.auth.uid);
       allow create: if isValidId(uid) && isVerified() && isValidCrmUser(incoming()) && (
         isOwnerOrAdmin() ||
-        (request.auth.uid == uid && incoming().uid == uid && (
+        (request.auth.uid == uid && incoming().uid == uid && (!('aiAssistantEnabled' in incoming()) || incoming().aiAssistantEnabled == false) && (
           isBootstrapOwner() ||
           (incoming().role == 'Client' && (
             incoming().clientIds.size() == 0 ||
@@ -1120,6 +1196,7 @@ service cloud.firestore {
           incoming().role == existing().role &&
           incoming().active == existing().active &&
           incoming().email == existing().email &&
+          incoming().aiAssistantEnabled == existing().aiAssistantEnabled &&
           (
             (
               incoming().clientIds == existing().clientIds &&
@@ -1702,7 +1779,7 @@ service cloud.firestore {
           incoming().read == false &&
           incoming().actorUid == request.auth.uid &&
           incoming().recipientUid != request.auth.uid &&
-          incoming().category in ['chat', 'task', 'approval', 'file', 'project', 'order', 'team', 'finance'] &&
+          incoming().category in ['chat', 'task', 'approval', 'file', 'project', 'order', 'team', 'finance', 'announcement'] &&
           exists(/databases/$(database)/documents/crm_staff_public/$(incoming().recipientUid))
         ) || (
           incoming().recipientUid == request.auth.uid &&
@@ -1856,17 +1933,19 @@ service cloud.firestore {
     // Community Feed Posts, Comments & Reactions (Web + iClient APK)
     // -------------------------------------------------------------------------
     match /crm_feed_posts/{postId} {
-      allow get: if isValidId(postId);
+      allow get: if isValidId(postId) && (isStaff() || !('status' in existing()) || existing().status == 'Published');
       allow list: if true;
       allow create: if isValidId(postId) && isVerified()
         && isValidFeedPost(incoming())
         && incoming().id == postId
-        && incoming().authorUid == request.auth.uid
+        && (incoming().authorUid == request.auth.uid || (isOwnerOrAdmin() && isValidId(incoming().authorUid)))
         && incoming().reactionCount == 0
         && incoming().commentCount == 0
+        && (!('likesCount' in incoming()) || incoming().likesCount == 0)
+        && (!('likedBy' in incoming()) || incoming().likedBy.size() == 0)
         && (
-          (isStaff() && incoming().authorRole == 'Agency') ||
-          (isClient() && incoming().authorRole == 'Client' && !('pinned' in incoming() && incoming().pinned == true))
+          (isStaff() && incoming().authorRole == 'Agency' && (!('status' in incoming()) || incoming().status in ['Published', 'Draft'])) ||
+          (isClient() && incoming().authorRole == 'Client' && (!('pinned' in incoming()) || incoming().pinned == false) && (!('isAiGenerated' in incoming()) || incoming().isAiGenerated == false) && (!('status' in incoming()) || incoming().status == 'Published'))
         );
       allow update: if isValidId(postId) && isVerified()
         && isValidFeedPost(incoming())
@@ -1874,9 +1953,16 @@ service cloud.firestore {
         && incoming().authorUid == existing().authorUid
         && incoming().createdAt == existing().createdAt
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['reactionCount', 'reactionBreakdown', 'commentCount', 'updatedAt']) ||
-          (isOwnerOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'groupId', 'groupLabel', 'imageUrls', 'projectType', 'pinned', 'updatedAt'])) ||
-          (existing().authorUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'groupId', 'groupLabel', 'imageUrls', 'projectType', 'updatedAt']))
+          incoming().diff(existing()).affectedKeys().hasOnly(['reactionCount', 'reactionBreakdown', 'commentCount', 'likesCount', 'likedBy', 'updatedAt']) ||
+          (isOwnerOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'summary', 'body', 'category', 'contentType', 'actionableTakeaway',
+            'sources', 'tags', 'status', 'groupId', 'groupLabel', 'imageUrls',
+            'projectType', 'pinned', 'updatedAt'
+          ])) ||
+          (existing().authorUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'summary', 'body', 'category', 'actionableTakeaway',
+            'tags', 'groupId', 'groupLabel', 'imageUrls', 'projectType', 'updatedAt'
+          ]))
         );
       allow delete: if isValidId(postId) && (
         isOwnerOrAdmin() || (isVerified() && existing().authorUid == request.auth.uid)
@@ -1919,6 +2005,25 @@ service cloud.firestore {
         allow delete: if isValidId(postId) && isValidId(reactorUid) && isVerified()
           && reactorUid == request.auth.uid;
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // AI Marketing Feed Automation Config & Execution Logs (Owner/Admin Only)
+    // -------------------------------------------------------------------------
+    match /crm_ai_feed_config/{configId} {
+      allow get: if isValidId(configId) && isOwnerOrAdmin();
+      allow list: if isOwnerOrAdmin();
+      allow create: if isValidId(configId) && isOwnerOrAdmin() && isValidAiFeedConfig(incoming()) && incoming().id == configId;
+      allow update: if isValidId(configId) && isOwnerOrAdmin() && isValidAiFeedConfig(incoming()) && incoming().id == existing().id;
+      allow delete: if isValidId(configId) && isOwnerOrAdmin();
+    }
+
+    match /crm_ai_run_logs/{logId} {
+      allow get: if isValidId(logId) && isOwnerOrAdmin();
+      allow list: if isOwnerOrAdmin();
+      allow create: if isValidId(logId) && isOwnerOrAdmin() && isValidAiRunLog(incoming()) && incoming().id == logId;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isOwnerOrAdmin();
     }
   }
 }

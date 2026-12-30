@@ -710,6 +710,87 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "screenshotId", "projectId", "clientId", "userUid", "visibleToClient", "mimeType", "imageBase64", "createdAt"]
+    },
+    "FeedPost": {
+      "title": "FeedPost",
+      "description": "Community and AI-researched digital marketing feed post with citations, actionable takeaway, reactions, and likes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 140 },
+        "authorRole": { "type": "string", "enum": ["Client", "Agency"] },
+        "authorPhotoUrl": { "type": "string", "maxLength": 32000 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 140 },
+        "groupId": { "type": "string", "maxLength": 60 },
+        "groupLabel": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "maxLength": 200 },
+        "summary": { "type": "string", "maxLength": 800 },
+        "body": { "type": "string", "maxLength": 5000 },
+        "category": { "type": "string", "enum": ["Trend", "Business Tip", "SEO", "Paid Ads", "AI & Automation", "CRO", "Social Media"] },
+        "contentType": { "type": "string", "enum": ["Trend", "Business Tip", "Tactical"] },
+        "actionableTakeaway": { "type": "string", "maxLength": 1200 },
+        "sources": { "type": "array" },
+        "tags": { "type": "array" },
+        "status": { "type": "string", "enum": ["Published", "Draft", "Archived"] },
+        "isAiGenerated": { "type": "boolean" },
+        "aiModel": { "type": "string", "maxLength": 80 },
+        "pinned": { "type": "boolean" },
+        "likesCount": { "type": "number" },
+        "likedBy": { "type": "array" },
+        "reactionCount": { "type": "number" },
+        "commentCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorUid", "authorName", "authorRole", "groupId", "groupLabel", "body", "reactionCount", "commentCount", "createdAt", "updatedAt"]
+    },
+    "AiFeedConfig": {
+      "title": "AiFeedConfig",
+      "description": "Owner/Admin automation settings for Gemini AI Marketing Feed auto-research.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "enabled": { "type": "boolean" },
+        "postMode": { "type": "string", "enum": ["auto_publish", "draft_review"] },
+        "frequency": { "type": "string", "enum": ["daily", "twice_daily", "weekly"] },
+        "dailyPostCount": { "type": "number" },
+        "postAsMainProfile": { "type": "boolean" },
+        "mainProfileUid": { "type": "string", "maxLength": 128 },
+        "mainProfileName": { "type": "string", "maxLength": 140 },
+        "mainProfilePhotoUrl": { "type": "string", "maxLength": 32000 },
+        "lastRunDate": { "type": "string", "maxLength": 20 },
+        "postsCreatedToday": { "type": "number" },
+        "contentMix": { "type": "object" },
+        "focusIndustries": { "type": "array" },
+        "excludedDomains": { "type": "array" },
+        "lastRunAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["id", "enabled", "postMode", "frequency", "contentMix", "focusIndustries", "excludedDomains", "updatedAt"]
+    },
+    "AiRunLog": {
+      "title": "AiRunLog",
+      "description": "Execution log entries recorded by the AI Feed auto-research worker and manual triggers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "runAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["success", "skipped", "error"] },
+        "contentType": { "type": "string", "enum": ["Trend", "Business Tip", "Tactical"] },
+        "category": { "type": "string", "enum": ["Trend", "Business Tip", "SEO", "Paid Ads", "AI & Automation", "CRO", "Social Media"] },
+        "postId": { "type": "string", "maxLength": 128 },
+        "postTitle": { "type": "string", "maxLength": 200 },
+        "postStatus": { "type": "string", "enum": ["Published", "Draft", "Archived"] },
+        "sourcesCount": { "type": "number" },
+        "message": { "type": "string", "maxLength": 1000 },
+        "model": { "type": "string", "maxLength": 80 },
+        "trigger": { "type": "string", "enum": ["cron", "manual", "worker"] },
+        "durationMs": { "type": "number" }
+      },
+      "required": ["id", "runAt", "status", "message"]
     }
   },
   "firestore": {
@@ -746,6 +827,9 @@
     "/crm_time_sessions/{sessionId}": { "schema": { "$ref": "#/entities/CrmTimeSession" }, "description": "Active and completed desktop time tracker sessions." },
     "/crm_screenshots/{screenshotId}": { "schema": { "$ref": "#/entities/CrmScreenshot" }, "description": "Work Diary screenshot metadata and compact thumbnails." },
     "/crm_screenshot_images/{screenshotId}": { "schema": { "$ref": "#/entities/CrmScreenshotImage" }, "description": "Private high-resolution JPEG data for Work Diary screenshots." },
+    "/crm_feed_posts/{postId}": { "schema": { "$ref": "#/entities/FeedPost" }, "description": "Community and AI-researched marketing feed posts." },
+    "/crm_ai_feed_config/{configId}": { "schema": { "$ref": "#/entities/AiFeedConfig" }, "description": "AI Feed auto-research schedule, content mix, and moderation settings." },
+    "/crm_ai_run_logs/{logId}": { "schema": { "$ref": "#/entities/AiRunLog" }, "description": "AI Feed worker execution audit logs." },
     "/ichat_rooms/{roomId}": { "schema": { "$ref": "#/entities/IChatRoom" }, "description": "iChat rooms." },
     "/ichat_rooms/{roomId}/messages/{messageId}": { "schema": { "$ref": "#/entities/IChatMessage" }, "description": "iChat messages subcollection." }
   }

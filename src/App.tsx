@@ -41,6 +41,7 @@ import { NotificationsPage } from './pages/NotificationsPage';
 import { SheetsStudioPage } from './pages/SheetsStudioPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AdminControlPage } from './pages/AdminControlPage';
+import { ClientAiPage } from './pages/ClientAiPage';
 import type { AdminCmsTab, AppTab } from './types/crm';
 
 const VALID_TABS = new Set<AppTab>(NAV_ITEMS.map((i) => i.id));
@@ -472,6 +473,8 @@ const WorkspaceRouter: React.FC = () => {
     switch (activeTab) {
       case 'feed':
         return <FeedPage onNavigate={handleNavigate} />;
+      case 'client_ai':
+        return guardByCms('client_ai', <ClientAiPage />);
       case 'dashboard':
         return (
           <DashboardPage

@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
+  Sparkles,
   Store,
   Target,
   UserCircle,
@@ -88,6 +89,13 @@ export const NAV_ITEMS: NavItem[] = [
     label: 'Dashboard',
     section: 'Core',
     icon: LayoutDashboard,
+    roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  },
+  {
+    id: 'client_ai',
+    label: 'AI Assistant',
+    section: 'Core',
+    icon: Sparkles,
     roles: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   },
   {

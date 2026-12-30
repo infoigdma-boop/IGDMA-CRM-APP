@@ -99,6 +99,7 @@ export type AppTab =
   | 'notifications'
   | 'sheets'
   | 'admin'
+  | 'client_ai'
   | 'settings';
 
 export interface LineItem {
@@ -154,6 +155,9 @@ export interface CrmUser {
   billingAddress?: string;
   preferredContact?: PreferredContact;
   active: boolean;
+  aiAssistantEnabled?: boolean;
+  aiAssistantGrantedAt?: Timestamp | null;
+  aiAssistantGrantedBy?: string;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -623,6 +627,7 @@ export type NotificationEventKey =
   | 'invoice_sent'
   | 'payment_recorded'
   | 'file_shared'
+  | 'feed_published'
   | 'admin_broadcast';
 
 export type NotificationPriority = 'normal' | 'important' | 'urgent';
@@ -649,6 +654,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
     invoice_sent: true,
     payment_recorded: true,
     file_shared: true,
+    feed_published: true,
     admin_broadcast: true,
   },
 };
@@ -938,6 +944,7 @@ export const canViewFinanceRole = (role: UserRole): boolean =>
 export type AccentPreset = 'cobalt' | 'emerald' | 'indigo' | 'teal' | 'amber' | 'slate';
 export type AnnouncementTone = 'info' | 'success' | 'warning';
 export type AdminCmsTab =
+  | 'ai_assistant'
   | 'branding'
   | 'announcement'
   | 'notifications'
@@ -1057,6 +1064,35 @@ export interface RoleCapabilityDef {
 
 export type FeedReactionType = 'like' | 'love' | 'celebrate' | 'support' | 'insightful';
 
+export type FeedCategory =
+  | 'Trend'
+  | 'Business Tip'
+  | 'SEO'
+  | 'Paid Ads'
+  | 'AI & Automation'
+  | 'CRO'
+  | 'Social Media';
+
+export const FEED_CATEGORIES: FeedCategory[] = [
+  'Trend',
+  'Business Tip',
+  'SEO',
+  'Paid Ads',
+  'AI & Automation',
+  'CRO',
+  'Social Media',
+];
+
+export type FeedPostStatus = 'Published' | 'Draft' | 'Archived';
+export type AiContentMixType = 'Trend' | 'Business Tip' | 'Tactical';
+export type AiFeedFrequency = 'daily' | 'twice_daily' | 'weekly';
+export type AiFeedPostMode = 'auto_publish' | 'draft_review';
+
+export interface FeedSource {
+  title: string;
+  url: string;
+}
+
 export interface FeedGroupConfig {
   id: string;
   label: string;
@@ -1076,7 +1112,7 @@ export interface CrmClientPublicProfile {
   updatedAt: Timestamp | null;
 }
 
-export interface CrmFeedPost {
+export interface FeedPost {
   id: string;
   authorUid: string;
   authorName: string;
@@ -1086,17 +1122,116 @@ export interface CrmFeedPost {
   clientName?: string;
   groupId: string;
   groupLabel: string;
+  title?: string;
+  summary?: string;
   body: string;
+  category?: FeedCategory;
+  contentType?: AiContentMixType;
+  actionableTakeaway?: string;
+  sources?: FeedSource[];
+  tags?: string[];
+  status?: FeedPostStatus;
+  isAiGenerated?: boolean;
+  aiModel?: string;
   imageUrls?: string[];
   projectType?: string;
   investedAmountUsd?: number;
   runningProjectCount?: number;
   pinned?: boolean;
+  likesCount?: number;
+  likedBy?: string[];
   reactionCount: number;
   reactionBreakdown?: Partial<Record<FeedReactionType, number>>;
   commentCount: number;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
+}
+
+export type CrmFeedPost = FeedPost;
+
+export interface AiFeedConfig {
+  id: string;
+  enabled: boolean;
+  postMode: AiFeedPostMode;
+  frequency: AiFeedFrequency;
+  dailyPostCount: number;
+  postAsMainProfile: boolean;
+  mainProfileUid?: string;
+  mainProfileName?: string;
+  mainProfilePhotoUrl?: string;
+  lastRunDate?: string;
+  postsCreatedToday?: number;
+  contentMix: {
+    trends: number;
+    businessTips: number;
+    tactical: number;
+  };
+  focusIndustries: string[];
+  excludedDomains: string[];
+  lastRunAt?: Timestamp | null;
+  updatedAt: Timestamp | null;
+  updatedBy?: string;
+}
+
+export const DEFAULT_AI_FEED_CONFIG: Omit<AiFeedConfig, 'updatedAt'> = {
+  id: 'default',
+  enabled: false,
+  postMode: 'draft_review',
+  frequency: 'daily',
+  dailyPostCount: 1,
+  postAsMainProfile: true,
+  contentMix: {
+    trends: 40,
+    businessTips: 30,
+    tactical: 30,
+  },
+  focusIndustries: ['E-commerce', 'SaaS & B2B', 'Local Service Businesses'],
+  excludedDomains: [],
+  lastRunAt: null,
+};
+
+export interface FreeAiModelInfo {
+  id: string;
+  label: string;
+  provider: 'Google Gemini' | 'OpenRouter Free' | 'Groq Free' | 'Hugging Face Free' | 'GitHub Models';
+  description: string;
+  supportsSearch: boolean;
+  available: boolean;
+  envSecretName: string;
+}
+
+export interface AiFeedChatDraft {
+  title: string;
+  summary: string;
+  body: string;
+  category: FeedCategory;
+  contentType: AiContentMixType;
+  actionableTakeaway: string;
+  tags: string[];
+  sources: FeedSource[];
+}
+
+export interface AiFeedChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+  modelLabel?: string;
+  draftPost?: AiFeedChatDraft;
+}
+
+export interface AiRunLog {
+  id: string;
+  runAt: Timestamp | null;
+  status: 'success' | 'skipped' | 'error';
+  contentType?: AiContentMixType;
+  category?: FeedCategory;
+  postId?: string;
+  postTitle?: string;
+  postStatus?: FeedPostStatus;
+  sourcesCount?: number;
+  message: string;
+  model?: string;
+  trigger?: 'cron' | 'manual' | 'worker';
+  durationMs?: number;
 }
 
 export interface CrmFeedComment {
@@ -1307,8 +1442,9 @@ export const ACCENT_PRESETS: Record<
 export const DEFAULT_MENU_ITEMS: MenuItemConfig[] = [
   { id: 'feed', label: 'Feed', section: 'Core', order: 0, visible: true, mobilePinned: true },
   { id: 'dashboard', label: 'Dashboard', section: 'Core', order: 1, visible: true, mobilePinned: false },
-  { id: 'ichat', label: 'iChat', section: 'Core', order: 2, visible: true, mobilePinned: true },
-  { id: 'notifications', label: 'Notifications', section: 'Core', order: 3, visible: true, mobilePinned: false },
+  { id: 'client_ai', label: 'AI Assistant', section: 'Core', order: 2, visible: true, mobilePinned: true },
+  { id: 'ichat', label: 'iChat', section: 'Core', order: 3, visible: true, mobilePinned: true },
+  { id: 'notifications', label: 'Notifications', section: 'Core', order: 4, visible: true, mobilePinned: false },
   { id: 'leads', label: 'Leads', section: 'Sales', order: 4, visible: true, mobilePinned: false },
   { id: 'audits', label: 'Website Audits', section: 'Sales', order: 5, visible: true, mobilePinned: false },
   { id: 'proposals', label: 'Proposals', section: 'Sales', order: 6, visible: true, mobilePinned: false },
@@ -1342,6 +1478,7 @@ export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
 export const DEFAULT_PERMISSIONS: Partial<Record<AppTab, UserRole[]>> = {
   feed: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   dashboard: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
+  client_ai: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   ichat: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   notifications: ['Owner', 'Admin', 'Manager', 'Sales', 'Team Member', 'Finance', 'Client'],
   leads: ['Owner', 'Admin', 'Manager', 'Sales'],
