@@ -12,6 +12,7 @@ import {
   Lock,
   Mail,
   MessageSquare,
+  Phone,
   Store,
   User,
   X,
@@ -49,6 +50,7 @@ export const GuestFeedShell: React.FC = () => {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
 
   const [name, setName] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -81,7 +83,7 @@ export const GuestFeedShell: React.FC = () => {
       if (mode === 'signin') {
         await signInWithEmail(email, password);
       } else {
-        await signUpWithEmail(name, email, password);
+        await signUpWithEmail(name, email, password, whatsapp);
       }
       setAuthOpen(false);
     } catch {
@@ -460,18 +462,37 @@ export const GuestFeedShell: React.FC = () => {
 
                 <form onSubmit={(e) => void handlePasswordSubmit(e)} className="space-y-3">
                   {mode === 'signup' && (
-                    <div className="relative">
-                      <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="text"
-                        required
-                        autoComplete="name"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="Full name or company"
-                        className="w-full h-11 pl-10 pr-4 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600"
-                      />
-                    </div>
+                    <>
+                      <div className="relative">
+                        <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          required
+                          autoComplete="name"
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          placeholder="Full name or company"
+                          className="w-full h-11 pl-10 pr-4 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <div className="relative">
+                          <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="tel"
+                            autoComplete="tel"
+                            maxLength={40}
+                            value={whatsapp}
+                            onChange={(e) => setWhatsapp(e.target.value)}
+                            placeholder="WhatsApp number (e.g. +880 17XX XXX XXX)"
+                            className="w-full h-11 pl-10 pr-4 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600"
+                          />
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 px-1">
+                          Kept private for support — never shown on the public Feed.
+                        </p>
+                      </div>
+                    </>
                   )}
 
                   <div className="relative">

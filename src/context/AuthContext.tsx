@@ -106,7 +106,7 @@ interface AuthContextValue {
   clearError: () => void;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
-  signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
+  signUpWithEmail: (name: string, email: string, password: string, whatsappNumber?: string) => Promise<void>;
   sendMagicSignInLink: (email: string) => Promise<void>;
   completeMagicSignInLink: (linkUrl: string, emailOverride?: string) => Promise<boolean>;
   continueMagicLinkInBrowser: () => Promise<void>;
@@ -272,11 +272,20 @@ async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
         console.warn('Auto client workspace creation deferred:', err);
       }
     }
+    let pendingWhatsapp = '';
+    try {
+      const saved = (localStorage.getItem('igdma_pending_whatsapp') || '').trim();
+      if (saved) pendingWhatsapp = clampStr(saved, 40);
+    } catch {
+      // Ignore storage errors
+    }
     const newProfile = {
       uid: user.uid,
       email: clampStr(emailLower || user.email || '', 200),
       displayName: clampStr(user.displayName || emailLower.split('@')[0] || 'IGDMA User', 120),
       photoURL: user.photoURL ? clampStr(user.photoURL, 500) : undefined,
+      phone: pendingWhatsapp || undefined,
+      preferredContact: pendingWhatsapp ? ('WhatsApp' as const) : undefined,
       role: assignedRole,
       clientIds: initialClientIds,
       department: assignedRole === 'Client' ? 'Client' : 'Agency',
@@ -287,6 +296,13 @@ async function resolveAndSyncUserProfile(user: User): Promise<CrmUser> {
     try {
       await setDoc(userRef, stripUndefined(newProfile));
       finalProfile = { ...newProfile, createdAt: null, updatedAt: null };
+      if (pendingWhatsapp) {
+        try {
+          localStorage.removeItem('igdma_pending_whatsapp');
+        } catch {
+          // Ignore storage errors
+        }
+      }
     } catch (createErr) {
       if (!isRetryableFirestoreError(createErr)) throw createErr;
       await sleep(450);
@@ -691,10 +707,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const signUpWithEmail = async (name: string, email: string, password: string) => {
+  const signUpWithEmail = async (
+    name: string,
+    email: string,
+    password: string,
+    whatsappNumber?: string,
+  ) => {
     setError(null);
     setProfileError(null);
     try {
+      const cleanWa = (whatsappNumber || '').trim().slice(0, 40);
+      if (cleanWa) {
+        try {
+          localStorage.setItem('igdma_pending_whatsapp', cleanWa);
+        } catch {
+          // Ignore storage errors
+        }
+      }
       const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
       if (name.trim()) {
         await updateProfile(cred.user, { displayName: name.trim().slice(0, 120) });
