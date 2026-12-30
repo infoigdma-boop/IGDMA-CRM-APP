@@ -15,6 +15,7 @@ interface DataTableProps<T extends { id: string }> {
   loading?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
+  emptyIcon?: React.ReactNode;
   emptyActionLabel?: string;
   onEmptyAction?: () => void;
   hasMore?: boolean;
@@ -29,6 +30,7 @@ export function DataTable<T extends { id: string }>({
   loading = false,
   emptyTitle = 'No records yet',
   emptyDescription = 'Add your first entry to start tracking activity.',
+  emptyIcon,
   emptyActionLabel,
   onEmptyAction,
   hasMore = false,
@@ -57,6 +59,7 @@ export function DataTable<T extends { id: string }>({
       <EmptyState
         title={emptyTitle}
         description={emptyDescription}
+        icon={emptyIcon}
         actionLabel={emptyActionLabel}
         onAction={onEmptyAction}
       />

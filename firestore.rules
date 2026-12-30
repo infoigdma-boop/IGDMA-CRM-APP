@@ -1293,7 +1293,10 @@ service cloud.firestore {
       allow get: if isValidId(clientId) && (
         canAccessClient(clientId) || (isClient() && clientId == ('cli_' + request.auth.uid))
       );
-      allow list: if isStaff() || (isClient() && existing().id in callerClientIds());
+      allow list: if isStaff() || (isClient() && (
+        existing().id in callerClientIds() ||
+        existing().id == ('cli_' + request.auth.uid)
+      ));
       allow create: if isValidId(clientId) && isValidClient(incoming()) && (
         isSalesOrManager() || (
           isClient() &&
@@ -1309,12 +1312,21 @@ service cloud.firestore {
     }
 
     match /crm_onboarding/{onboardingId} {
-      allow get: if isValidId(onboardingId) && canAccessClient(existing().clientId);
-      allow list: if isStaff() || (isClient() && existing().clientId in callerClientIds());
+      allow get: if isValidId(onboardingId) && (
+        canAccessClient(existing().clientId) ||
+        (isClient() && existing().clientId == ('cli_' + request.auth.uid))
+      );
+      allow list: if isStaff() || (isClient() && (
+        existing().clientId in callerClientIds() ||
+        existing().clientId == ('cli_' + request.auth.uid)
+      ));
       allow create: if isValidId(onboardingId) && isSalesOrManager() && isValidOnboarding(incoming());
       allow update: if isValidId(onboardingId) && isValidOnboarding(incoming()) && (
         isStaff() || (
-          isClient() && existing().clientId in callerClientIds() &&
+          isClient() && (
+            existing().clientId in callerClientIds() ||
+            existing().clientId == ('cli_' + request.auth.uid)
+          ) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt'])
         )
       );
@@ -1510,10 +1522,19 @@ service cloud.firestore {
     }
 
     match /crm_files/{fileId} {
-      allow get: if isValidId(fileId) && canAccessClient(existing().clientId);
-      allow list: if isStaff() || (isClient() && existing().clientId in callerClientIds());
+      allow get: if isValidId(fileId) && (
+        canAccessClient(existing().clientId) ||
+        (isClient() && existing().clientId == ('cli_' + request.auth.uid))
+      );
+      allow list: if isStaff() || (isClient() && (
+        existing().clientId in callerClientIds() ||
+        existing().clientId == ('cli_' + request.auth.uid)
+      ));
       allow create: if isValidId(fileId) && isValidFile(incoming()) && incoming().uploadedBy == request.auth.uid && (
-        isStaff() || (isClient() && incoming().clientId in callerClientIds())
+        isStaff() || (isClient() && (
+          incoming().clientId in callerClientIds() ||
+          incoming().clientId == ('cli_' + request.auth.uid)
+        ))
       );
       allow update: if isValidId(fileId) && isValidFile(incoming()) && incoming().createdAt == existing().createdAt && (
         isOwnerOrAdmin() || (isVerified() && existing().uploadedBy == request.auth.uid)

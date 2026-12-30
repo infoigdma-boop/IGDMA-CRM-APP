@@ -8,6 +8,7 @@ interface NativeIClientBridge {
   signInWithGoogle?: (serverClientId: string) => void;
   getAppVersion?: () => string;
   isOnline?: () => boolean;
+  showUpdateNotification?: (version: string, downloadUrl: string) => void;
 }
 
 export interface NativeAppVersionInfo {
@@ -59,6 +60,17 @@ export function getNativeNetworkStatus(): boolean | null {
     return Boolean(window.iClientAndroid.isOnline());
   } catch {
     return null;
+  }
+}
+
+export function notifyAndroidUpdate(version: string, downloadUrl: string): void {
+  if (typeof window === 'undefined' || !window.iClientAndroid?.showUpdateNotification) {
+    return;
+  }
+  try {
+    window.iClientAndroid.showUpdateNotification(version.trim(), downloadUrl.trim());
+  } catch {
+    // Ignore outside Android shell
   }
 }
 

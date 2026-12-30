@@ -15,6 +15,7 @@ import {
   Globe,
   LayoutDashboard,
   LayoutGrid,
+  LifeBuoy,
   LogOut,
   Megaphone,
   MessageSquare,
@@ -25,6 +26,7 @@ import {
   SlidersHorizontal,
   Store,
   Target,
+  UserCircle,
   UserPlus,
   Users,
   WifiOff,
@@ -415,6 +417,23 @@ export const AppShell: React.FC<AppShellProps> = ({
     }
   };
 
+  const openProfileSettings = () => {
+    try {
+      sessionStorage.setItem('igdma_settings_tab', 'profile');
+    } catch {
+      // Ignore storage errors
+    }
+    setMoreSheetOpen(false);
+    setMobileMenuOpen(false);
+    onNavigate('settings');
+  };
+
+  const openHelpSupport = () => {
+    setMoreSheetOpen(false);
+    setMobileMenuOpen(false);
+    openSafeExternalUrl('mailto:info.igdma@gmail.com?subject=iClient%20Support%20Request');
+  };
+
   const wordmark = config.branding.wordmark || 'IGDMA';
   const showLogoImg = Boolean(config.branding.logoUrl) && !logoBroken;
 
@@ -533,9 +552,25 @@ export const AppShell: React.FC<AppShellProps> = ({
         </nav>
 
         {!collapsed && (
-          <div className="px-3 py-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+          <div className="px-3 py-3 border-t border-slate-200 dark:border-slate-800 space-y-1">
+            <button
+              type="button"
+              onClick={openProfileSettings}
+              className="w-full flex items-center gap-2.5 h-9 px-2.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <UserCircle className="w-4 h-4 shrink-0" />
+              <span>Profile Settings</span>
+            </button>
+            <button
+              type="button"
+              onClick={openHelpSupport}
+              className="w-full flex items-center gap-2.5 h-9 px-2.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <LifeBuoy className="w-4 h-4 shrink-0" />
+              <span>Help &amp; Support</span>
+            </button>
             {config.branding.footerNote && (
-              <p className="px-1 text-[11px] text-slate-400 dark:text-slate-500 truncate">
+              <p className="px-2.5 pt-1 text-[11px] text-slate-400 dark:text-slate-500 truncate">
                 {config.branding.footerNote}
               </p>
             )}
@@ -628,9 +663,25 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </div>
               ))}
             </nav>
-            <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 space-y-1">
+              <button
+                type="button"
+                onClick={openProfileSettings}
+                className="w-full flex items-center gap-2.5 min-h-[44px] px-3 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <UserCircle className="w-4 h-4 shrink-0" />
+                <span>Profile Settings</span>
+              </button>
+              <button
+                type="button"
+                onClick={openHelpSupport}
+                className="w-full flex items-center gap-2.5 min-h-[44px] px-3 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <LifeBuoy className="w-4 h-4 shrink-0" />
+                <span>Help &amp; Support</span>
+              </button>
               {config.branding.footerNote && (
-                <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                <p className="px-3 pt-1 text-[11px] text-slate-400 dark:text-slate-500 truncate">
                   {config.branding.footerNote}
                 </p>
               )}
@@ -842,7 +893,25 @@ export const AppShell: React.FC<AppShellProps> = ({
                   })}
                 </div>
 
-                <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 shrink-0">
+                <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 shrink-0 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={openProfileSettings}
+                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-800 dark:text-slate-200 text-xs font-medium flex items-center justify-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <UserCircle className="w-4 h-4 shrink-0" />
+                      <span>Profile</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openHelpSupport}
+                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-800 dark:text-slate-200 text-xs font-medium flex items-center justify-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <LifeBuoy className="w-4 h-4 shrink-0" />
+                      <span>Help</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {

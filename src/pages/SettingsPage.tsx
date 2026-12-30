@@ -55,7 +55,18 @@ export const SettingsPage: React.FC = () => {
   const { theme, toggleTheme, defaultCurrency, setDefaultCurrency, formatMoney } = useTheme();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'notifications' | 'workspace'>('profile');
+  const [activeTab, setActiveTab] = useState<'profile' | 'notifications' | 'workspace'>(() => {
+    try {
+      const requested = sessionStorage.getItem('igdma_settings_tab');
+      if (requested === 'profile' || requested === 'notifications' || requested === 'workspace') {
+        sessionStorage.removeItem('igdma_settings_tab');
+        return requested;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 'profile';
+  });
   const canEdit = profile ? isOwnerOrAdminRole(profile.role) : false;
 
   const [form, setForm] = useState<CrmSettings>({

@@ -1,7 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUpCircle, Download, X } from 'lucide-react';
 import { IS_CLIENT_APK } from '../../config/appMode';
-import { getNativeAppVersion, openSafeExternalUrl } from '../../utils/androidBridge';
+import {
+  getNativeAppVersion,
+  notifyAndroidUpdate,
+  openSafeExternalUrl,
+} from '../../utils/androidBridge';
 
 interface UpdateBannerProps {
   currentVersion?: string;
@@ -18,6 +22,8 @@ interface GithubReleaseInfo {
 const DISMISSED_VERSION_KEY = 'iclient_dismissed_update_v';
 const CLIENT_TAG_PREFIX = 'client-apk-v';
 const DEFAULT_GITHUB_REPO = 'igdma/IGDMA-CRM-APP';
+const CHECK_THROTTLE_MS = 5 * 60 * 1000;
+const AUTO_POLL_INTERVAL_MS = 15 * 60 * 1000;
 
 function parseSemver(input: string): number[] | null {
   const cleaned = input
@@ -65,6 +71,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion
     version: string;
   } | null>(null);
   const [dismissed, setDismissed] = useState(false);
+  const lastCheckedRef = useRef(0);
 
   useEffect(() => {
     if (!IS_CLIENT_APK) return;
@@ -72,7 +79,11 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion
     const repoSlug = (import.meta.env.VITE_GITHUB_REPO || DEFAULT_GITHUB_REPO).trim();
     const installedVersion = getNativeAppVersion()?.versionName || currentVersion;
 
-    const checkForUpdates = async () => {
+    const checkForUpdates = async (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastCheckedRef.current < CHECK_THROTTLE_MS) return;
+      lastCheckedRef.current = now;
+
       try {
         const res = await fetch(`https://api.github.com/repos/${repoSlug}/releases?per_page=20`, {
           headers: { Accept: 'application/vnd.github+json' },
@@ -89,10 +100,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion
           if (!release.tag_name.toLowerCase().startsWith(CLIENT_TAG_PREFIX)) continue;
           const candidateVersion = release.tag_name.slice(CLIENT_TAG_PREFIX.length).trim();
           if (!parseSemver(candidateVersion)) continue;
-          if (
-            !bestVersion ||
-            compareSemver(candidateVersion, bestVersion) > 0
-          ) {
+          if (!bestVersion || compareSemver(candidateVersion, bestVersion) > 0) {
             bestVersion = candidateVersion;
             bestRelease = release;
           }
@@ -100,17 +108,49 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion
 
         if (!bestRelease || !bestVersion) return;
         if (compareSemver(bestVersion, installedVersion) <= 0) return;
-        if (readDismissedVersion() === bestVersion) return;
 
+        const apkAsset = (bestRelease.assets || []).find((a) =>
+          a.name.toLowerCase().endsWith('.apk'),
+        ) || {
+          name: `iClient-v${bestVersion}.apk`,
+          browser_download_url: bestRelease.html_url,
+        };
+
+        // Fire native Android heads-up status-bar notification (deduped natively per version)
+        notifyAndroidUpdate(bestVersion, apkAsset.browser_download_url);
+
+        if (readDismissedVersion() === bestVersion) return;
+        setDismissed(false);
         setUpdateAvailable({ release: bestRelease, version: bestVersion });
       } catch {
         // Non-blocking update check when offline or rate-limited
       }
     };
 
-    void checkForUpdates();
+    void checkForUpdates(true);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkForUpdates(false);
+      }
+    };
+    const onFocus = () => {
+      void checkForUpdates(false);
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkForUpdates(false);
+      }
+    }, AUTO_POLL_INTERVAL_MS);
+
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(intervalId);
     };
   }, [currentVersion]);
 
@@ -136,12 +176,12 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion
   return (
     <aside
       aria-label="App Update Available"
-      className="bg-slate-900 text-white px-4 py-2 border-b border-slate-800 flex items-center justify-between gap-3 text-xs font-medium z-50 shrink-0 safe-top"
+      className="bg-slate-900 text-white px-4 py-2.5 border-b-2 border-blue-500 flex items-center justify-between gap-3 text-xs font-medium z-50 shrink-0 safe-top"
     >
       <div className="flex items-center gap-2.5 min-w-0">
         <ArrowUpCircle className="w-4 h-4 text-blue-400 shrink-0" />
         <p className="truncate">
-          <span className="font-semibold">Update v{version}</span> is ready for iClient.
+          <span className="font-semibold">New update v{version}</span> is available for iClient.
         </p>
       </div>
 
@@ -149,16 +189,16 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion
         <button
           type="button"
           onClick={handleDownload}
-          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-blue-600 text-white hover:bg-blue-500 text-xs font-semibold transition-colors"
+          className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg bg-blue-600 text-white hover:bg-blue-500 text-xs font-semibold transition-colors whitespace-nowrap"
         >
           <Download className="w-3.5 h-3.5" />
-          Update
+          Update Now
         </button>
         <button
           type="button"
           onClick={handleDismiss}
           aria-label="Dismiss update notification"
-          className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+          className="min-w-[38px] min-h-[38px] rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
         >
           <X className="w-4 h-4" />
         </button>

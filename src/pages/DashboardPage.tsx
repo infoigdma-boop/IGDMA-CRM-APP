@@ -757,14 +757,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           )}
 
           {canViewFinance && overdueInvoices.length > 0 && (
-            <div className="bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-900 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="bg-rose-50 dark:bg-rose-950/35 border-2 border-rose-500 dark:border-rose-600 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
                 <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-sm font-semibold text-rose-950 dark:text-rose-100">
-                    {overdueInvoices.length} overdue invoice{overdueInvoices.length === 1 ? '' : 's'} ({formatMoney(overdueTotal, 'USD')})
-                  </p>
-                  <p className="text-xs text-rose-800 dark:text-rose-300 mt-0.5">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold uppercase tracking-wide">
+                      Overdue
+                    </span>
+                    <p className="font-display text-sm font-bold text-rose-950 dark:text-rose-100">
+                      {overdueInvoices.length} overdue invoice{overdueInvoices.length === 1 ? '' : 's'} ({formatMoney(overdueTotal, 'USD')})
+                    </p>
+                  </div>
+                  <p className="text-xs text-rose-800 dark:text-rose-300">
                     Follow up with clients or reconcile recent payments in Finance.
                   </p>
                 </div>
@@ -772,7 +777,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('finance')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium shrink-0 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0 whitespace-nowrap"
               >
                 Open Finance
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -918,8 +923,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               <KpiCard
                 label={kpiLabels.overdueInvoices || 'Balance Due'}
                 value={loading ? '—' : formatMoney(outstandingInvoicesTotal, 'USD')}
-                helper={`${formatMoney(paidInvoicesTotal, 'USD')} paid`}
+                helper={
+                  overdueInvoices.length > 0
+                    ? `${overdueInvoices.length} overdue · ${formatMoney(paidInvoicesTotal, 'USD')} paid`
+                    : `${formatMoney(paidInvoicesTotal, 'USD')} paid`
+                }
                 icon={<Receipt className="w-4 h-4" />}
+                tone={overdueInvoices.length > 0 ? 'danger' : 'default'}
+                badge={overdueInvoices.length > 0 ? 'Overdue' : undefined}
               />
             </>
           )}
@@ -933,7 +944,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 tracking-tight">
                   <Globe className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                   Website Audits
                 </h3>
@@ -1157,22 +1168,53 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   </button>
                 </div>
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {invoices.slice(0, 5).map((inv) => (
-                    <div key={inv.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
-                      <div className="min-w-0">
-                        <p className="font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
-                          {inv.invoiceNumber}
-                        </p>
-                        <p className="text-xs text-slate-500">Due {formatDate(inv.dueDate)}</p>
+                  {invoices.slice(0, 5).map((inv) => {
+                    const isOverdue = inv.status === 'Overdue';
+                    return (
+                      <div
+                        key={inv.id}
+                        className={`py-2.5 flex items-center justify-between gap-3 text-sm ${
+                          isOverdue
+                            ? 'my-1.5 px-3 rounded-lg border border-rose-400 dark:border-rose-700 bg-rose-50/60 dark:bg-rose-950/25'
+                            : ''
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {inv.invoiceNumber}
+                            </p>
+                            {isOverdue && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-bold uppercase tracking-wide">
+                                Overdue
+                              </span>
+                            )}
+                          </div>
+                          <p
+                            className={`text-xs ${
+                              isOverdue
+                                ? 'text-rose-700 dark:text-rose-300 font-medium'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            Due {formatDate(inv.dueDate)}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p
+                            className={`font-mono tabular-nums text-xs font-bold ${
+                              isOverdue
+                                ? 'text-rose-900 dark:text-rose-100'
+                                : 'text-slate-900 dark:text-slate-100'
+                            }`}
+                          >
+                            {formatMoney(inv.total, inv.currency)}
+                          </p>
+                          <StatusBadge status={inv.status} />
+                        </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <p className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          {formatMoney(inv.total, inv.currency)}
-                        </p>
-                        <StatusBadge status={inv.status} />
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {invoices.length === 0 && (
                     <p className="py-8 text-center text-xs text-slate-500">No invoices available yet.</p>
                   )}
@@ -1184,7 +1226,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
               <div className="flex items-center justify-between mb-4">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight">
                     Task Delivery Breakdown
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">Across active tasks</p>
@@ -1230,7 +1272,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <FolderKanban className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                 <div className="min-w-0">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 truncate tracking-tight">
                     Project Status ({projects.length})
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">

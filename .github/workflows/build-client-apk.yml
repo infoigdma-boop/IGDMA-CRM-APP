@@ -78,7 +78,10 @@ jobs:
           rm -f "$KS_PATH"
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
             echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$KS_PATH"
+            echo "using_persistent=true" >> "$GITHUB_OUTPUT"
           else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set. Generating a temporary keystore with a new SHA-1 — Google Sign-In will break on future builds until you store a permanent keystore in GitHub Secrets."
+            echo "using_persistent=false" >> "$GITHUB_OUTPUT"
             keytool -genkeypair -v \
               -keystore "$KS_PATH" \
               -alias "$ALIAS" \

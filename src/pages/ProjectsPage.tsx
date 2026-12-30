@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckSquare, ExternalLink, Plus, Trash2 } from 'lucide-react';
+import { Briefcase, CheckSquare, ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useSiteConfig } from '../context/SiteConfigContext';
@@ -112,15 +112,17 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
     if (!profile) return;
     setLoading(true);
     try {
-      const svcs = await listCollectionPage<CrmService>('crm_services', [], 30);
-      setServices(svcs.items);
+      const svcsPromise = listCollectionPage<CrmService>('crm_services', [], 30)
+        .then((r) => setServices(r.items))
+        .catch(() => setServices([]));
 
       if (isStaffRole(profile.role)) {
         const [pRes, cRes, tRes, sRes] = await Promise.all([
           listCollectionPage<CrmProject>('crm_projects', [], 50),
-          listCollectionPage<CrmClient>('crm_clients', [], 50),
-          listCollectionPage<CrmTask>('crm_tasks', [], 100),
-          listCollectionPage<CrmStaffPublic>('crm_staff_public', [], 100),
+          listCollectionPage<CrmClient>('crm_clients', [], 50).catch(() => ({ items: [] as CrmClient[] })),
+          listCollectionPage<CrmTask>('crm_tasks', [], 100).catch(() => ({ items: [] as CrmTask[] })),
+          listCollectionPage<CrmStaffPublic>('crm_staff_public', [], 100).catch(() => ({ items: [] as CrmStaffPublic[] })),
+          svcsPromise,
         ]);
         setProjects(pRes.items);
         setClients(cRes.items);
@@ -131,13 +133,19 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         if (ids.length > 0) {
           const [pRes, cRes, tRes] = await Promise.all([
             listCollectionPage<CrmProject>('crm_projects', [where('clientId', 'in', ids)], 25),
-            listCollectionPage<CrmClient>('crm_clients', [where('id', 'in', ids)], 25),
-            listCollectionPage<CrmTask>('crm_tasks', [where('clientId', 'in', ids)], 100),
+            listCollectionPage<CrmClient>('crm_clients', [where('id', 'in', ids)], 25).catch(() => ({
+              items: [] as CrmClient[],
+            })),
+            listCollectionPage<CrmTask>('crm_tasks', [where('clientId', 'in', ids)], 100).catch(() => ({
+              items: [] as CrmTask[],
+            })),
+            svcsPromise,
           ]);
           setProjects(pRes.items);
           setClients(cRes.items);
           setTasks(tRes.items);
         } else {
+          await svcsPromise;
           setProjects([]);
           setClients([]);
           setTasks([]);
@@ -766,13 +774,16 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
             setTasksProject(row);
           }
         }}
-        emptyTitle="No projects yet"
+        emptyIcon={<Briefcase className="w-6 h-6" />}
+        emptyTitle={searchQuery.trim() ? 'No matching projects' : 'No projects yet'}
         emptyDescription={
-          canCreateProject
-            ? 'Click "New Project" below to start a project, then add tasks right under it.'
-            : 'Projects assigned to your account will appear here.'
+          searchQuery.trim()
+            ? 'Try a different project name or clear your search filter.'
+            : canCreateProject
+            ? 'Create your first project to track milestones, deadlines, and deliverable tasks in one place.'
+            : 'Active agency projects linked to your account will appear here.'
         }
-        emptyActionLabel={canCreateProject ? 'New Project' : undefined}
+        emptyActionLabel={!searchQuery.trim() && canCreateProject ? 'New Project' : undefined}
         onEmptyAction={
           canCreateProject
             ? () => {
