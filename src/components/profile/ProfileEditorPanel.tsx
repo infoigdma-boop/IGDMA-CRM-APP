@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { updateProfile } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
-import { auth, db } from '../../config/firebase';
+import { auth, db, formatFirestoreErrorMessage } from '../../config/firebase';
 import { useAuth } from '../../context/AuthContext';
 import {
   clampStr,
@@ -33,6 +33,7 @@ import {
   processAvatarFileFromDevice,
   sanitizeProfilePhotoInput,
 } from '../../utils/avatarImage';
+import { ProfilePhotoActionModal } from './ProfilePhotoActionModal';
 import {
   isOwnerOrAdminRole,
   isStaffRole,
@@ -115,8 +116,10 @@ export const ProfileEditorPanel: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [showUrlInput, setShowUrlInput] = useState(false);
+  const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const displayNameInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!profile) return;
@@ -215,7 +218,7 @@ export const ProfileEditorPanel: React.FC = () => {
       showToast(
         'Could not update profile picture',
         'error',
-        err instanceof Error ? err.message : undefined,
+        formatFirestoreErrorMessage(err, 'Please try again.'),
       );
     } finally {
       setUploadingPhoto(false);
@@ -237,7 +240,7 @@ export const ProfileEditorPanel: React.FC = () => {
       showToast(
         'Could not upload photo',
         'error',
-        err instanceof Error ? err.message : 'Please try another image.',
+        formatFirestoreErrorMessage(err, 'Please try another JPG, PNG, or WebP image.'),
       );
     }
   };
@@ -333,7 +336,7 @@ export const ProfileEditorPanel: React.FC = () => {
       setDirty(false);
       showToast('Profile saved', 'success', 'Your updated details are now live.');
     } catch (err) {
-      showToast('Could not save profile', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Could not save profile', 'error', formatFirestoreErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -361,14 +364,26 @@ export const ProfileEditorPanel: React.FC = () => {
         className="hidden"
       />
 
+      <ProfilePhotoActionModal
+        open={photoMenuOpen}
+        onClose={() => setPhotoMenuOpen(false)}
+        onEditProfile={() => {
+          setPhotoMenuOpen(false);
+          window.setTimeout(() => {
+            displayNameInputRef.current?.focus();
+            displayNameInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 80);
+        }}
+      />
+
       {/* Profile Identity Header Card */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0">
           <button
             type="button"
             disabled={uploadingPhoto}
-            onClick={() => photoInputRef.current?.click()}
-            aria-label="Upload profile photo from device"
+            onClick={() => setPhotoMenuOpen(true)}
+            aria-label="See, upload, or edit profile picture"
             className="relative group shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
             {photoURL && !photoBroken ? (
@@ -459,6 +474,7 @@ export const ProfileEditorPanel: React.FC = () => {
               Full Display Name *
             </label>
             <input
+              ref={displayNameInputRef}
               required
               maxLength={120}
               value={displayName}

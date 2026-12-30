@@ -116,7 +116,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
   const [installPhase, setInstallPhase] = useState<NativeApkInstallStatus | null>(null);
   const [installMessage, setInstallMessage] = useState<string | null>(null);
 
-  const listenerActive = autoCheckActive || popupOpen || manualPreviewMode;
+  const listenerActive = true;
 
   useEffect(() => {
     const info = getInstalledApkVersion();
@@ -186,9 +186,9 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
     return () => unsub();
   }, [listenerActive, installedVersion, installedCode, treatFirebaseAsAvailable]);
 
-  // Initial cached GitHub check inside APK (respects 15-min TTL so it never hits rate limits)
+  // Initial cached GitHub check when repo is configured (respects 15-min TTL)
   useEffect(() => {
-    if (!isApkRuntime) return;
+    if (!getConfiguredGitHubRepo()) return;
     let active = true;
     void fetchGitHubApkRelease(false).then((res) => {
       if (active) setGithubResult(res);
@@ -246,7 +246,8 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
     };
   }, [isApkRuntime]);
 
-  if (!autoCheckActive && !popupOpen && !manualPreviewMode) return null;
+  const canSurfaceIsland = Boolean(bestUpdate && !popupOpen && !bannerDismissed && (autoCheckActive || manualPreviewMode));
+  if (!canSurfaceIsland && !popupOpen && !manualPreviewMode) return null;
 
   const handleLater = () => {
     if (bestUpdate && !manualPreviewMode) {
@@ -285,47 +286,45 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
 
   return (
     <>
-      {/* Compact top bar when update is available and popup is minimized */}
-      {bestUpdate && !popupOpen && !bannerDismissed && (
+      {/* Top Floating Dynamic Island Indicator when update is available and popup is minimized */}
+      {canSurfaceIsland && bestUpdate && (
         <aside
           aria-label="App Update Available"
-          className="bg-slate-900 text-white px-4 py-2 border-b border-blue-500/70 flex items-center justify-between gap-2.5 text-xs font-medium z-40 shrink-0 safe-top"
+          className="no-print fixed top-2 left-1/2 -translate-x-1/2 z-[75] safe-top pointer-events-none px-3 w-full max-w-[360px] flex justify-center"
         >
-          <button
-            type="button"
-            onClick={() => setPopupOpen(true)}
-            className="flex items-center gap-2 min-w-0 flex-1 text-left"
-          >
-            <ArrowUpCircle className="w-4 h-4 text-blue-400 shrink-0" />
-            <span className="truncate">
-              {isApkRuntime ? (
-                <>
-                  Update <strong className="font-semibold">v{bestUpdate.version}</strong> ready · Tap to install
-                </>
-              ) : (
-                <>
-                  iClient Android App <strong className="font-semibold">v{bestUpdate.version}</strong> available · Tap to download
-                </>
-              )}
-            </span>
-          </button>
+          <div className="pointer-events-auto inline-flex items-center gap-2 max-w-full rounded-full bg-slate-950/95 dark:bg-slate-900/95 text-white border border-slate-700/80 shadow-xl backdrop-blur-md pl-2.5 pr-1.5 py-1 text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => setPopupOpen(true)}
+              className="flex items-center gap-2 min-w-0 text-left py-1"
+            >
+              <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-sky-400" />
+              </span>
+              <span className="truncate font-semibold tracking-tight">
+                {isApkRuntime
+                  ? `Update v${bestUpdate.version} ready`
+                  : `iClient v${bestUpdate.version} APK`}
+              </span>
+            </button>
 
-          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={handleInstallUpdate}
-              className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+              className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold whitespace-nowrap transition-colors shrink-0"
             >
-              <Download className="w-3.5 h-3.5" />
-              {isApkRuntime ? 'Update' : 'Get APK'}
+              <Download className="w-3 h-3" />
+              <span>{isApkRuntime ? 'Update' : 'Get APK'}</span>
             </button>
+
             <button
               type="button"
               onClick={handleDismissBanner}
-              aria-label="Dismiss update banner"
-              className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+              aria-label="Dismiss update indicator"
+              className="w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         </aside>

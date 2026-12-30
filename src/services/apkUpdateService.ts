@@ -437,7 +437,14 @@ export function requestOpenApkUpdateModal(forceCheck = false, forcePreview = fal
   );
 }
 
+let lastPublishedSummary: ApkUpdateSummary | null = null;
+
+export function getLastApkUpdateSummary(): ApkUpdateSummary | null {
+  return lastPublishedSummary;
+}
+
 export function publishApkUpdateState(summary: ApkUpdateSummary): void {
+  lastPublishedSummary = summary;
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent(APK_UPDATE_STATE_EVENT, { detail: summary }));
 }

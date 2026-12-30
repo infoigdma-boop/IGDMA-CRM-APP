@@ -43,6 +43,7 @@ import { getCollectionCount, where } from '../../services/firestoreService';
 import {
   APK_UPDATE_STATE_EVENT,
   CURRENT_APK_VERSION,
+  getLastApkUpdateSummary,
   requestOpenApkUpdateModal,
   type ApkUpdateSummary,
 } from '../../services/apkUpdateService';
@@ -54,10 +55,10 @@ import {
 import {
   getNativeAppVersion,
   getNativeNetworkStatus,
-  isClientApkRuntime,
   openSafeExternalUrl,
 } from '../../utils/androidBridge';
 import { TopBar } from './TopBar';
+import { ProfilePhotoActionModal } from '../profile/ProfilePhotoActionModal';
 import {
   DEFAULT_MENU_ITEMS,
   isOwnerOrAdminRole,
@@ -270,11 +271,12 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
   const [logoBroken, setLogoBroken] = useState(false);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
   const [unreadNotifsCount, setUnreadNotifsCount] = useState(0);
-  const [apkUpdate, setApkUpdate] = useState<ApkUpdateSummary | null>(null);
+  const [apkUpdate, setApkUpdate] = useState<ApkUpdateSummary | null>(() => getLastApkUpdateSummary());
   const [isOffline, setIsOffline] = useState<boolean>(() => {
     const nativeOnline = getNativeNetworkStatus();
     if (nativeOnline !== null) return !nativeOnline;
@@ -282,7 +284,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   });
 
   useEffect(() => {
-    if (!isClientApkRuntime()) return;
+    const latest = getLastApkUpdateSummary();
+    if (latest) setApkUpdate(latest);
     const onUpdateState = (evt: Event) => {
       const custom = evt as CustomEvent<ApkUpdateSummary>;
       if (custom.detail) setApkUpdate(custom.detail);
@@ -328,8 +331,8 @@ export const AppShell: React.FC<AppShellProps> = ({
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         return 'handled';
       }
-      if (activeTab !== 'dashboard') {
-        onNavigate('dashboard');
+      if (activeTab !== 'feed') {
+        onNavigate('feed');
         return 'handled';
       }
       return 'pass';
@@ -466,6 +469,15 @@ export const AppShell: React.FC<AppShellProps> = ({
     openSafeExternalUrl('mailto:info.igdma@gmail.com?subject=iClient%20Support%20Request');
   };
 
+  const goFeedHome = () => {
+    setMoreSheetOpen(false);
+    setMobileMenuOpen(false);
+    onNavigate('feed');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('iclient:go-feed-home'));
+    }
+  };
+
   const wordmark = config.branding.wordmark || 'IGDMA';
   const showLogoImg = Boolean(config.branding.logoUrl) && !logoBroken;
 
@@ -481,8 +493,9 @@ export const AppShell: React.FC<AppShellProps> = ({
           {!collapsed ? (
             <button
               type="button"
-              onClick={() => onNavigate('dashboard')}
-              className="flex items-center gap-2.5 min-w-0 text-left"
+              onClick={goFeedHome}
+              aria-label="Go to Feed Home"
+              className="flex items-center gap-2.5 min-w-0 text-left rounded-lg hover:opacity-85 transition-opacity"
             >
               {showLogoImg ? (
                 <img
@@ -504,8 +517,9 @@ export const AppShell: React.FC<AppShellProps> = ({
             showLogoImg && (
               <button
                 type="button"
-                onClick={() => onNavigate('dashboard')}
-                className="mx-auto flex items-center justify-center"
+                onClick={goFeedHome}
+                aria-label="Go to Feed Home"
+                className="mx-auto flex items-center justify-center rounded-lg hover:opacity-85 transition-opacity"
                 title={wordmark}
               >
                 <img
@@ -629,7 +643,12 @@ export const AppShell: React.FC<AppShellProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={goFeedHome}
+                aria-label="Go to Feed Home"
+                className="flex items-center gap-2 min-w-0 text-left rounded-lg hover:opacity-85 transition-opacity"
+              >
                 {showLogoImg ? (
                   <img
                     src={config.branding.logoUrl}
@@ -645,7 +664,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <span className="font-display font-bold text-base text-slate-900 dark:text-slate-100 truncate">
                   {wordmark}
                 </span>
-              </div>
+              </button>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -740,12 +759,12 @@ export const AppShell: React.FC<AppShellProps> = ({
           onNavigate={onNavigate}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
-        <main className="flex-1 px-4 md:px-6 py-5 pb-24 md:pb-8 min-w-0 max-w-[1440px] w-full mx-auto space-y-5">
+        <main className="flex-1 px-0 md:px-6 pt-0 pb-[60px] md:py-5 md:pb-8 min-w-0 max-w-[1440px] w-full mx-auto space-y-0 md:space-y-5">
           {isOffline && (
             <div
               role="status"
               aria-live="polite"
-              className="no-print rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-4 py-2.5 flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-200"
+              className="no-print mx-3 mt-2 md:mx-0 md:mt-0 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-4 py-2.5 flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-200"
             >
               <WifiOff className="w-4 h-4 shrink-0" />
               <p className="leading-snug">
@@ -755,7 +774,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           )}
           {config.announcement.enabled && config.announcement.message.trim() && (
             <div
-              className={`no-print rounded-xl border px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+              className={`no-print mx-3 mt-2 md:mx-0 md:mt-0 rounded-xl border px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
                 BANNER_STYLES[config.announcement.tone]
               }`}
             >
@@ -774,7 +793,9 @@ export const AppShell: React.FC<AppShellProps> = ({
               )}
             </div>
           )}
-          {children}
+          <div className={activeTab === 'feed' ? '' : 'px-3.5 py-3 md:p-0'}>
+            {children}
+          </div>
         </main>
       </div>
 
@@ -852,7 +873,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </nav>
 
-          {/* Slide-Up More Action Sheet */}
+          {/* Expanded Slide-Up More Action Sheet */}
           {moreSheetOpen && (
             <div
               role="dialog"
@@ -862,38 +883,52 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={() => setMoreSheetOpen(false)}
             >
               <div
-                className="w-full max-h-[82vh] bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 rounded-t-3xl shadow-2xl flex flex-col safe-bottom"
+                className="w-full max-h-[92dvh] bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 rounded-t-3xl shadow-2xl flex flex-col safe-bottom"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="pt-3 pb-2 px-5 border-b border-slate-100 dark:border-slate-800 shrink-0">
+                <div className="pt-3 pb-3 px-5 border-b border-slate-100 dark:border-slate-800 shrink-0">
                   <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3" />
                   <div className="flex items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={openProfileSettings}
-                      className="flex items-center gap-3 min-w-0 flex-1 text-left rounded-xl py-1 -ml-1 px-1 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
-                    >
-                      {profile?.photoURL ? (
-                        <img
-                          src={profile.photoURL}
-                          alt={profile.displayName || 'Profile'}
-                          referrerPolicy="no-referrer"
-                          className="w-11 h-11 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-11 h-11 rounded-full bg-slate-900 dark:bg-blue-600 text-white text-sm font-semibold flex items-center justify-center shrink-0">
-                          {(profile?.displayName || 'C').slice(0, 1).toUpperCase()}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <p className="font-display text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreSheetOpen(false);
+                          setPhotoMenuOpen(true);
+                        }}
+                        aria-label="See, upload, or edit profile picture"
+                        className="relative shrink-0 rounded-full"
+                      >
+                        {profile?.photoURL ? (
+                          <img
+                            src={profile.photoURL}
+                            alt={profile.displayName || 'Profile'}
+                            referrerPolicy="no-referrer"
+                            className="w-12 h-12 rounded-full object-cover border-2 border-slate-200 dark:border-slate-700"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-full bg-slate-900 dark:bg-blue-600 text-white text-base font-semibold flex items-center justify-center">
+                            {(profile?.displayName || 'C').slice(0, 1).toUpperCase()}
+                          </div>
+                        )}
+                        <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-blue-600 text-white border-2 border-white dark:border-slate-900 flex items-center justify-center">
+                          <Camera className="w-3 h-3" />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={openProfileSettings}
+                        className="min-w-0 flex-1 text-left rounded-xl py-1 px-1 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
+                      >
+                        <p className="font-display text-base font-bold text-slate-900 dark:text-slate-100 truncate">
                           {profile?.displayName || 'Client Portal'}
                         </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                          {profile?.companyName || profile?.email} · Edit photo &amp; profile
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {profile?.companyName || profile?.email}
                         </p>
-                      </div>
-                    </button>
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={() => setMoreSheetOpen(false)}
@@ -905,15 +940,15 @@ export const AppShell: React.FC<AppShellProps> = ({
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+                <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
                   {moreSheetGroups.map((section) => {
                     const items = moreSheetItems.filter((i) => i.section === section);
                     return (
-                      <div key={section} className="space-y-2">
-                        <p className="px-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      <div key={section} className="space-y-2.5">
+                        <p className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                           {section}
                         </p>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-2 gap-2.5">
                           {items.map((item) => {
                             const Icon = item.icon;
                             const isActive = activeTab === item.id;
@@ -925,14 +960,14 @@ export const AppShell: React.FC<AppShellProps> = ({
                                   setMoreSheetOpen(false);
                                   onNavigate(item.id);
                                 }}
-                                className={`min-h-[48px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center gap-2.5 transition-colors ${
+                                className={`min-h-[56px] px-4 py-3 rounded-2xl border text-left flex items-center gap-3 transition-colors ${
                                   isActive
                                     ? 'bg-slate-900 dark:bg-sky-950/60 border-slate-900 dark:border-sky-700 text-white dark:text-sky-200'
-                                    : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    : 'bg-slate-50/80 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                                 }`}
                               >
-                                <Icon className="w-4 h-4 shrink-0" />
-                                <span className="text-xs font-medium truncate flex-1">{item.label}</span>
+                                <Icon className="w-5 h-5 shrink-0" />
+                                <span className="text-[13px] font-semibold truncate flex-1">{item.label}</span>
                                 {item.id === 'notifications' && unreadNotifsCount > 0 && (
                                   <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white font-mono text-[10px] font-semibold tabular-nums">
                                     {unreadNotifsCount > 49 ? '49+' : unreadNotifsCount}
@@ -947,14 +982,14 @@ export const AppShell: React.FC<AppShellProps> = ({
                   })}
                 </div>
 
-                <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 shrink-0 space-y-2.5">
+                <div className="px-5 py-4 border-t border-slate-100 dark:border-slate-800 shrink-0 space-y-3">
                   <button
                     type="button"
                     onClick={() => {
                       setMoreSheetOpen(false);
-                      requestOpenApkUpdateModal(true);
+                      requestOpenApkUpdateModal(true, true);
                     }}
-                    className={`w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-3 transition-colors ${
+                    className={`w-full min-h-[60px] px-4 py-3 rounded-2xl border text-left flex items-center justify-between gap-3 transition-colors ${
                       apkUpdate?.hasUpdate
                         ? 'border-blue-300 dark:border-blue-800 bg-blue-50/80 dark:bg-blue-950/40 text-slate-900 dark:text-slate-100 hover:bg-blue-100/70 dark:hover:bg-blue-950/60'
                         : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -962,25 +997,25 @@ export const AppShell: React.FC<AppShellProps> = ({
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <span
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                           apkUpdate?.hasUpdate
                             ? 'bg-blue-600 text-white'
                             : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                         }`}
                       >
                         {apkUpdate?.hasUpdate ? (
-                          <ArrowUpCircle className="w-4 h-4" />
+                          <ArrowUpCircle className="w-5 h-5" />
                         ) : (
-                          <RefreshCw className="w-4 h-4" />
+                          <RefreshCw className="w-5 h-5" />
                         )}
                       </span>
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold truncate">
+                        <p className="text-sm font-semibold truncate">
                           {apkUpdate?.hasUpdate && apkUpdate.bestUpdate
                             ? `App Update Ready · v${apkUpdate.bestUpdate.version}`
                             : 'App Updates'}
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
                           {apkUpdate?.hasUpdate && apkUpdate.bestUpdate
                             ? `${apkUpdate.bestUpdate.source === 'github' ? 'GitHub Release' : 'Firebase'} · Tap to update`
                             : `v${apkUpdate?.installedVersion || getNativeAppVersion()?.versionName || CURRENT_APK_VERSION} · Check GitHub & Firebase`}
@@ -998,11 +1033,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                     </span>
                   </button>
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
                       onClick={openProfileSettings}
-                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-800 dark:text-slate-200 text-xs font-medium flex items-center justify-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      className="min-h-[48px] px-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-800 dark:text-slate-200 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                     >
                       <UserCircle className="w-4 h-4 shrink-0" />
                       <span>Profile</span>
@@ -1010,7 +1045,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     <button
                       type="button"
                       onClick={openHelpSupport}
-                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-800 dark:text-slate-200 text-xs font-medium flex items-center justify-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      className="min-h-[48px] px-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-800 dark:text-slate-200 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                     >
                       <LifeBuoy className="w-4 h-4 shrink-0" />
                       <span>Help</span>
@@ -1022,7 +1057,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                       setMoreSheetOpen(false);
                       void signOut();
                     }}
-                    className="w-full min-h-[48px] px-4 rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors"
+                    className="w-full min-h-[48px] px-4 rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors"
                   >
                     <LogOut className="w-4 h-4 shrink-0" />
                     <span>Sign Out of iClient</span>
@@ -1065,6 +1100,11 @@ export const AppShell: React.FC<AppShellProps> = ({
           </nav>
         )
       )}
+      <ProfilePhotoActionModal
+        open={photoMenuOpen}
+        onClose={() => setPhotoMenuOpen(false)}
+        onEditProfile={openProfileSettings}
+      />
     </div>
   );
 };

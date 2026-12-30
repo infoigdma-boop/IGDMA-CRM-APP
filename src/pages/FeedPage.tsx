@@ -21,6 +21,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSiteConfig } from '../context/SiteConfigContext';
 import { useToast } from '../components/ui/Toast';
 import { Modal } from '../components/ui/Modal';
+import { ProfilePhotoActionModal } from '../components/profile/ProfilePhotoActionModal';
 import {
   addFeedComment,
   createFeedPost,
@@ -182,11 +183,11 @@ const PostImageGrid: React.FC<{ urls: string[] }> = ({ urls }) => {
 };
 
 const FeedSkeleton: React.FC = () => (
-  <div className="space-y-3">
+  <div className="space-y-0 md:space-y-3">
     {[0, 1, 2].map((i) => (
       <div
         key={i}
-        className="bg-white dark:bg-slate-900 border-y md:border border-slate-200 dark:border-slate-800 md:rounded-xl p-4 space-y-3 animate-pulse"
+        className="bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl p-4 space-y-3 animate-pulse"
       >
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-slate-200 dark:bg-slate-800" />
@@ -372,7 +373,7 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
   };
 
   return (
-    <article className="bg-white dark:bg-slate-900 border-y md:border border-slate-200 dark:border-slate-800 md:rounded-xl overflow-hidden">
+    <article className="bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl overflow-hidden">
       {/* Header */}
       <div className="px-4 pt-3.5 pb-2 flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">
@@ -757,6 +758,17 @@ export const FeedPage: React.FC<FeedPageProps> = ({
   const [clientProfiles, setClientProfiles] = useState<CrmClientPublicProfile[]>([]);
   const [inspectedClient, setInspectedClient] = useState<CrmClientPublicProfile | null>(null);
   const [momentumSheetOpen, setMomentumSheetOpen] = useState(false);
+  const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
+
+  useEffect(() => {
+    const onGoHome = () => {
+      setSelectedGroupId('all');
+      setSearchText('');
+      setSearchMode(false);
+    };
+    window.addEventListener('iclient:go-feed-home', onGoHome);
+    return () => window.removeEventListener('iclient:go-feed-home', onGoHome);
+  }, []);
 
   // Reactions modal
   const [reactionsModalPost, setReactionsModalPost] = useState<CrmFeedPost | null>(null);
@@ -998,9 +1010,9 @@ export const FeedPage: React.FC<FeedPageProps> = ({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-0 md:space-y-4">
       {/* Sticky Horizontal Group Tabs Bar with Right-Side Full-Width Search Takeover */}
-      <div className="sticky top-14 z-20 -mx-4 md:mx-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-y md:border border-slate-200 dark:border-slate-800 md:rounded-xl overflow-hidden">
+      <div className="sticky top-[52px] md:top-14 z-20 mx-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl overflow-hidden">
         {searchMode ? (
           <div className="flex items-center gap-2 px-3 h-12">
             <Search className="w-4 h-4 text-slate-400 shrink-0" />
@@ -1069,16 +1081,31 @@ export const FeedPage: React.FC<FeedPageProps> = ({
       </div>
 
       {/* Main Layout: Center Facebook Stream + Right Public Client Momentum Rail */}
-      <div className="flex flex-col lg:flex-row lg:items-start gap-5">
+      <div className="flex flex-col lg:flex-row lg:items-start gap-0 lg:gap-5">
         {/* Feed Column */}
-        <div className="flex-1 min-w-0 max-w-[700px] lg:mx-auto space-y-3 -mx-4 md:mx-0">
+        <div className="flex-1 min-w-0 max-w-[700px] lg:mx-auto space-y-0 md:space-y-3 mx-0">
           {/* Compact Composer Card */}
-          <div className="bg-white dark:bg-slate-900 border-y md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-4 py-3 flex items-center gap-3">
-            <FeedAvatar
-              name={profile?.displayName || profile?.email || 'Member'}
-              photoUrl={profile?.photoURL}
-              tone={isStaff ? 'agency' : 'client'}
-            />
+          <div className="bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-4 py-3 flex items-center gap-3">
+            {!guestMode ? (
+              <button
+                type="button"
+                onClick={() => setPhotoMenuOpen(true)}
+                aria-label="See, upload, or edit profile picture"
+                className="shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                <FeedAvatar
+                  name={profile?.displayName || profile?.email || 'Member'}
+                  photoUrl={profile?.photoURL}
+                  tone={isStaff ? 'agency' : 'client'}
+                />
+              </button>
+            ) : (
+              <FeedAvatar
+                name={profile?.displayName || profile?.email || 'Member'}
+                photoUrl={profile?.photoURL}
+                tone={isStaff ? 'agency' : 'client'}
+              />
+            )}
             <button
               type="button"
               onClick={openComposer}
@@ -1101,7 +1128,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
             <button
               type="button"
               onClick={() => setMomentumSheetOpen(true)}
-              className="lg:hidden w-full bg-white dark:bg-slate-900 border-y md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-left"
+              className="lg:hidden w-full bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-left"
             >
               <div className="min-w-0 flex items-center gap-2.5">
                 <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -1121,7 +1148,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
 
           {/* Error state */}
           {feedError && (
-            <div className="bg-rose-50 dark:bg-rose-950/40 border-y md:border border-rose-200 dark:border-rose-800 md:rounded-xl px-4 py-3 text-xs text-rose-700 dark:text-rose-200">
+            <div className="bg-rose-50 dark:bg-rose-950/40 border-b md:border border-rose-200 dark:border-rose-800 md:rounded-xl px-4 py-3 text-xs text-rose-700 dark:text-rose-200">
               {feedError}
             </div>
           )}
@@ -1130,7 +1157,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
           {loadingPosts ? (
             <FeedSkeleton />
           ) : filteredPosts.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 border-y md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-6 py-12 text-center space-y-3">
+            <div className="bg-white dark:bg-slate-900 border-b md:border border-slate-200 dark:border-slate-800 md:rounded-xl px-6 py-12 text-center space-y-3">
               <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto text-slate-400">
                 <MessageCircle className="w-6 h-6" />
               </div>
@@ -1159,7 +1186,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
               </div>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-0 md:space-y-3">
               {filteredPosts.map((post) => (
                 <FeedPostCard
                   key={post.id}
@@ -1571,6 +1598,12 @@ export const FeedPage: React.FC<FeedPageProps> = ({
           </div>
         )}
       </Modal>
+
+      <ProfilePhotoActionModal
+        open={photoMenuOpen}
+        onClose={() => setPhotoMenuOpen(false)}
+        onEditProfile={() => onNavigate('settings')}
+      />
     </div>
   );
 };

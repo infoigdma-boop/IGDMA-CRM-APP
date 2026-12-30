@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Briefcase,
+  Camera,
   CheckCheck,
   CheckCircle2,
   CheckSquare,
@@ -21,8 +22,10 @@ import {
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../../config/firebase';
 import { useAuth } from '../../context/AuthContext';
+import { useSiteConfig } from '../../context/SiteConfigContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../ui/Toast';
+import { ProfilePhotoActionModal } from '../profile/ProfilePhotoActionModal';
 import { deleteDocumentById, updateDocumentFields } from '../../services/firestoreService';
 import {
   getBrowserNotificationPermission,
@@ -38,7 +41,7 @@ import {
   requestAndroidNotificationPermission,
 } from '../../utils/androidBridge';
 import { IS_CLIENT_APK } from '../../config/appMode';
-import { isOwnerOrAdminRole, type AppTab, type CrmNotification, type NotificationCategory } from '../../types/crm';
+import { DEFAULT_LOGO_URL, isOwnerOrAdminRole, type AppTab, type CrmNotification, type NotificationCategory } from '../../types/crm';
 
 interface TopBarProps {
   pageTitle: string;
@@ -93,12 +96,15 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenMobileMenu,
 }) => {
   const { profile, authReady, signOut } = useAuth();
+  const { config } = useSiteConfig();
   const { theme, toggleTheme, formatDate } = useTheme();
   const { showToast } = useToast();
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
   const [userOpen, setUserOpen] = useState(false);
+  const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
+  const [logoBroken, setLogoBroken] = useState(false);
   const [notifications, setNotifications] = useState<CrmNotification[]>([]);
   const [browserPerm, setBrowserPerm] = useState<NotificationPermission | 'unsupported'>(() =>
     getBrowserNotificationPermission(),
@@ -246,33 +252,68 @@ export const TopBar: React.FC<TopBarProps> = ({
     }
   };
 
+  const logoSrc = (config.branding.logoUrl || '').trim() || DEFAULT_LOGO_URL;
+
+  const goHome = () => {
+    onNavigate('feed');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('iclient:go-feed-home'));
+    }
+  };
+
+  const openProfileSettings = () => {
+    try {
+      sessionStorage.setItem('igdma_settings_tab', 'profile');
+    } catch {
+      // Ignore storage errors
+    }
+    setUserOpen(false);
+    onNavigate('settings');
+  };
+
   return (
-    <header className="no-print sticky top-0 z-30 h-[52px] md:h-14 safe-top bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 md:px-6 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2.5 min-w-0">
+    <>
+    <header className="no-print sticky top-0 z-30 h-[52px] md:h-14 safe-top bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 md:px-6 flex items-center justify-between gap-2">
+      <div className="flex items-center gap-2 min-w-0">
         {!IS_CLIENT_APK && (
           <button
             type="button"
             onClick={onOpenMobileMenu}
-            className="md:hidden min-w-[44px] min-h-[44px] -ml-2 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="md:hidden min-w-[40px] min-h-[40px] -ml-1.5 flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             aria-label="Open navigation menu"
           >
             <Menu className="w-5 h-5" />
           </button>
         )}
-        {IS_CLIENT_APK && (
-          <span className="md:hidden px-2 py-1 rounded-lg bg-slate-900 text-white font-display font-bold text-xs tracking-tight shrink-0">
+        <button
+          type="button"
+          onClick={goHome}
+          aria-label="Go to Feed Home"
+          className="flex items-center gap-2 min-w-0 min-h-[40px] text-left rounded-lg hover:opacity-85 transition-opacity shrink-0"
+        >
+          {!logoBroken ? (
+            <img
+              src={logoSrc}
+              alt="iClient"
+              onError={() => setLogoBroken(true)}
+              className="h-7 w-auto max-w-[34px] object-contain shrink-0"
+            />
+          ) : (
+            <span className="w-7 h-7 rounded-lg bg-slate-900 dark:bg-blue-600 text-white font-display font-bold text-[11px] flex items-center justify-center shrink-0">
+              iC
+            </span>
+          )}
+          <span className="font-display font-bold text-sm tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
             iClient
           </span>
-        )}
-        <div className="min-w-0 flex items-center gap-2 text-sm">
-          <span className="hidden sm:inline text-slate-400 dark:text-slate-500 whitespace-nowrap">
-            {sectionLabel}
-          </span>
-          <span className="hidden sm:inline text-slate-300 dark:text-slate-700">/</span>
-          <h1 className="font-display font-semibold text-base md:text-sm text-slate-900 dark:text-slate-100 truncate">
-            {pageTitle}
-          </h1>
-        </div>
+        </button>
+        <span className="text-slate-300 dark:text-slate-700 shrink-0">/</span>
+        <h1
+          title={`${sectionLabel} / ${pageTitle}`}
+          className="font-display font-semibold text-sm text-slate-600 dark:text-slate-300 truncate min-w-0"
+        >
+          {pageTitle}
+        </h1>
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2 shrink-0">
@@ -502,24 +543,59 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
           </button>
           {userOpen && (
-            <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl py-1.5 z-50">
-              <div className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800">
-                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  {profile?.displayName}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {profile?.email}
-                </p>
-                <p className="text-[11px] text-accent font-medium mt-0.5">
-                  {IS_CLIENT_APK ? 'iClient Account' : `Role: ${profile?.role}`}
-                </p>
+            <div className="absolute right-0 mt-2 w-60 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl py-1.5 z-50">
+              <div className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserOpen(false);
+                    setPhotoMenuOpen(true);
+                  }}
+                  aria-label="See, upload, or edit profile picture"
+                  className="relative shrink-0 rounded-full group"
+                >
+                  {profile?.photoURL ? (
+                    <img
+                      src={profile.photoURL}
+                      alt={profile.displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-10 h-10 rounded-full object-cover border border-slate-200 dark:border-slate-700"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-full bg-slate-900 dark:bg-accent text-white text-xs font-semibold flex items-center justify-center">
+                      {(profile?.displayName || 'U').slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-blue-600 text-white border border-white dark:border-slate-900 flex items-center justify-center">
+                    <Camera className="w-2.5 h-2.5" />
+                  </span>
+                </button>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {profile?.displayName}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {profile?.email}
+                  </p>
+                  <p className="text-[11px] text-accent font-medium mt-0.5">
+                    {IS_CLIENT_APK ? 'iClient Account' : `Role: ${profile?.role}`}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => {
                   setUserOpen(false);
-                  onNavigate('settings');
+                  setPhotoMenuOpen(true);
                 }}
+                className="w-full text-left px-3.5 min-h-[44px] text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+              >
+                <Camera className="w-3.5 h-3.5 text-accent" />
+                <span>Photo: See · Upload · Edit</span>
+              </button>
+              <button
+                type="button"
+                onClick={openProfileSettings}
                 className="w-full text-left px-3.5 min-h-[44px] text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 My Profile &amp; Preferences
@@ -549,5 +625,11 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
     </header>
+    <ProfilePhotoActionModal
+      open={photoMenuOpen}
+      onClose={() => setPhotoMenuOpen(false)}
+      onEditProfile={openProfileSettings}
+    />
+    </>
   );
 };

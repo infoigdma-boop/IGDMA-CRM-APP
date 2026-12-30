@@ -102,6 +102,32 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function formatFirestoreErrorMessage(
+  err: unknown,
+  fallback = 'Could not save changes. Please try again.',
+): string {
+  const rawMsg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  let extracted = rawMsg.trim();
+  if (extracted.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(extracted) as { error?: unknown };
+      if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+        extracted = parsed.error.trim();
+      }
+    } catch {
+      // keep raw message
+    }
+  }
+  const lower = extracted.toLowerCase();
+  if (lower.includes('permission') || lower.includes('permission-denied')) {
+    return 'Permission denied while saving. Please sign out and sign back in, then try again.';
+  }
+  if (lower.includes('offline') || lower.includes('unavailable')) {
+    return 'You appear to be offline. Reconnect to the internet and try again.';
+  }
+  return extracted.replace(/^Firebase:\s*/i, '').replace(/^FirebaseError:\s*/i, '') || fallback;
+}
+
 let connectionTested = false;
 export async function testConnection(): Promise<void> {
   if (connectionTested) return;

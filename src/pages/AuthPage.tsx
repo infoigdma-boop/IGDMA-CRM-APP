@@ -726,7 +726,12 @@ export const AuthPage: React.FC = () => {
       {/* Sticky Public Header */}
       <header className="sticky top-0 z-40 h-16 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 safe-top">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label="Go to top"
+            className="flex items-center gap-2.5 min-w-0 text-left rounded-lg hover:opacity-85 transition-opacity"
+          >
             <img
               src={DEFAULT_LOGO_URL}
               alt="IGDMA"
@@ -740,7 +745,7 @@ export const AuthPage: React.FC = () => {
                 Growth Agency &amp; Client Portal
               </p>
             </div>
-          </div>
+          </button>
 
           <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-600 dark:text-slate-300">
             <button type="button" onClick={() => scrollToSection('audit')} className="hover:text-blue-600 transition-colors">

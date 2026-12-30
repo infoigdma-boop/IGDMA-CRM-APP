@@ -24,10 +24,10 @@ import { IS_CLIENT_APK } from '../../config/appMode';
 import {
   APK_UPDATE_STATE_EVENT,
   CURRENT_APK_VERSION,
+  getLastApkUpdateSummary,
   requestOpenApkUpdateModal,
   type ApkUpdateSummary,
 } from '../../services/apkUpdateService';
-import { isClientApkRuntime } from '../../utils/androidBridge';
 import { DEFAULT_LOGO_URL, type AppTab } from '../../types/crm';
 import { FeedPage } from '../../pages/FeedPage';
 
@@ -66,10 +66,11 @@ export const GuestFeedShell: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [magicSentTo, setMagicSentTo] = useState<string | null>(null);
-  const [apkUpdate, setApkUpdate] = useState<ApkUpdateSummary | null>(null);
+  const [apkUpdate, setApkUpdate] = useState<ApkUpdateSummary | null>(() => getLastApkUpdateSummary());
 
   useEffect(() => {
-    if (!isClientApkRuntime()) return;
+    const latest = getLastApkUpdateSummary();
+    if (latest) setApkUpdate(latest);
     const onUpdateState = (evt: Event) => {
       const custom = evt as CustomEvent<ApkUpdateSummary>;
       if (custom.detail) setApkUpdate(custom.detail);
@@ -166,26 +167,40 @@ export const GuestFeedShell: React.FC = () => {
     }
   };
 
+  const goHomeFeed = () => {
+    setAuthOpen(false);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('iclient:go-feed-home'));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 safe-top">
-        <div className="h-full max-w-[1440px] mx-auto px-4 md:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <header className="sticky top-0 z-30 h-[52px] md:h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 safe-top">
+        <div className="h-full max-w-[1440px] mx-auto px-3 md:px-6 flex items-center justify-between gap-2.5">
+          <button
+            type="button"
+            onClick={goHomeFeed}
+            aria-label="Go to Feed Home"
+            className="flex items-center gap-2 min-w-0 min-h-[44px] text-left rounded-lg hover:opacity-85 transition-opacity"
+          >
             <img
               src={DEFAULT_LOGO_URL}
-              alt={IS_CLIENT_APK ? 'iClient' : 'IGDMA'}
-              className="h-8 w-auto max-w-[44px] object-contain shrink-0"
+              alt="iClient"
+              className="h-7 w-auto max-w-[36px] object-contain shrink-0"
             />
-            <div className="min-w-0 leading-tight">
-              <p className="font-display font-bold text-sm tracking-tight truncate">
+            <div className="min-w-0 flex items-center gap-1.5 leading-tight">
+              <span className="font-display font-bold text-sm tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
                 {IS_CLIENT_APK ? 'iClient' : 'IGDMA'}
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Community Feed
-              </p>
+              </span>
+              <span className="text-slate-300 dark:text-slate-700">/</span>
+              <span className="text-sm font-medium text-slate-600 dark:text-slate-300 truncate">
+                Feed
+              </span>
             </div>
-          </div>
+          </button>
 
           {!IS_CLIENT_APK && (
             <nav className="hidden md:flex items-center gap-1" aria-label="Guest navigation">
@@ -251,7 +266,7 @@ export const GuestFeedShell: React.FC = () => {
       </header>
 
       {/* Public Community Feed */}
-      <main className="flex-1 px-4 md:px-6 py-4 pb-24 md:pb-8 min-w-0 max-w-[1440px] w-full mx-auto">
+      <main className="flex-1 px-0 md:px-6 pt-0 pb-[60px] md:py-5 md:pb-8 min-w-0 max-w-[1440px] w-full mx-auto">
         <FeedPage
           isGuest
           onNavigate={(tab) => handleLockedTab(tab)}
@@ -264,9 +279,10 @@ export const GuestFeedShell: React.FC = () => {
         aria-label="Mobile guest navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 safe-bottom"
       >
-        <div className="grid grid-cols-5 h-14">
+        <div className="grid grid-cols-5 h-[60px]">
           <button
             type="button"
+            onClick={goHomeFeed}
             className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-accent"
           >
             <Home className="w-5 h-5" />
@@ -615,32 +631,34 @@ export const GuestFeedShell: React.FC = () => {
               <span>Continue with Google</span>
             </button>
 
-            {isClientApkRuntime() && (
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthOpen(false);
-                  requestOpenApkUpdateModal(true);
-                }}
-                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-2 transition-colors"
-              >
+            <button
+              type="button"
+              onClick={() => {
+                setAuthOpen(false);
+                requestOpenApkUpdateModal(true, true);
+              }}
+              className={`w-full min-h-[46px] px-3.5 py-2 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 transition-colors ${
+                apkUpdate?.hasUpdate && apkUpdate.bestUpdate
+                  ? 'border-blue-300 dark:border-blue-800 bg-blue-50/80 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 dark:hover:bg-blue-950/60'
+                  : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
                 {apkUpdate?.hasUpdate && apkUpdate.bestUpdate ? (
-                  <>
-                    <ArrowUpCircle className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                    <span className="font-semibold text-blue-600 dark:text-blue-400">
-                      Update iClient to v{apkUpdate.bestUpdate.version}
-                    </span>
-                  </>
+                  <ArrowUpCircle className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                 ) : (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
-                    <span>
-                      Check for App Updates · v{apkUpdate?.installedVersion || CURRENT_APK_VERSION}
-                    </span>
-                  </>
+                  <RefreshCw className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 )}
-              </button>
-            )}
+                <span className="truncate font-semibold">
+                  {apkUpdate?.hasUpdate && apkUpdate.bestUpdate
+                    ? `iClient APK Update Ready · v${apkUpdate.bestUpdate.version}`
+                    : `iClient Android APK · v${apkUpdate?.installedVersion || CURRENT_APK_VERSION}`}
+                </span>
+              </span>
+              <span className="shrink-0 text-[11px] font-semibold whitespace-nowrap">
+                {apkUpdate?.hasUpdate ? 'Update' : 'Check Update'}
+              </span>
+            </button>
           </div>
         </div>
       )}
