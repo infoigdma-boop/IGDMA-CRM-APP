@@ -817,6 +817,153 @@ body {
   font-size: 12.5px;
 }
 
+/* 3-Tier Cascade: Client > Project > Tasks Alignment */
+.cascade-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cascade-flow-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  overflow: hidden;
+}
+
+.cascade-flow-step {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cascade-step-num {
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cascade-step-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cascade-flow-arrow {
+  color: var(--muted-2);
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.tier-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tier-label-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tier-badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tier-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.tier-subtitle {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted-2);
+}
+
+.cascade-select {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.cascade-select:focus {
+  border-color: var(--accent);
+}
+
+.cascade-select optgroup {
+  font-weight: 700;
+  color: var(--accent);
+  background: #0f172a;
+  padding: 4px 0;
+}
+
+.cascade-select option {
+  font-weight: normal;
+  color: var(--text);
+  background: var(--surface-alt);
+  padding: 4px 8px;
+}
+
+.context-hierarchy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ch-client {
+  color: var(--accent);
+}
+
+.ch-arrow {
+  color: var(--muted-2);
+  font-size: 12px;
+}
+
+.ch-project {
+  color: var(--text);
+}
+
 /* 5s Countdown Banner */
 .countdown-row {
   display: flex;

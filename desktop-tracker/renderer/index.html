@@ -257,41 +257,82 @@
           </button>
         </section>
 
-        <!-- 3-Tier Cascade: 1. Client Selection → 2. Project Selection → 3. Task Selection -->
-        <section class="panel stack-sm">
-          <label class="field">
-            <span class="field-label-bold">1. Client Account</span>
-            <select id="client-select">
+        <!-- 3-Tier Cascade: Client > Project > Tasks -->
+        <section class="panel cascade-panel">
+          <!-- Real-Time Cascade Flow Header (Client > Project > Tasks) -->
+          <div class="cascade-flow-bar" title="Current Selection Path">
+            <div class="cascade-flow-step" id="step-client">
+              <span class="cascade-step-num">1</span>
+              <span class="cascade-step-name" id="flow-client-name">All Clients</span>
+            </div>
+            <span class="cascade-flow-arrow">›</span>
+            <div class="cascade-flow-step" id="step-project">
+              <span class="cascade-step-num">2</span>
+              <span class="cascade-step-name" id="flow-project-name">Select Project</span>
+            </div>
+            <span class="cascade-flow-arrow">›</span>
+            <div class="cascade-flow-step" id="step-task">
+              <span class="cascade-step-num">3</span>
+              <span class="cascade-step-name" id="flow-task-name">No Task</span>
+            </div>
+          </div>
+
+          <!-- Tier 1: Client Account -->
+          <div class="tier-field">
+            <div class="tier-label-row">
+              <span class="tier-badge">1</span>
+              <span class="tier-title">Client Account</span>
+              <span class="tier-subtitle muted-sm" id="client-count-badge"></span>
+            </div>
+            <select id="client-select" class="cascade-select" aria-label="Select client account">
               <option value="">All Clients</option>
             </select>
-          </label>
+          </div>
 
-          <label class="field">
-            <span class="field-label-bold">2. Project</span>
-            <select id="project-select">
+          <!-- Tier 2: Project (Grouped by Client) -->
+          <div class="tier-field">
+            <div class="tier-label-row">
+              <span class="tier-badge">2</span>
+              <span class="tier-title">Project</span>
+              <span class="tier-subtitle muted-sm" id="project-count-badge"></span>
+            </div>
+            <select id="project-select" class="cascade-select" aria-label="Select project">
               <option value="">Loading assigned projects...</option>
             </select>
-          </label>
+          </div>
+
+          <!-- Project Context & Alignment Box -->
           <div class="project-context-box">
-            <div id="project-client-line" class="project-client-line">Client: —</div>
+            <div class="context-hierarchy">
+              <span class="ch-client" id="context-client-tag">Client: —</span>
+              <span class="ch-arrow">›</span>
+              <span class="ch-project" id="context-project-tag">Project: —</span>
+            </div>
+            <div id="project-client-line" class="hidden"></div>
             <div id="project-billing-note" class="muted-sm"></div>
           </div>
 
-          <div class="task-header-row">
-            <span class="field-label">Task &amp; Status</span>
-            <button id="toggle-new-task-btn" class="link-btn" type="button">+ Add New Task</button>
-          </div>
-
-          <div class="task-controls-grid">
-            <select id="task-select" class="compact-input" aria-label="Select task">
-              <option value="">No specific task</option>
-            </select>
-            <select id="task-status-select" class="compact-input" aria-label="Task status" disabled>
-              <option value="To Do">To Do</option>
-              <option value="In Progress">In Progress</option>
-              <option value="Client Review">Client Review</option>
-              <option value="Done">Done</option>
-            </select>
+          <!-- Tier 3: Task & Status -->
+          <div class="tier-field">
+            <div class="task-header-row">
+              <div class="tier-label-row">
+                <span class="tier-badge">3</span>
+                <span class="tier-title">Task</span>
+                <span class="tier-subtitle muted-sm" id="task-count-badge"></span>
+              </div>
+              <button id="toggle-new-task-btn" class="link-btn" type="button">+ Add New Task</button>
+            </div>
+            <div class="task-controls-grid">
+              <select id="task-select" class="compact-input cascade-select" aria-label="Select task">
+                <option value="">No specific task</option>
+              </select>
+              <select id="task-status-select" class="compact-input" aria-label="Task status" disabled>
+                <option value="To Do">To Do</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Client Review">Client Review</option>
+                <option value="Done">Done</option>
+              </select>
+            </div>
           </div>
 
           <!-- Inline Add New Task Drawer -->

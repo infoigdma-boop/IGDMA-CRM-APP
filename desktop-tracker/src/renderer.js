@@ -538,8 +538,14 @@ function populateClientSelect() {
   for (const [cid, name] of sortedClients) {
     const opt = document.createElement('option');
     opt.value = cid;
-    opt.textContent = name;
+    const projCount = projects.filter((p) => p.clientId === cid).length;
+    opt.textContent = projCount > 0 ? `${name} (${projCount} project${projCount === 1 ? '' : 's'})` : name;
     clientSelect.appendChild(opt);
+  }
+
+  const clientCountBadge = $('client-count-badge');
+  if (clientCountBadge) {
+    clientCountBadge.textContent = `${sortedClients.length} clients`;
   }
 
   if (prevVal && clientMap.has(prevVal)) {
@@ -560,27 +566,63 @@ function populateProjectSelect(preferredProjectId = '') {
     ? projects.filter((p) => p.clientId === selectedClientId)
     : projects;
 
+  const projectCountBadge = $('project-count-badge');
+  if (projectCountBadge) {
+    projectCountBadge.textContent = `${filtered.length} project${filtered.length === 1 ? '' : 's'}`;
+  }
+
   select.innerHTML = '';
   if (filtered.length === 0) {
     const opt = document.createElement('option');
     opt.value = '';
     opt.textContent = selectedClientId ? 'No projects for this client' : 'No projects assigned yet';
     select.appendChild(opt);
-  } else {
+  } else if (selectedClientId) {
+    // Specific client selected: list projects directly for this client
     for (const p of filtered) {
       const opt = document.createElement('option');
       opt.value = p.id;
-      const cName = clientsById[p.clientId]?.name;
       const tag = p.billingType === 'hourly' ? `Hourly $${Number(p.hourlyRateUsd || 0)}/hr` : p.billingType || 'Fixed';
-      opt.textContent = cName && !selectedClientId ? `${p.name} — ${cName} (${tag})` : `${p.name} (${tag})`;
+      opt.textContent = `${p.name} (${tag})`;
       select.appendChild(opt);
     }
-
-    if (prevId && filtered.some((p) => p.id === prevId)) {
-      select.value = prevId;
-    } else if (filtered.length > 0) {
-      select.value = filtered[0].id;
+  } else {
+    // "All Clients" mode: group projects according to Client using <optgroup>
+    const projectsByClient = new Map();
+    for (const p of filtered) {
+      const cid = p.clientId || 'unassigned';
+      if (!projectsByClient.has(cid)) {
+        projectsByClient.set(cid, []);
+      }
+      projectsByClient.get(cid).push(p);
     }
+
+    const clientEntries = Array.from(projectsByClient.entries()).sort((a, b) => {
+      const nameA = clientsById[a[0]]?.name || (a[0] === 'unassigned' ? 'Direct / Internal' : a[0]);
+      const nameB = clientsById[b[0]]?.name || (b[0] === 'unassigned' ? 'Direct / Internal' : b[0]);
+      return nameA.localeCompare(nameB);
+    });
+
+    for (const [cid, projs] of clientEntries) {
+      const cDoc = clientsById[cid];
+      const cLabel = cDoc?.name || (cid === 'unassigned' ? 'Direct / Internal Projects' : (cid.startsWith('cli_') ? 'Client Workspace' : cid));
+      const group = document.createElement('optgroup');
+      group.label = `Client: ${cLabel}`;
+      for (const p of projs) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        const tag = p.billingType === 'hourly' ? `Hourly $${Number(p.hourlyRateUsd || 0)}/hr` : p.billingType || 'Fixed';
+        opt.textContent = `${p.name} (${tag})`;
+        group.appendChild(opt);
+      }
+      select.appendChild(group);
+    }
+  }
+
+  if (prevId && filtered.some((p) => p.id === prevId)) {
+    select.value = prevId;
+  } else if (filtered.length > 0) {
+    select.value = filtered[0].id;
   }
 }
 
@@ -649,6 +691,10 @@ async function loadTasksForSelectedProject(preferredTaskId = '') {
     }
   } catch {
     // Non-fatal
+  }
+  const taskCountBadge = $('task-count-badge');
+  if (taskCountBadge) {
+    taskCountBadge.textContent = `${tasks.length} task${tasks.length === 1 ? '' : 's'}`;
   }
   syncTaskStatusSelect();
 }
@@ -788,9 +834,24 @@ function updateProjectMetaUI() {
   const weeklyWrap = $('weekly-progress-wrap');
   const weeklyReadout = $('weekly-readout');
 
+  // Cascade flow path elements (Client > Project > Tasks)
+  const flowClient = $('flow-client-name');
+  const flowProject = $('flow-project-name');
+  const flowTask = $('flow-task-name');
+  const contextClientTag = $('context-client-tag');
+  const contextProjectTag = $('context-project-tag');
+
+  const taskId = $('task-select')?.value;
+  const currentTask = tasks.find((t) => t.id === taskId);
+
   if (!project) {
     if (clientLine) clientLine.textContent = 'Client: Unassigned';
-    billingNote.textContent = 'Ask an Admin to assign you to a project in CRM Projects.';
+    if (flowClient) flowClient.textContent = selectedClientId ? (clientsById[selectedClientId]?.name || 'Client') : 'All Clients';
+    if (flowProject) flowProject.textContent = 'Select Project';
+    if (flowTask) flowTask.textContent = 'No Task';
+    if (contextClientTag) contextClientTag.textContent = 'Client: —';
+    if (contextProjectTag) contextProjectTag.textContent = 'Project: —';
+    if (billingNote) billingNote.textContent = 'Ask an Admin to assign you to a project in CRM Projects.';
     rateLabel.textContent = `${DEFAULT_SHOTS_MIN}–${DEFAULT_SHOTS_MAX} shots/hr`;
     weeklyWrap.classList.add('hidden');
     weeklyReadout.textContent = '0.0h';
@@ -798,10 +859,16 @@ function updateProjectMetaUI() {
   }
 
   const clientDoc = clientsById[project.clientId];
-  const clientLabel = clientDoc?.name || (project.clientId?.startsWith('cli_') ? 'Client Workspace' : project.clientId || 'Client');
+  const clientLabel = clientDoc?.name || (project.clientId?.startsWith('cli_') ? 'Client Workspace' : project.clientId || 'Direct Client');
   if (clientLine) {
     clientLine.textContent = `Client: ${clientLabel} · ${project.status || 'In Progress'}`;
   }
+  if (contextClientTag) contextClientTag.textContent = `Client: ${clientLabel}`;
+  if (contextProjectTag) contextProjectTag.textContent = `Project: ${project.name} (${project.status || 'In Progress'})`;
+
+  if (flowClient) flowClient.textContent = clientLabel;
+  if (flowProject) flowProject.textContent = project.name;
+  if (flowTask) flowTask.textContent = currentTask ? currentTask.title : 'No Task';
 
   const { min, max } = getShotBounds(project);
   rateLabel.textContent = `${min}–${max} shots/hr`;
@@ -812,7 +879,7 @@ function updateProjectMetaUI() {
       : project.billingType === 'monthly'
         ? `Monthly retainer ($${Number(project.budgetUsd || 0)})`
         : `Fixed project ($${Number(project.budgetUsd || 0)})`;
-  billingNote.textContent = `${rateText} · ${vis}`;
+  if (billingNote) billingNote.textContent = `${rateText} · ${vis}`;
 
   const logged = weeklyHoursByProject[project.id] || 0;
   const activeExtra = activeSession && activeSession.projectId === project.id ? getElapsedSeconds() / 3600 : 0;
@@ -859,17 +926,29 @@ function syncCompactBar() {
 
   const projEl = $('compact-proj');
   const project = getSelectedProject();
+  const clientDoc = project ? clientsById[project.clientId] : null;
+  const clientName = clientDoc?.name || (project?.clientId?.startsWith('cli_') ? 'Client' : project?.clientId || '');
   if (projEl) {
-    projEl.textContent = project ? project.name : 'Select Project';
-    projEl.title = project ? project.name : 'Select Project';
+    if (project) {
+      projEl.textContent = clientName ? `${clientName} › ${project.name}` : project.name;
+      projEl.title = clientName ? `${clientName} › ${project.name}` : project.name;
+    } else {
+      projEl.textContent = 'Select Client › Project';
+      projEl.title = 'Select Client › Project';
+    }
   }
 
   const taskEl = $('compact-task');
   const taskId = $('task-select')?.value;
   const currentTask = tasks.find((t) => t.id === taskId);
   if (taskEl) {
-    taskEl.textContent = currentTask ? currentTask.title : 'No specific task';
-    taskEl.title = currentTask ? currentTask.title : 'No specific task';
+    if (currentTask) {
+      taskEl.textContent = `› ${currentTask.title} (${currentTask.status || 'To Do'})`;
+      taskEl.title = `${currentTask.title} (${currentTask.status || 'To Do'})`;
+    } else {
+      taskEl.textContent = '› No specific task';
+      taskEl.title = 'No specific task';
+    }
   }
 
   const dot = $('compact-status-dot');
@@ -1491,6 +1570,7 @@ function wireEvents() {
       await persistSession(isTracking ? 'Active' : 'Paused').catch(() => {});
       showToast('Session linked task updated.');
     }
+    updateProjectMetaUI();
     syncCompactBar();
   });
 
@@ -1584,6 +1664,8 @@ function wireEvents() {
         activeSession.taskId = taskId;
         await persistSession(isTracking ? 'Active' : 'Paused').catch(() => {});
       }
+      updateProjectMetaUI();
+      syncCompactBar();
       showToast(`Task "${title}" created and selected.`);
     } catch (err) {
       showToast(`Failed to create task: ${err.message}`);
