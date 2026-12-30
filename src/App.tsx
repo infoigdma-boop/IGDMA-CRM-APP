@@ -15,7 +15,7 @@ import { ArrowRight, Mail, Smartphone } from 'lucide-react';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ClientUpdateBanner } from './components/ui/ClientUpdateBanner';
 import { AppShell, NAV_ITEMS } from './components/layout/AppShell';
-import { AuthPage } from './pages/AuthPage';
+import { GuestFeedShell } from './components/auth/GuestFeedShell';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
 import { FeedPage } from './pages/FeedPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -345,7 +345,7 @@ const WorkspaceRouter: React.FC = () => {
   }
 
   if (!firebaseUser) {
-    return <AuthPage />;
+    return <GuestFeedShell />;
   }
 
   if (needsVerification) {
@@ -632,7 +632,7 @@ export default function App() {
           <AuthProvider>
             <SiteConfigProvider>
               <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-                {IS_CLIENT_APK && <ClientUpdateBanner currentVersion="1.2.0" />}
+                {IS_CLIENT_APK && <ClientUpdateBanner currentVersion="1.2.1" />}
                 <div className="flex-1 flex flex-col">
                   <WorkspaceRouter />
                 </div>

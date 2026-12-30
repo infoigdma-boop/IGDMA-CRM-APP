@@ -35,6 +35,7 @@ import { useToast } from '../components/ui/Toast';
 import { Modal } from '../components/ui/Modal';
 import { SmtpSettingsPanel } from '../components/admin/SmtpSettingsPanel';
 import { FeedGroupsPanel } from '../components/admin/FeedGroupsPanel';
+import { ClientReleasePanel } from '../components/admin/ClientReleasePanel';
 import { PaymentSettingsPanel } from '../components/finance/PaymentSettingsPanel';
 import { AdminNotificationComposer } from '../components/notifications/AdminNotificationComposer';
 import { seedMissingStarterData } from '../config/seedData';
@@ -95,6 +96,7 @@ const SECTION_NAV: {
   { id: 'notifications', label: 'Notifications & Roles', shortLabel: 'Alerts', description: 'Send role-targeted updates & broadcast log', icon: Bell },
   { id: 'menus', label: 'Menus & Navigation', shortLabel: 'Menus', description: 'Rename, reorder, hide & pin tabs', icon: Menu },
   { id: 'feed_groups', label: 'Feed Groups', shortLabel: 'Groups', description: 'Add, rename, reorder & hide feed tabs', icon: Layers },
+  { id: 'app_updates', label: 'APK Updates', shortLabel: 'APK', description: 'Publish new iClient versions without rate limits', icon: Smartphone },
   { id: 'dashboard', label: 'Dashboard Builder', shortLabel: 'Dashboard', description: 'Widget order, KPI labels & quick links', icon: LayoutDashboard },
   { id: 'services', label: 'Services & Templates', shortLabel: 'Services', description: 'Agency catalog rates & task blueprints', icon: Briefcase },
   { id: 'channels', label: 'iChat Channels', shortLabel: 'Channels', description: 'Create, rename & clean up chat rooms', icon: Hash },
@@ -2072,6 +2074,9 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
               }
             />
           )}
+
+          {/* SECTION: APK Updates */}
+          {section === 'app_updates' && <ClientReleasePanel />}
 
           {/* SECTION: Notifications & Role Broadcasts */}
           {section === 'notifications' && (

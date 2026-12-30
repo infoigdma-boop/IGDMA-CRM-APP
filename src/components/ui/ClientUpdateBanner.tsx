@@ -1,32 +1,24 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { ArrowUpCircle, Download, X } from 'lucide-react';
+import { db } from '../../config/firebase';
 import { IS_CLIENT_APK } from '../../config/appMode';
+import { useAuth } from '../../context/AuthContext';
 import {
   getNativeAppVersion,
   notifyAndroidUpdate,
   openSafeExternalUrl,
 } from '../../utils/androidBridge';
+import type { ClientAppReleaseConfig } from '../../types/crm';
 
 interface UpdateBannerProps {
   currentVersion?: string;
 }
 
-interface GithubReleaseInfo {
-  tag_name: string;
-  html_url: string;
-  draft?: boolean;
-  prerelease?: boolean;
-  assets?: { name: string; browser_download_url: string }[];
-}
-
 const DISMISSED_VERSION_KEY = 'iclient_dismissed_update_v';
-const CLIENT_TAG_PREFIX = 'client-apk-v';
-const DEFAULT_GITHUB_REPO = 'igdma/IGDMA-CRM-APP';
-const CHECK_THROTTLE_MS = 5 * 60 * 1000;
-const AUTO_POLL_INTERVAL_MS = 15 * 60 * 1000;
 
 function parseSemver(input: string): number[] | null {
-  const cleaned = input
+  const cleaned = (input || '')
     .trim()
     .replace(/^client-apk-v/i, '')
     .replace(/^v/i, '')
@@ -49,6 +41,15 @@ function compareSemver(a: string, b: string): number {
   return 0;
 }
 
+function isSafeHttpsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL((raw || '').trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 function readDismissedVersion(): string | null {
   try {
     return localStorage.getItem(DISMISSED_VERSION_KEY);
@@ -65,102 +66,80 @@ function writeDismissedVersion(version: string): void {
   }
 }
 
-export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion = '1.2.0' }) => {
+/**
+ * Real-time, rate-limit-free APK update checker backed by Firestore
+ * (`crm_settings/client_app_release`). Works reliably even when the GitHub
+ * repository is private and never hits GitHub REST API rate limits.
+ */
+export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion = '1.2.1' }) => {
+  const { firebaseUser } = useAuth();
   const [updateAvailable, setUpdateAvailable] = useState<{
-    release: GithubReleaseInfo;
     version: string;
+    downloadUrl: string;
+    releaseNotes?: string;
   } | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  const lastCheckedRef = useRef(0);
 
   useEffect(() => {
     if (!IS_CLIENT_APK) return;
-    let active = true;
-    const repoSlug = (import.meta.env.VITE_GITHUB_REPO || DEFAULT_GITHUB_REPO).trim();
-    const installedVersion = getNativeAppVersion()?.versionName || currentVersion;
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
 
-    const checkForUpdates = async (force = false) => {
-      const now = Date.now();
-      if (!force && now - lastCheckedRef.current < CHECK_THROTTLE_MS) return;
-      lastCheckedRef.current = now;
+    const nativeInfo = getNativeAppVersion();
+    const installedVersion = nativeInfo?.versionName || currentVersion;
+    const installedCode = nativeInfo?.versionCode || 0;
 
-      try {
-        const res = await fetch(`https://api.github.com/repos/${repoSlug}/releases?per_page=20`, {
-          headers: { Accept: 'application/vnd.github+json' },
-        });
-        if (!res.ok) return;
-        const releases = (await res.json()) as GithubReleaseInfo[];
-        if (!active || !Array.isArray(releases)) return;
+    const unsub = onSnapshot(
+      doc(db, 'crm_settings', 'client_app_release'),
+      (snap) => {
+        if (!snap.exists()) {
+          setUpdateAvailable(null);
+          return;
+        }
+        const data = snap.data() as Partial<ClientAppReleaseConfig>;
+        const candidateVersion = typeof data.version === 'string' ? data.version.trim() : '';
+        const downloadUrl = typeof data.downloadUrl === 'string' ? data.downloadUrl.trim() : '';
+        const candidateCode = typeof data.versionCode === 'number' ? data.versionCode : 0;
 
-        let bestRelease: GithubReleaseInfo | null = null;
-        let bestVersion = '';
-
-        for (const release of releases) {
-          if (!release || release.draft || release.prerelease || !release.tag_name) continue;
-          if (!release.tag_name.toLowerCase().startsWith(CLIENT_TAG_PREFIX)) continue;
-          const candidateVersion = release.tag_name.slice(CLIENT_TAG_PREFIX.length).trim();
-          if (!parseSemver(candidateVersion)) continue;
-          if (!bestVersion || compareSemver(candidateVersion, bestVersion) > 0) {
-            bestVersion = candidateVersion;
-            bestRelease = release;
-          }
+        if (!candidateVersion || !parseSemver(candidateVersion) || !isSafeHttpsUrl(downloadUrl)) {
+          setUpdateAvailable(null);
+          return;
         }
 
-        if (!bestRelease || !bestVersion) return;
-        if (compareSemver(bestVersion, installedVersion) <= 0) return;
+        const semverNewer = compareSemver(candidateVersion, installedVersion) > 0;
+        const codeNewer =
+          installedCode > 0 && candidateCode > installedCode && compareSemver(candidateVersion, installedVersion) >= 0;
 
-        const apkAsset = (bestRelease.assets || []).find((a) =>
-          a.name.toLowerCase().endsWith('.apk'),
-        ) || {
-          name: `iClient-v${bestVersion}.apk`,
-          browser_download_url: bestRelease.html_url,
-        };
+        if (!semverNewer && !codeNewer) {
+          setUpdateAvailable(null);
+          return;
+        }
 
         // Fire native Android heads-up status-bar notification (deduped natively per version)
-        notifyAndroidUpdate(bestVersion, apkAsset.browser_download_url);
+        notifyAndroidUpdate(candidateVersion, downloadUrl);
 
-        if (readDismissedVersion() === bestVersion) return;
+        if (readDismissedVersion() === candidateVersion) {
+          setUpdateAvailable(null);
+          return;
+        }
+
         setDismissed(false);
-        setUpdateAvailable({ release: bestRelease, version: bestVersion });
-      } catch {
-        // Non-blocking update check when offline or rate-limited
-      }
-    };
+        setUpdateAvailable({
+          version: candidateVersion,
+          downloadUrl,
+          releaseNotes: typeof data.releaseNotes === 'string' ? data.releaseNotes.trim() : undefined,
+        });
+      },
+      () => {
+        // Non-blocking when offline or before rules propagate
+      },
+    );
 
-    void checkForUpdates(true);
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void checkForUpdates(false);
-      }
-    };
-    const onFocus = () => {
-      void checkForUpdates(false);
-    };
-
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('focus', onFocus);
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void checkForUpdates(false);
-      }
-    }, AUTO_POLL_INTERVAL_MS);
-
-    return () => {
-      active = false;
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('focus', onFocus);
-      window.clearInterval(intervalId);
-    };
-  }, [currentVersion]);
+    return () => unsub();
+  }, [currentVersion, firebaseUser]);
 
   if (!updateAvailable || dismissed) return null;
 
-  const { release, version } = updateAvailable;
-  const apkAsset = (release.assets || []).find((a) => a.name.toLowerCase().endsWith('.apk')) || {
-    name: `iClient-v${version}.apk`,
-    browser_download_url: release.html_url,
-  };
+  const { version, downloadUrl, releaseNotes } = updateAvailable;
 
   const handleDismiss = () => {
     writeDismissedVersion(version);
@@ -170,7 +149,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion
   const handleDownload = () => {
     writeDismissedVersion(version);
     setDismissed(true);
-    openSafeExternalUrl(apkAsset.browser_download_url);
+    openSafeExternalUrl(downloadUrl);
   };
 
   return (
@@ -180,9 +159,14 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({ currentVersion
     >
       <div className="flex items-center gap-2.5 min-w-0">
         <ArrowUpCircle className="w-4 h-4 text-blue-400 shrink-0" />
-        <p className="truncate">
-          <span className="font-semibold">New update v{version}</span> is available for iClient.
-        </p>
+        <div className="min-w-0">
+          <p className="truncate">
+            <span className="font-semibold">New update v{version}</span> is available for iClient.
+          </p>
+          {releaseNotes && (
+            <p className="text-[11px] text-slate-300 truncate">{releaseNotes}</p>
+          )}
+        </div>
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">

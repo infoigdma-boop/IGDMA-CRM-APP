@@ -942,6 +942,7 @@ export type AdminCmsTab =
   | 'announcement'
   | 'notifications'
   | 'feed_groups'
+  | 'app_updates'
   | 'menus'
   | 'dashboard'
   | 'services'
@@ -950,6 +951,15 @@ export type AdminCmsTab =
   | 'payments'
   | 'smtp'
   | 'backup';
+
+export interface ClientAppReleaseConfig {
+  version: string;
+  versionCode?: number;
+  downloadUrl: string;
+  releaseNotes?: string;
+  updatedAt?: Timestamp | null;
+  updatedBy?: string;
+}
 
 export type DashboardWidgetId =
   | 'admin_control'

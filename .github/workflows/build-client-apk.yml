@@ -13,14 +13,14 @@ on:
   workflow_dispatch:
     inputs:
       apk_version:
-        description: 'iClient Android APK version name (e.g. 1.2.0)'
+        description: 'iClient Android APK version name (e.g. 1.2.1)'
         required: true
-        default: '1.2.0'
+        default: '1.2.1'
         type: string
       version_code:
         description: 'Android integer versionCode (increment for updates)'
         required: true
-        default: '6'
+        default: '7'
         type: string
 
 permissions:
@@ -40,6 +40,8 @@ jobs:
           node-version: '22'
 
       - name: Install web dependencies & build iClient bundle
+        env:
+          VITE_GITHUB_REPO: ${{ github.repository }}
         run: |
           if [ ! -f firebase-applet-config.json ]; then
             echo "::error::firebase-applet-config.json is missing from the repository root. Commit or sync firebase-applet-config.json before running the build."
@@ -104,8 +106,8 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'igdmaClient' }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'igdmaClient2026' }}
         run: |
-          VER="${{ inputs.apk_version || '1.2.0' }}"
-          CODE="${{ inputs.version_code || '6' }}"
+          VER="${{ inputs.apk_version || '1.2.1' }}"
+          CODE="${{ inputs.version_code || '7' }}"
           gradle assembleRelease -PappVersionName="$VER" -PappVersionCode="$CODE" --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "iClient-v${VER}.apk"
           ls -lh "iClient-v${VER}.apk"
@@ -113,17 +115,20 @@ jobs:
       - name: Upload iClient APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: iClient-Android-v${{ inputs.apk_version || '1.2.0' }}
+          name: iClient-Android-v${{ inputs.apk_version || '1.2.1' }}
           path: android-client/iClient-v*.apk
           retention-days: 30
 
       - name: Attach iClient APK to dedicated Release (client-apk-v*)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: client-apk-v${{ inputs.apk_version || '1.2.0' }}
-          name: iClient Android v${{ inputs.apk_version || '1.2.0' }}
+          tag_name: client-apk-v${{ inputs.apk_version || '1.2.1' }}
+          name: iClient Android v${{ inputs.apk_version || '1.2.1' }}
           body: |
-            iClient Android Portal APK v${{ inputs.apk_version || '1.2.0' }} (Facebook-style Community Feed Home with custom group tabs & full-bar search, reactions & comments with real names, public client momentum profiles, Email Magic Link sign-in, native notification bar alerts, Projects, Work Diary, Reports, Proposals, Invoices, and iChat).
+            iClient Android Portal APK v${{ inputs.apk_version || '1.2.1' }} (Guest public Feed browsing, Password-first login + Email Link + Google Sign-In, Client Sign Up, Facebook-style Community Feed Home with custom group tabs & full-bar search, real-name reactions & comments, native notification bar alerts, and Firebase-backed APK updates with zero GitHub rate limits).
+
+            **Push this update to installed phones (zero GitHub API rate limits):**
+            In the Web CRM, open **Admin Control → APK Updates**, enter version `${{ inputs.apk_version || '1.2.1' }}` / build `${{ inputs.version_code || '7' }}`, paste this release's `.apk` HTTPS link, and click **Publish APK Update**.
 
             **Android Signing Certificate (for Firebase Console → Project Settings → Add Android app `com.igdma.client`)**
             - SHA-1: `${{ steps.keystore.outputs.sha1 }}`

@@ -281,6 +281,19 @@ service cloud.firestore {
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    function isValidClientAppRelease(data) {
+      return data.keys().hasAll(['version', 'downloadUrl', 'updatedAt'])
+        && data.keys().hasOnly(['version', 'versionCode', 'downloadUrl', 'releaseNotes', 'updatedAt', 'updatedBy'])
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 32
+        && data.version.matches('^[0-9]+(\\.[0-9]+)*$')
+        && (!('versionCode' in data) || (data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 1000000))
+        && data.downloadUrl is string && data.downloadUrl.size() >= 10 && data.downloadUrl.size() <= 600
+        && data.downloadUrl.matches('^https://.*')
+        && isOptStr(data, 'releaseNotes', 500)
+        && isOptStr(data, 'updatedBy', 140)
+        && data.updatedAt is timestamp;
+    }
+
     function isValidAdminCms(data) {
       return data.keys().hasAll(['branding', 'announcement', 'hero', 'menuItems', 'dashboard', 'permissions', 'updatedAt', 'updatedBy'])
         && data.keys().hasOnly(['branding', 'announcement', 'hero', 'menuItems', 'dashboard', 'permissions', 'roleCapabilities', 'feedGroups', 'updatedAt', 'updatedBy'])
@@ -1228,14 +1241,16 @@ service cloud.firestore {
         (settingKey == 'email_templates' && isValidEmailTemplates(incoming())) ||
         (settingKey == 'notifications' && isValidNotificationSettings(incoming())) ||
         (settingKey == 'payment_config' && isValidPaymentConfig(incoming())) ||
-        (settingKey != 'admin_cms' && settingKey != 'email_templates' && settingKey != 'notifications' && settingKey != 'payment_config' && isValidSettings(incoming()))
+        (settingKey == 'client_app_release' && isValidClientAppRelease(incoming())) ||
+        (settingKey != 'admin_cms' && settingKey != 'email_templates' && settingKey != 'notifications' && settingKey != 'payment_config' && settingKey != 'client_app_release' && isValidSettings(incoming()))
       );
       allow update: if isValidId(settingKey) && isOwnerOrAdmin() && (
         (settingKey == 'admin_cms' && isValidAdminCms(incoming())) ||
         (settingKey == 'email_templates' && isValidEmailTemplates(incoming())) ||
         (settingKey == 'notifications' && isValidNotificationSettings(incoming())) ||
         (settingKey == 'payment_config' && isValidPaymentConfig(incoming())) ||
-        (settingKey != 'admin_cms' && settingKey != 'email_templates' && settingKey != 'notifications' && settingKey != 'payment_config' && isValidSettings(incoming()))
+        (settingKey == 'client_app_release' && isValidClientAppRelease(incoming())) ||
+        (settingKey != 'admin_cms' && settingKey != 'email_templates' && settingKey != 'notifications' && settingKey != 'payment_config' && settingKey != 'client_app_release' && isValidSettings(incoming()))
       );
       allow delete: if isValidId(settingKey) && isOwnerOrAdmin();
     }
@@ -1815,8 +1830,8 @@ service cloud.firestore {
     // Strictly NO email, phone, billing address, invoices, or files
     // -------------------------------------------------------------------------
     match /crm_client_public_profiles/{clientId} {
-      allow get: if isValidId(clientId) && isVerified();
-      allow list: if isVerified();
+      allow get: if isValidId(clientId);
+      allow list: if true;
       allow create, update: if isValidId(clientId) && isVerified()
         && isValidClientPublicProfile(incoming())
         && incoming().clientId == clientId
@@ -1831,8 +1846,8 @@ service cloud.firestore {
     // Community Feed Posts, Comments & Reactions (Web + iClient APK)
     // -------------------------------------------------------------------------
     match /crm_feed_posts/{postId} {
-      allow get: if isValidId(postId) && isVerified();
-      allow list: if isVerified();
+      allow get: if isValidId(postId);
+      allow list: if true;
       allow create: if isValidId(postId) && isVerified()
         && isValidFeedPost(incoming())
         && incoming().id == postId
@@ -1858,8 +1873,8 @@ service cloud.firestore {
       );
 
       match /comments/{commentId} {
-        allow get: if isValidId(postId) && isValidId(commentId) && isVerified();
-        allow list: if isValidId(postId) && isVerified();
+        allow get: if isValidId(postId) && isValidId(commentId);
+        allow list: if isValidId(postId);
         allow create: if isValidId(postId) && isValidId(commentId) && isVerified()
           && exists(/databases/$(database)/documents/crm_feed_posts/$(postId))
           && isValidFeedComment(incoming())
@@ -1881,8 +1896,8 @@ service cloud.firestore {
       }
 
       match /reactions/{reactorUid} {
-        allow get: if isValidId(postId) && isValidId(reactorUid) && isVerified();
-        allow list: if isValidId(postId) && isVerified();
+        allow get: if isValidId(postId) && isValidId(reactorUid);
+        allow list: if isValidId(postId);
         allow create, update: if isValidId(postId) && isValidId(reactorUid) && isVerified()
           && reactorUid == request.auth.uid
           && isValidFeedReaction(incoming())

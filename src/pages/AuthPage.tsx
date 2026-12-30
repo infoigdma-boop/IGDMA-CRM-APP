@@ -70,7 +70,7 @@ export const AuthPage: React.FC = () => {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authContextService, setAuthContextService] = useState<string | null>(null);
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [clientAuthMethod, setClientAuthMethod] = useState<'magic' | 'password'>('magic');
+  const [clientAuthMethod, setClientAuthMethod] = useState<'password' | 'magic'>('password');
   const [magicLinkSentTo, setMagicLinkSentTo] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -374,6 +374,22 @@ export const AuthPage: React.FC = () => {
                   clearError();
                   setResetSentMsg(null);
                   setMagicLinkSentTo(null);
+                  setClientAuthMethod('password');
+                }}
+                className={`flex-1 min-h-[44px] px-3 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap ${
+                  clientAuthMethod === 'password'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Password
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearError();
+                  setResetSentMsg(null);
+                  setMagicLinkSentTo(null);
                   setClientAuthMethod('magic');
                   setMode('signin');
                 }}
@@ -384,22 +400,6 @@ export const AuthPage: React.FC = () => {
                 }`}
               >
                 Email Link
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearError();
-                  setResetSentMsg(null);
-                  setMagicLinkSentTo(null);
-                  setClientAuthMethod('password');
-                }}
-                className={`flex-1 min-h-[44px] px-3 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap ${
-                  clientAuthMethod === 'password'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Password
               </button>
             </div>
 
@@ -685,7 +685,7 @@ export const AuthPage: React.FC = () => {
             </button>
 
             <p className="text-[11px] text-slate-500 leading-relaxed pt-2 border-t border-slate-100">
-              Email Link requires no password or Google setup — new client emails automatically receive a Client Portal workspace.
+              Sign in with your email and password first, or switch to Email Link for passwordless access. New client emails automatically receive a Client Portal workspace.
             </p>
           </section>
         </div>
@@ -1316,6 +1316,12 @@ export const AuthPage: React.FC = () => {
               </div>
             )}
 
+            {resetSentMsg && (
+              <div className="mt-4 p-3 rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 text-xs text-blue-800 dark:text-blue-200 leading-relaxed">
+                {resetSentMsg}
+              </div>
+            )}
+
             <button
               type="button"
               disabled={submitting}
@@ -1441,6 +1447,19 @@ export const AuthPage: React.FC = () => {
                   {mode === 'signin' ? 'Sign In with Email' : 'Create Account & Verify'}
                   <ArrowRight className="w-4 h-4" />
                 </button>
+
+                {mode === 'signin' && (
+                  <div className="flex items-center justify-between pt-1">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handlePasswordReset()}
+                      className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                )}
               </form>
             )}
           </div>

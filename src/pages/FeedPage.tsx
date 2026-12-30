@@ -53,6 +53,8 @@ import {
 
 interface FeedPageProps {
   onNavigate: (tab: AppTab, adminSection?: 'feed_groups') => void;
+  isGuest?: boolean;
+  onRequireAuth?: (mode?: 'signin' | 'signup', reason?: string) => void;
 }
 
 const CURRENCY_SYMBOLS: Record<Currency, string> = {
@@ -207,6 +209,8 @@ interface FeedPostCardProps {
   post: CrmFeedPost;
   currentUserUid: string;
   isAdmin: boolean;
+  isGuest?: boolean;
+  onRequireAuth?: (mode?: 'signin' | 'signup', reason?: string) => void;
   publicProfile?: CrmClientPublicProfile;
   onInspectClient: (snapshot: CrmClientPublicProfile) => void;
   onOpenReactions: (post: CrmFeedPost) => void;
@@ -219,6 +223,8 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
   post,
   currentUserUid,
   isAdmin,
+  isGuest = false,
+  onRequireAuth,
   publicProfile,
   onInspectClient,
   onOpenReactions,
@@ -240,6 +246,10 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
   const longPressRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (isGuest || !currentUserUid) {
+      setMyReaction(null);
+      return;
+    }
     let active = true;
     void getUserReactionForPost(post.id, currentUserUid).then((res) => {
       if (active) setMyReaction(res);
@@ -247,7 +257,7 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
     return () => {
       active = false;
     };
-  }, [post.id, currentUserUid]);
+  }, [post.id, currentUserUid, isGuest]);
 
   useEffect(() => {
     if (!commentsOpen) return;
@@ -290,10 +300,15 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
       ? publicProfile.runningProjectCount
       : post.runningProjectCount;
 
-  const canDeletePost = isAdmin || post.authorUid === currentUserUid;
+  const canDeletePost = !isGuest && (isAdmin || (Boolean(currentUserUid) && post.authorUid === currentUserUid));
 
   const handleSelectReaction = async (type: FeedReactionType) => {
-    if (!profile || reacting) return;
+    if (isGuest || !profile) {
+      setPickerOpen(false);
+      onRequireAuth?.('signin', 'Sign in or create a free Client account to react to posts.');
+      return;
+    }
+    if (reacting) return;
     setPickerOpen(false);
     setReacting(true);
     const prev = myReaction;
@@ -311,7 +326,11 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
 
   const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!profile || postingComment) return;
+    if (isGuest || !profile) {
+      onRequireAuth?.('signin', 'Sign in or create a free Client account to comment on posts.');
+      return;
+    }
+    if (postingComment) return;
     const text = commentText.trim();
     if (!text) return;
     setPostingComment(true);
@@ -654,43 +673,58 @@ const FeedPostCard: React.FC<FeedPostCardProps> = ({
             </div>
           )}
 
-          <form onSubmit={handleSubmitComment} className="flex items-center gap-2 pt-1">
-            <FeedAvatar
-              name={profile?.displayName || profile?.email || 'Me'}
-              photoUrl={profile?.photoURL}
-              size="sm"
-              tone={profile && isStaffRole(profile.role) ? 'agency' : 'client'}
-            />
-            <input
-              type="text"
-              value={commentText}
-              onChange={(e) => setCommentText(e.target.value)}
-              maxLength={1500}
-              placeholder="Write a comment..."
-              className="flex-1 min-w-0 h-10 px-3.5 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-accent"
-            />
+          {isGuest ? (
             <button
-              type="submit"
-              disabled={!commentText.trim() || postingComment}
-              aria-label="Send comment"
-              className="min-w-[40px] min-h-[40px] rounded-full bg-accent hover:bg-accent-hover disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition-colors"
+              type="button"
+              onClick={() => onRequireAuth?.('signin', 'Sign in or create a free Client account to write a comment.')}
+              className="w-full min-h-[40px] px-4 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-left text-xs text-slate-500 dark:text-slate-400 hover:border-accent transition-colors"
             >
-              <Send className="w-4 h-4" />
+              Sign in to write a comment...
             </button>
-          </form>
+          ) : (
+            <form onSubmit={handleSubmitComment} className="flex items-center gap-2 pt-1">
+              <FeedAvatar
+                name={profile?.displayName || profile?.email || 'Me'}
+                photoUrl={profile?.photoURL}
+                size="sm"
+                tone={profile && isStaffRole(profile.role) ? 'agency' : 'client'}
+              />
+              <input
+                type="text"
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                maxLength={1500}
+                placeholder="Write a comment..."
+                className="flex-1 min-w-0 h-10 px-3.5 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-accent"
+              />
+              <button
+                type="submit"
+                disabled={!commentText.trim() || postingComment}
+                aria-label="Send comment"
+                className="min-w-[40px] min-h-[40px] rounded-full bg-accent hover:bg-accent-hover disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition-colors"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          )}
         </div>
       )}
     </article>
   );
 };
 
-export const FeedPage: React.FC<FeedPageProps> = ({ onNavigate }) => {
+export const FeedPage: React.FC<FeedPageProps> = ({
+  onNavigate,
+  isGuest = false,
+  onRequireAuth,
+}) => {
   const { profile } = useAuth();
   const { config } = useSiteConfig();
   const { showToast } = useToast();
 
-  const isStaff = profile ? isStaffRole(profile.role) : false;
-  const isAdmin = profile ? isOwnerOrAdminRole(profile.role) : false;
+  const guestMode = isGuest || !profile;
+  const isStaff = !guestMode && profile ? isStaffRole(profile.role) : false;
+  const isAdmin = !guestMode && profile ? isOwnerOrAdminRole(profile.role) : false;
 
   const visibleGroups = useMemo<FeedGroupConfig[]>(() => {
     const raw = Array.isArray(config.feedGroups) && config.feedGroups.length > 0
@@ -757,9 +791,9 @@ export const FeedPage: React.FC<FeedPageProps> = ({ onNavigate }) => {
   }, [searchMode]);
 
   useEffect(() => {
-    if (!profile) return;
+    if (guestMode || !profile) return;
     void syncClientPublicMomentumSnapshots(profile);
-  }, [profile]);
+  }, [profile, guestMode]);
 
   useEffect(() => {
     setLoadingPosts(true);
@@ -826,6 +860,10 @@ export const FeedPage: React.FC<FeedPageProps> = ({ onNavigate }) => {
   }, [posts, selectedGroupId, searchText]);
 
   const openComposer = () => {
+    if (guestMode) {
+      onRequireAuth?.('signup', 'Sign in or create a free Client account to publish posts in the feed.');
+      return;
+    }
     if (selectedGroupId !== 'all') {
       setDraftGroupId(selectedGroupId);
     } else if (postableGroups[0]) {
@@ -1128,6 +1166,8 @@ export const FeedPage: React.FC<FeedPageProps> = ({ onNavigate }) => {
                   post={post}
                   currentUserUid={profile?.uid || ''}
                   isAdmin={isAdmin}
+                  isGuest={guestMode}
+                  onRequireAuth={onRequireAuth}
                   publicProfile={post.clientId ? clientProfileMap.get(post.clientId) : undefined}
                   onInspectClient={(snap) => setInspectedClient(snap)}
                   onOpenReactions={(p) => void handleOpenReactions(p)}
