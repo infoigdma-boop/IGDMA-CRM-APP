@@ -63,6 +63,14 @@ let manualShotCooldownUntil = 0;
 let idleTriggered = false;
 let idleStartedAtMs = 0;
 
+// 3-Tier Cascade & Dual-Size mode state
+let selectedClientId = '';
+let isCompactMode = false;
+let countdownInterval = null;
+let countdownSec = 0;
+let isCountdownActive = false;
+let notificationToastTimer = null;
+
 function showView(viewId) {
   ['view-loading', 'view-login', 'view-verify-email', 'view-role-gate', 'view-tracker'].forEach((id) => {
     const el = $(id);
@@ -71,6 +79,13 @@ function showView(viewId) {
   const signoutBtn = $('signout-btn');
   if (signoutBtn) {
     signoutBtn.classList.toggle('hidden', viewId === 'view-loading' || viewId === 'view-login');
+  }
+  const compactToggleBtn = $('compact-toggle-btn');
+  if (compactToggleBtn) {
+    compactToggleBtn.classList.toggle('hidden', viewId !== 'view-tracker');
+  }
+  if (viewId !== 'view-tracker' && isCompactMode) {
+    setDualSizeMode(false);
   }
 }
 
@@ -358,6 +373,10 @@ async function resolveProfileAndRoute(user) {
   $('tracker-user-name').textContent = profile.displayName || user.displayName || user.email || 'Team Member';
   $('tracker-user-role').textContent = `${profile.role} · ${user.email || ''}`;
   showView('view-tracker');
+  const savedCompact = localStorage.getItem('igdma_tracker_compact') === 'true';
+  if (savedCompact) {
+    setDualSizeMode(true);
+  }
   await loadProjectsAndWeeklyHours();
   await loadRecentCaptures();
   await refreshOfflineBadge();
@@ -477,33 +496,92 @@ async function loadProjectsAndWeeklyHours() {
       return String(a.name || '').localeCompare(String(b.name || ''));
     });
 
-    select.innerHTML = '';
-    if (projects.length === 0) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = 'No projects assigned yet';
-      select.appendChild(opt);
-    } else {
-      for (const p of projects) {
-        const opt = document.createElement('option');
-        opt.value = p.id;
-        const cName = clientsById[p.clientId]?.name;
-        const tag = p.billingType === 'hourly' ? `Hourly $${Number(p.hourlyRateUsd || 0)}/hr` : p.billingType || 'Fixed';
-        opt.textContent = cName ? `${p.name} — ${cName} (${tag})` : `${p.name} (${tag})`;
-        select.appendChild(opt);
-      }
-      if (prevId && projects.some((p) => p.id === prevId)) {
-        select.value = prevId;
-      }
-    }
+    populateClientSelect();
+    populateProjectSelect(prevId);
   } catch (err) {
     console.error('Failed to load projects:', err);
-    select.innerHTML = '<option value="">Unable to load projects</option>';
+    $('project-select').innerHTML = '<option value="">Unable to load projects</option>';
   }
 
   await loadWeeklyHours();
   await loadTasksForSelectedProject();
   updateProjectMetaUI();
+  syncCompactBar();
+}
+
+function populateClientSelect() {
+  const clientSelect = $('client-select');
+  if (!clientSelect) return;
+  const prevVal = selectedClientId || clientSelect.value || '';
+
+  const clientMap = new Map();
+  for (const p of projects) {
+    const cid = p.clientId;
+    if (cid && !clientMap.has(cid)) {
+      const c = clientsById[cid];
+      const displayName = c?.name || c?.company || (cid.startsWith('cli_') ? 'Client Workspace' : cid);
+      clientMap.set(cid, displayName);
+    }
+  }
+
+  if (isOwnerOrAdmin()) {
+    for (const [cid, c] of Object.entries(clientsById)) {
+      if (!clientMap.has(cid)) {
+        clientMap.set(cid, c.name || c.company || cid);
+      }
+    }
+  }
+
+  const sortedClients = Array.from(clientMap.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+
+  clientSelect.innerHTML = '<option value="">All Clients</option>';
+  for (const [cid, name] of sortedClients) {
+    const opt = document.createElement('option');
+    opt.value = cid;
+    opt.textContent = name;
+    clientSelect.appendChild(opt);
+  }
+
+  if (prevVal && clientMap.has(prevVal)) {
+    clientSelect.value = prevVal;
+    selectedClientId = prevVal;
+  } else {
+    clientSelect.value = '';
+    selectedClientId = '';
+  }
+}
+
+function populateProjectSelect(preferredProjectId = '') {
+  const select = $('project-select');
+  if (!select) return;
+  const prevId = preferredProjectId || select.value;
+
+  const filtered = selectedClientId
+    ? projects.filter((p) => p.clientId === selectedClientId)
+    : projects;
+
+  select.innerHTML = '';
+  if (filtered.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = selectedClientId ? 'No projects for this client' : 'No projects assigned yet';
+    select.appendChild(opt);
+  } else {
+    for (const p of filtered) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      const cName = clientsById[p.clientId]?.name;
+      const tag = p.billingType === 'hourly' ? `Hourly $${Number(p.hourlyRateUsd || 0)}/hr` : p.billingType || 'Fixed';
+      opt.textContent = cName && !selectedClientId ? `${p.name} — ${cName} (${tag})` : `${p.name} (${tag})`;
+      select.appendChild(opt);
+    }
+
+    if (prevId && filtered.some((p) => p.id === prevId)) {
+      select.value = prevId;
+    } else if (filtered.length > 0) {
+      select.value = filtered[0].id;
+    }
+  }
 }
 
 async function loadWeeklyHours() {
@@ -752,6 +830,187 @@ function updateProjectMetaUI() {
   }
 }
 
+function setDualSizeMode(compact) {
+  isCompactMode = Boolean(compact);
+  document.body.classList.toggle('compact-mode', isCompactMode);
+
+  const minIcon = $('compact-icon-minimize');
+  const expIcon = $('compact-icon-expand');
+  if (minIcon && expIcon) {
+    minIcon.classList.toggle('hidden', isCompactMode);
+    expIcon.classList.toggle('hidden', !isCompactMode);
+  }
+
+  const compactBar = $('compact-bar');
+  if (compactBar) {
+    compactBar.classList.toggle('hidden', !isCompactMode);
+  }
+
+  syncCompactBar();
+  if (window.igdmaTracker?.setCompactMode) {
+    window.igdmaTracker.setCompactMode(isCompactMode).catch(() => {});
+  }
+  localStorage.setItem('igdma_tracker_compact', isCompactMode ? 'true' : 'false');
+}
+
+function syncCompactBar() {
+  const timerEl = $('compact-timer');
+  if (timerEl) timerEl.textContent = formatClock(getElapsedSeconds());
+
+  const projEl = $('compact-proj');
+  const project = getSelectedProject();
+  if (projEl) {
+    projEl.textContent = project ? project.name : 'Select Project';
+    projEl.title = project ? project.name : 'Select Project';
+  }
+
+  const taskEl = $('compact-task');
+  const taskId = $('task-select')?.value;
+  const currentTask = tasks.find((t) => t.id === taskId);
+  if (taskEl) {
+    taskEl.textContent = currentTask ? currentTask.title : 'No specific task';
+    taskEl.title = currentTask ? currentTask.title : 'No specific task';
+  }
+
+  const dot = $('compact-status-dot');
+  if (dot) dot.classList.toggle('active', isTracking);
+
+  const playBtn = $('compact-start-btn');
+  if (playBtn) {
+    playBtn.textContent = isTracking ? 'Pause' : activeSession ? 'Resume' : 'Start';
+    playBtn.className = isTracking ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm';
+  }
+}
+
+function displayScreenshotNotification(data) {
+  const toast = $('screenshot-toast');
+  if (toast) {
+    const imgEl = $('st-img');
+    if (imgEl && data.previewDataUrl) imgEl.src = data.previewDataUrl;
+    const actEl = $('st-activity');
+    if (actEl) actEl.textContent = `${data.activityPercent}%`;
+    const timeEl = $('st-time');
+    if (timeEl) timeEl.textContent = data.timeStr;
+    const projEl = $('st-proj');
+    if (projEl) projEl.textContent = data.projectName;
+    const subEl = $('st-sub');
+    if (subEl) subEl.textContent = `${data.clientName ? data.clientName + ' · ' : ''}${data.activeApp}`;
+
+    toast.classList.remove('hidden');
+    clearTimeout(notificationToastTimer);
+    notificationToastTimer = setTimeout(() => {
+      toast.classList.add('hidden');
+    }, 6500);
+  }
+
+  if (window.igdmaTracker?.showScreenshotNotification) {
+    window.igdmaTracker.showScreenshotNotification(data).catch(() => {});
+  }
+}
+
+function cancelScreenshotCountdown() {
+  if (countdownInterval) {
+    clearInterval(countdownInterval);
+    countdownInterval = null;
+  }
+  isCountdownActive = false;
+  $('ss-countdown-banner')?.classList.add('hidden');
+  const manualBtn = $('manual-shot-btn');
+  if (manualBtn) {
+    manualBtn.disabled = false;
+    manualBtn.textContent = '📸 Check Screen SS (5s Delay)';
+  }
+  const compactShotBtn = $('compact-shot-btn');
+  if (compactShotBtn) {
+    compactShotBtn.disabled = false;
+    compactShotBtn.textContent = '📸 5s';
+  }
+}
+
+async function startScreenshotCountdown() {
+  if (!isTracking || !activeSession) {
+    showToast('Start tracking first before taking a check-in screenshot.');
+    return;
+  }
+  const now = Date.now();
+  if (now < manualShotCooldownUntil) {
+    const waitSec = Math.ceil((manualShotCooldownUntil - now) / 1000);
+    showToast(`Please wait ${waitSec}s before taking another check-in screenshot.`);
+    return;
+  }
+  if (isCountdownActive) {
+    cancelScreenshotCountdown();
+    showToast('Screenshot capture cancelled.');
+    return;
+  }
+
+  isCountdownActive = true;
+  countdownSec = 5;
+
+  const banner = $('ss-countdown-banner');
+  const numEl = $('ss-countdown-num');
+  const textEl = $('ss-countdown-text');
+  const manualBtn = $('manual-shot-btn');
+  const compactShotBtn = $('compact-shot-btn');
+
+  if (banner) banner.classList.remove('hidden');
+  if (numEl) numEl.textContent = '5';
+  if (textEl) textEl.textContent = '5s';
+  if (manualBtn) manualBtn.textContent = 'Capturing in 5s... (Click to Cancel)';
+  if (compactShotBtn) compactShotBtn.textContent = '5s...';
+
+  countdownInterval = setInterval(async () => {
+    countdownSec -= 1;
+    if (countdownSec > 0) {
+      if (numEl) numEl.textContent = String(countdownSec);
+      if (textEl) textEl.textContent = `${countdownSec}s`;
+      if (manualBtn) manualBtn.textContent = `Capturing in ${countdownSec}s... (Click to Cancel)`;
+      if (compactShotBtn) compactShotBtn.textContent = `${countdownSec}s...`;
+    } else {
+      clearInterval(countdownInterval);
+      countdownInterval = null;
+      isCountdownActive = false;
+      if (banner) banner.classList.add('hidden');
+      if (manualBtn) {
+        manualBtn.disabled = true;
+        manualBtn.textContent = 'Capturing Full Screen...';
+      }
+      if (compactShotBtn) {
+        compactShotBtn.disabled = true;
+        compactShotBtn.textContent = '📸...';
+      }
+      manualShotCooldownUntil = Date.now() + MANUAL_SHOT_COOLDOWN_MS;
+
+      try {
+        // Auto-minimize tracker to capture unobstructed full screen
+        if (window.igdmaTracker?.minimize) {
+          await window.igdmaTracker.minimize();
+          // Wait 450ms for OS minimize animation to complete
+          await new Promise((resolve) => setTimeout(resolve, 450));
+        }
+
+        await takeAndUploadScreenshot(true);
+        scheduleNextScreenshot(false);
+      } catch (err) {
+        showToast(`Capture failed: ${err.message}`);
+      } finally {
+        // Restore and focus tracker window
+        if (window.igdmaTracker?.restore) {
+          await window.igdmaTracker.restore();
+        }
+        if (manualBtn) {
+          manualBtn.disabled = false;
+          manualBtn.textContent = '📸 Check Screen SS (5s Delay)';
+        }
+        if (compactShotBtn) {
+          compactShotBtn.disabled = false;
+          compactShotBtn.textContent = '📸 5s';
+        }
+      }
+    }
+  }, 1000);
+}
+
 function scheduleNextScreenshot(isFirstShot = false) {
   clearTimeout(shotTimeout);
   if (!isTracking || !activeSession) return;
@@ -795,6 +1054,23 @@ async function takeAndUploadScreenshot(isManualCheckIn = false) {
       second: '2-digit',
     });
     $('last-capture-card').classList.remove('hidden');
+
+    // Trigger right-bottom Windows notification toast
+    const clientName = clientsById[activeSession.clientId]?.name || 'Client';
+    const projectName = project?.name || 'Project';
+    const timeStr = new Date(capture.capturedAtIso).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    displayScreenshotNotification({
+      previewDataUrl,
+      projectName,
+      clientName,
+      activeApp: capture.activeWindowTitle ? `${capture.activeApp} — ${capture.activeWindowTitle}` : capture.activeApp || 'Desktop',
+      activityPercent,
+      timeStr,
+    });
 
     activeSession.screenshotCount += 1;
     activeSession.activitySum += activityPercent;
@@ -912,6 +1188,7 @@ function updateTrackerButtons() {
   const manualShotBtn = $('manual-shot-btn');
   const statusEl = $('session-status-label');
   const projSelect = $('project-select');
+  const clientSelect = $('client-select');
 
   if (isTracking) {
     toggleBtn.textContent = 'Pause';
@@ -920,6 +1197,7 @@ function updateTrackerButtons() {
     statusEl.textContent = 'Tracking active';
     statusEl.classList.add('active');
     projSelect.disabled = true;
+    if (clientSelect) clientSelect.disabled = true;
   } else if (activeSession) {
     toggleBtn.textContent = 'Resume';
     stopBtn.classList.remove('hidden');
@@ -927,6 +1205,7 @@ function updateTrackerButtons() {
     statusEl.textContent = 'Session paused';
     statusEl.classList.remove('active');
     projSelect.disabled = true;
+    if (clientSelect) clientSelect.disabled = true;
   } else {
     toggleBtn.textContent = 'Start Tracking';
     stopBtn.classList.add('hidden');
@@ -934,7 +1213,9 @@ function updateTrackerButtons() {
     statusEl.textContent = 'Ready to track';
     statusEl.classList.remove('active');
     projSelect.disabled = false;
+    if (clientSelect) clientSelect.disabled = false;
   }
+  syncCompactBar();
 }
 
 async function startOrResumeTracking() {
@@ -1009,6 +1290,7 @@ async function startOrResumeTracking() {
   clearInterval(timerInterval);
   timerInterval = setInterval(async () => {
     $('timer-display').textContent = formatClock(getElapsedSeconds());
+    syncCompactBar();
     if (isTracking) {
       try {
         const livePct = await window.igdmaTracker.peekActivity();
@@ -1058,6 +1340,7 @@ async function stopTrackingSession(saveToFirestore = true) {
   clearTimeout(shotTimeout);
   clearInterval(timerInterval);
   clearInterval(syncInterval);
+  cancelScreenshotCountdown();
   if (activeSession && isTracking && activeSession.segmentStartMs) {
     activeSession.accumulatedSec += Math.floor((Date.now() - activeSession.segmentStartMs) / 1000);
   }
@@ -1072,6 +1355,7 @@ async function stopTrackingSession(saveToFirestore = true) {
   $('timer-display').textContent = '00:00:00';
   $('idle-modal').classList.add('hidden');
   updateTrackerButtons();
+  syncCompactBar();
   if (saveToFirestore) {
     await loadWeeklyHours();
     updateProjectMetaUI();
@@ -1178,9 +1462,26 @@ function wireEvents() {
 
   $('role-request-form').addEventListener('submit', handleRoleRequestSubmit);
 
-  $('project-select').addEventListener('change', async () => {
+  $('client-select')?.addEventListener('change', async () => {
+    selectedClientId = $('client-select').value;
+    populateProjectSelect();
     await loadTasksForSelectedProject();
     updateProjectMetaUI();
+    syncCompactBar();
+  });
+
+  $('project-select').addEventListener('change', async () => {
+    const project = getSelectedProject();
+    if (project?.clientId && $('client-select')) {
+      const optionExists = Array.from($('client-select').options).some((o) => o.value === project.clientId);
+      if (optionExists && $('client-select').value !== project.clientId) {
+        $('client-select').value = project.clientId;
+        selectedClientId = project.clientId;
+      }
+    }
+    await loadTasksForSelectedProject();
+    updateProjectMetaUI();
+    syncCompactBar();
   });
 
   $('task-select').addEventListener('change', async () => {
@@ -1190,6 +1491,7 @@ function wireEvents() {
       await persistSession(isTracking ? 'Active' : 'Paused').catch(() => {});
       showToast('Session linked task updated.');
     }
+    syncCompactBar();
   });
 
   $('task-status-select').addEventListener('change', async () => {
@@ -1315,25 +1617,29 @@ function wireEvents() {
     }
   });
 
-  $('manual-shot-btn').addEventListener('click', async () => {
-    if (!isTracking || !activeSession) return;
-    const now = Date.now();
-    if (now < manualShotCooldownUntil) {
-      const waitSec = Math.ceil((manualShotCooldownUntil - now) / 1000);
-      showToast(`Please wait ${waitSec}s before taking another check-in screenshot.`);
-      return;
+  $('manual-shot-btn')?.addEventListener('click', startScreenshotCountdown);
+  $('compact-shot-btn')?.addEventListener('click', startScreenshotCountdown);
+  $('cancel-ss-btn')?.addEventListener('click', () => {
+    cancelScreenshotCountdown();
+    showToast('Screenshot capture cancelled.');
+  });
+
+  $('compact-toggle-btn')?.addEventListener('click', () => {
+    setDualSizeMode(!isCompactMode);
+  });
+  $('compact-expand-btn')?.addEventListener('click', () => {
+    setDualSizeMode(false);
+  });
+  $('compact-start-btn')?.addEventListener('click', async () => {
+    if (isTracking) {
+      await pauseTracking();
+    } else {
+      await startOrResumeTracking();
     }
-    const btn = $('manual-shot-btn');
-    btn.disabled = true;
-    btn.textContent = 'Capturing Check-In...';
-    manualShotCooldownUntil = Date.now() + MANUAL_SHOT_COOLDOWN_MS;
-    try {
-      await takeAndUploadScreenshot(true);
-      scheduleNextScreenshot(false);
-    } finally {
-      btn.textContent = 'Capture Check-In Screenshot Now';
-      btn.disabled = false;
-    }
+  });
+
+  $('st-close-btn')?.addEventListener('click', () => {
+    $('screenshot-toast')?.classList.add('hidden');
   });
 
   $('toggle-track-btn').addEventListener('click', async () => {

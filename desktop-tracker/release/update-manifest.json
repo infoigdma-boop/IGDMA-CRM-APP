@@ -1,0 +1,16 @@
+{
+  "app": "iTracker",
+  "version": "1.0.6",
+  "releaseDate": "2026-12-30T16:16:36.709Z",
+  "notes": "iTracker v1.0.6 update",
+  "bundleFileName": "itracker-bundle-1.0.6.json",
+  "bundleSha256": "c48168f71a3543bb19f5f546812e4ff81e0f0c8ec827cc895012b803c72452cc",
+  "bundleSizeBytes": 862693,
+  "bundleUrl": "",
+  "appZipFileName": "iTracker-app-1.0.6.zip",
+  "appZipSha256": "",
+  "appZipSizeBytes": 0,
+  "appZipUrl": "",
+  "exeUrl": "",
+  "minShellVersion": "1.0.3"
+}

@@ -811,3 +811,260 @@ body {
   border-color: var(--accent);
 }
 
+.field-label-bold {
+  font-weight: 600;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+/* 5s Countdown Banner */
+.countdown-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.countdown-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  animation: pulseBadge 1s infinite alternate;
+}
+
+@keyframes pulseBadge {
+  from { transform: scale(0.96); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.4); }
+  to { transform: scale(1.05); box-shadow: 0 0 0 8px rgba(37, 99, 235, 0); }
+}
+
+.countdown-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Compact Mini-Bar Mode (Both Size Mode) */
+body.compact-mode .shell {
+  min-height: auto;
+  padding: 8px 12px;
+  gap: 6px;
+}
+
+body.compact-mode .topbar {
+  padding-bottom: 6px;
+}
+
+body.compact-mode .user-bar,
+body.compact-mode .drive-bar,
+body.compact-mode .timer-panel,
+body.compact-mode .panel.stack-sm,
+body.compact-mode .capture-card,
+body.compact-mode #recent-captures-panel,
+body.compact-mode .footer-bar,
+body.compact-mode .privacy-note {
+  display: none !important;
+}
+
+body.compact-mode #compact-bar {
+  display: flex !important;
+}
+
+.compact-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.compact-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--muted-2);
+}
+
+.status-dot.active {
+  background: var(--success);
+  box-shadow: 0 0 8px var(--success);
+  animation: pulseDot 1.5s infinite;
+}
+
+@keyframes pulseDot {
+  0% { opacity: 0.6; }
+  50% { opacity: 1; }
+  100% { opacity: 0.6; }
+}
+
+.compact-clock {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.compact-mid {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.compact-proj-line {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-task-line {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Floating Right-Bottom Screenshot Notification Preview Toast */
+.screenshot-toast {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  width: 340px;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.4), 0 10px 10px rgba(0, 0, 0, 0.3);
+  z-index: 99999;
+  animation: toastSlideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes toastSlideUp {
+  from { transform: translateY(40px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.st-thumb-wrap {
+  position: relative;
+  width: 90px;
+  height: 54px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #1e293b;
+  border: 1px solid #475569;
+  flex-shrink: 0;
+}
+
+.st-thumb-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.st-activity-badge {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  background: rgba(15, 23, 42, 0.9);
+  color: #38bdf8;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.st-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.st-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.st-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #38bdf8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.st-time {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.st-proj {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f1f5f9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-sub {
+  font-size: 10px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-status {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #34d399;
+}
+
+.st-close {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.st-close:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+

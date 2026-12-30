@@ -23,6 +23,10 @@ contextBridge.exposeInMainWorld('igdmaTracker', {
   updaterRollbackManual: () => ipcRenderer.invoke('updater:rollbackManual'),
   updaterDismissVersion: (version) => ipcRenderer.invoke('updater:dismissVersion', version),
   updaterClearNotice: () => ipcRenderer.invoke('updater:clearNotice'),
+  minimize: () => ipcRenderer.invoke('tracker:minimize'),
+  restore: () => ipcRenderer.invoke('tracker:restore'),
+  setCompactMode: (isCompact) => ipcRenderer.invoke('tracker:setCompactMode', Boolean(isCompact)),
+  showScreenshotNotification: (data) => ipcRenderer.invoke('tracker:showScreenshotNotification', data || {}),
   onTrayToggle: (callback) => {
     const handler = () => callback();
     ipcRenderer.on('tracker:trayToggle', handler);

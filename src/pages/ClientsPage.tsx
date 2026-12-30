@@ -624,18 +624,22 @@ export const ClientsPage: React.FC<ClientsPageProps> = ({
       render: (r) => {
         const stats = clientStats.get(r.id);
         return (
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <p className="font-medium text-slate-900 dark:text-slate-100">{r.name}</p>
+              <p className="font-semibold text-slate-900 dark:text-slate-100">{r.name}</p>
               {stats && stats.pendingApprovalCount > 0 && (
-                <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
-                  · {stats.pendingApprovalCount} approval pending
+                <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">
+                  {stats.pendingApprovalCount} approval pending
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 truncate">
-              {r.primaryEmail} · {r.country}
-            </p>
+            <div className="flex items-center gap-2 flex-wrap text-xs">
+              <span className="inline-flex items-center gap-1 font-mono text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 px-2 py-0.5 rounded-md border border-blue-200 dark:border-blue-800">
+                ✉️ {r.primaryEmail || 'No email specified'}
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="text-slate-500 dark:text-slate-400">{r.country}</span>
+            </div>
           </div>
         );
       },

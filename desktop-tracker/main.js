@@ -439,6 +439,169 @@ ipcMain.handle('tracker:captureScreenshot', async () => {
   return capturePrimaryScreen();
 });
 
+ipcMain.handle('tracker:minimize', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.minimize();
+  }
+  return true;
+});
+
+ipcMain.handle('tracker:restore', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+  return true;
+});
+
+ipcMain.handle('tracker:setCompactMode', (_event, isCompact) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  if (isCompact) {
+    mainWindow.setMinimumSize(340, 135);
+    mainWindow.setSize(380, 145);
+    mainWindow.setAlwaysOnTop(true, 'floating');
+  } else {
+    mainWindow.setMinimumSize(380, 600);
+    mainWindow.setSize(460, 780);
+    mainWindow.setAlwaysOnTop(false);
+  }
+  return true;
+});
+
+let notificationWindow = null;
+let notifCloseTimeout = null;
+
+function showScreenshotToast(data) {
+  try {
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const { workArea } = primaryDisplay;
+    const notifWidth = 360;
+    const notifHeight = 140;
+    const margin = 16;
+    const x = Math.round(workArea.x + workArea.width - notifWidth - margin);
+    const y = Math.round(workArea.y + workArea.height - notifHeight - margin);
+
+    if (!notificationWindow || notificationWindow.isDestroyed()) {
+      notificationWindow = new BrowserWindow({
+        width: notifWidth,
+        height: notifHeight,
+        x,
+        y,
+        frame: false,
+        transparent: true,
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        resizable: false,
+        movable: false,
+        show: false,
+        focusable: false,
+        backgroundColor: '#00000000',
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true,
+        },
+      });
+    } else {
+      notificationWindow.setBounds({ x, y, width: notifWidth, height: notifHeight });
+    }
+
+    const safeTime = String(data?.timeStr || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })).replace(/</g, '&lt;');
+    const safeProject = String(data?.projectName || 'Project').replace(/</g, '&lt;');
+    const safeClient = String(data?.clientName || '').replace(/</g, '&lt;');
+    const safeApp = String(data?.activeApp || 'Desktop').replace(/</g, '&lt;');
+    const safeActivity = Math.max(0, Math.min(100, Number(data?.activityPercent) || 0));
+    const safeImg = data?.previewDataUrl || '';
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; user-select: none; }
+  body { padding: 4px; background: transparent; overflow: hidden; }
+  .card {
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6), 0 8px 10px -6px rgba(0, 0, 0, 0.4);
+    padding: 10px 12px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    color: #f8fafc;
+    cursor: pointer;
+  }
+  .thumb {
+    position: relative;
+    width: 96px;
+    height: 58px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #1e293b;
+    border: 1px solid #475569;
+    flex-shrink: 0;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .badge {
+    position: absolute;
+    bottom: 2px;
+    right: 2px;
+    background: rgba(15, 23, 42, 0.88);
+    color: #38bdf8;
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 4px;
+    border-radius: 4px;
+    font-family: monospace;
+  }
+  .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .head { display: flex; align-items: center; justify-content: space-between; }
+  .title { font-size: 11px; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .time { font-size: 10px; color: #94a3b8; font-family: monospace; }
+  .proj { font-size: 12px; font-weight: 600; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { font-size: 10px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status { font-size: 10px; font-weight: 600; color: #34d399; margin-top: 2px; }
+</style>
+</head>
+<body>
+  <div class="card" onclick="window.close()">
+    <div class="thumb">
+      <img src="${safeImg}" alt="Screenshot" />
+      <span class="badge">${safeActivity}%</span>
+    </div>
+    <div class="info">
+      <div class="head">
+        <span class="title">📸 Screenshot Taken</span>
+        <span class="time">${safeTime}</span>
+      </div>
+      <div class="proj">${safeProject}</div>
+      <div class="sub">${safeClient ? safeClient + ' · ' : ''}${safeApp}</div>
+      <div class="status">✓ Saved to Work Diary Cloud</div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    notificationWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    notificationWindow.showInactive();
+
+    if (notifCloseTimeout) clearTimeout(notifCloseTimeout);
+    notifCloseTimeout = setTimeout(() => {
+      if (notificationWindow && !notificationWindow.isDestroyed()) {
+        notificationWindow.hide();
+      }
+    }, 6500);
+  } catch (err) {
+    console.warn('Screenshot toast error:', err);
+  }
+}
+
+ipcMain.handle('tracker:showScreenshotNotification', (_event, data) => {
+  showScreenshotToast(data);
+  return true;
+});
+
 ipcMain.handle('tracker:openExternal', (_event, url) => {
   if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
     shell.openExternal(url);

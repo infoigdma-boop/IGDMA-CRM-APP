@@ -491,10 +491,11 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                   </span>
                 )}
               </div>
-              <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400 mt-1">
-                <span>{client.primaryEmail}</span>
-                <span aria-hidden="true">·</span>
-                <span>{client.country}</span>
+              <div className="flex items-center flex-wrap gap-x-3 gap-y-1.5 text-xs mt-1.5">
+                <span className="inline-flex items-center gap-1 font-mono text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 px-2.5 py-0.5 rounded-md border border-blue-200 dark:border-blue-800 font-medium">
+                  ✉️ {client.primaryEmail || 'No email specified'}
+                </span>
+                <span className="text-slate-500 dark:text-slate-400">{client.country}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">{client.currency}</span>
                 <span aria-hidden="true">·</span>
