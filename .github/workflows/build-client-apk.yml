@@ -13,14 +13,14 @@ on:
   workflow_dispatch:
     inputs:
       apk_version:
-        description: 'iClient Android APK version name (e.g. 1.2.2)'
+        description: 'iClient Android APK version name (e.g. 1.3.0)'
         required: true
-        default: '1.2.2'
+        default: '1.3.0'
         type: string
       version_code:
         description: 'Android integer versionCode (increment for updates)'
         required: true
-        default: '8'
+        default: '10'
         type: string
 
 permissions:
@@ -70,6 +70,21 @@ jobs:
             yes | sdkmanager --licenses > /dev/null 2>&1 || true
           fi
 
+      - name: Resolve APK version and build code
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.apk_version }}" ]; then
+            VER="${{ inputs.apk_version }}"
+            CODE="${{ inputs.version_code || '10' }}"
+          else
+            RUN_NUM="${{ github.run_number }}"
+            VER="1.3.${RUN_NUM}"
+            CODE="$((10 + RUN_NUM))"
+          fi
+          echo "Resolved APK version: $VER (versionCode: $CODE)"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
       - name: Prepare Android signing keystore
         id: keystore
         run: |
@@ -82,7 +97,7 @@ jobs:
             echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$KS_PATH"
             echo "using_persistent=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set. Generating a temporary keystore with a new SHA-1 — Google Sign-In will break on future builds until you store a permanent keystore in GitHub Secrets."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set. Generating a temporary keystore with a new SHA-1 — in-place APK upgrades and Google Sign-In require a permanent keystore in GitHub Secrets."
             echo "using_persistent=false" >> "$GITHUB_OUTPUT"
             keytool -genkeypair -v \
               -keystore "$KS_PATH" \
@@ -106,8 +121,8 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'igdmaClient' }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'igdmaClient2026' }}
         run: |
-          VER="${{ inputs.apk_version || '1.2.2' }}"
-          CODE="${{ inputs.version_code || '8' }}"
+          VER="${{ steps.ver.outputs.version }}"
+          CODE="${{ steps.ver.outputs.code }}"
           gradle assembleRelease -PappVersionName="$VER" -PappVersionCode="$CODE" --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "iClient-v${VER}.apk"
           ls -lh "iClient-v${VER}.apk"
@@ -115,20 +130,20 @@ jobs:
       - name: Upload iClient APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: iClient-Android-v${{ inputs.apk_version || '1.2.2' }}
+          name: iClient-Android-v${{ steps.ver.outputs.version }}
           path: android-client/iClient-v*.apk
           retention-days: 30
 
       - name: Attach iClient APK to dedicated Release (client-apk-v*)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: client-apk-v${{ inputs.apk_version || '1.2.2' }}
-          name: iClient Android v${{ inputs.apk_version || '1.2.2' }}
+          tag_name: client-apk-v${{ steps.ver.outputs.version }}
+          name: iClient Android v${{ steps.ver.outputs.version }}
           body: |
-            iClient Android Portal APK v${{ inputs.apk_version || '1.2.2' }} (In-APK DownloadManager updater + More section GitHub & Firebase update checker, auto update popup, Guest public Feed browsing, Password-first login + Email Link + Google Sign-In, Client Sign Up, Facebook-style Community Feed Home with custom group tabs & full-bar search, real-name reactions & comments, and native notification bar alerts).
+            iClient Android Portal APK v${{ steps.ver.outputs.version }} (Build ${{ steps.ver.outputs.code }} — Native PackageInstaller self-updater with live download progress, auto-reopen & WebView cache clear on update, Top Dynamic Island update bar, Login/More update controls, and resilient device profile photo uploader).
 
             **Push this update to installed phones (zero GitHub API rate limits):**
-            In the Web CRM, open **Admin Control → APK Updates**, enter version `${{ inputs.apk_version || '1.2.2' }}` / build `${{ inputs.version_code || '8' }}`, paste this release's `.apk` HTTPS link, and click **Publish APK Update**.
+            In the Web CRM, open **Admin Control → APK Updates**, enter version `${{ steps.ver.outputs.version }}` / build `${{ steps.ver.outputs.code }}`, paste this release's `.apk` HTTPS link, and click **Publish APK Update**.
 
             **Android Signing Certificate (for Firebase Console → Project Settings → Add Android app `com.igdma.client`)**
             - SHA-1: `${{ steps.keystore.outputs.sha1 }}`

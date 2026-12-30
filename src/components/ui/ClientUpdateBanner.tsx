@@ -18,6 +18,7 @@ import {
   APK_UPDATE_MODAL_EVENT,
   CURRENT_APK_VERSION,
   CURRENT_APK_VERSION_CODE,
+  clearGitHubApkCache,
   evaluateFirebaseReleaseData,
   fetchFirebaseApkRelease,
   fetchGitHubApkRelease,
@@ -36,9 +37,11 @@ import {
   downloadAndInstallClientApk,
   isAndroidNativeShell,
   notifyAndroidUpdate,
+  openDownloadedClientApk,
   openSafeExternalUrl,
   type NativeApkInstallStatus,
 } from '../../utils/androidBridge';
+import { useToast } from './Toast';
 import type { ClientAppReleaseConfig } from '../../types/crm';
 
 interface UpdateBannerProps {
@@ -73,6 +76,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
   currentVersion = CURRENT_APK_VERSION,
 }) => {
   const { firebaseUser, profile, loading: authLoading } = useAuth();
+  const { showToast } = useToast();
   const isApkRuntime = IS_CLIENT_APK || isAndroidNativeShell();
   const isClientAccount = !authLoading && profile?.role === 'Client';
   const isAndroidWebGuest =
@@ -115,6 +119,8 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [installPhase, setInstallPhase] = useState<NativeApkInstallStatus | null>(null);
   const [installMessage, setInstallMessage] = useState<string | null>(null);
+  const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
+  const [apkReadyOnDisk, setApkReadyOnDisk] = useState(false);
 
   const listenerActive = true;
 
@@ -234,17 +240,48 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
     return () => window.removeEventListener(APK_UPDATE_MODAL_EVENT, onOpenModal);
   }, [runManualCheck, treatFirebaseAsAvailable]);
 
-  // Listen to native Android in-APK download/install status events
+  // Listen to native Android in-APK download progress & install status events
   useEffect(() => {
     if (!isApkRuntime) return;
+    window.__iClientApkUpdateProgress = (percent, _downloadedBytes, _totalBytes, label) => {
+      setInstallPhase('downloading');
+      setDownloadPercent(percent >= 0 ? Math.min(100, Math.max(0, percent)) : null);
+      if (label) {
+        setInstallMessage(label);
+      }
+      if (percent >= 100) {
+        setApkReadyOnDisk(true);
+      }
+    };
     window.__iClientApkUpdateStatus = (status, detail) => {
+      if (status === 'updated') {
+        clearGitHubApkCache();
+        setInstallPhase('updated');
+        setInstallMessage(detail || `Updated to iClient v${installedVersion}!`);
+        showToast(
+          'iClient Updated',
+          'success',
+          detail || `Now running v${installedVersion} with the latest changes.`,
+        );
+        return;
+      }
       setInstallPhase(status);
-      setInstallMessage(detail || null);
+      if (detail) {
+        setInstallMessage(detail);
+      }
+      if (status === 'installing' || status === 'confirming' || status === 'permission_required' || status === 'cancelled') {
+        setDownloadPercent(100);
+        setApkReadyOnDisk(true);
+      }
+      if (status === 'error') {
+        setDownloadPercent(null);
+      }
     };
     return () => {
+      window.__iClientApkUpdateProgress = undefined;
       window.__iClientApkUpdateStatus = undefined;
     };
-  }, [isApkRuntime]);
+  }, [isApkRuntime, installedVersion, showToast]);
 
   const canSurfaceIsland = Boolean(bestUpdate && !popupOpen && !bannerDismissed && (autoCheckActive || manualPreviewMode));
   if (!canSurfaceIsland && !popupOpen && !manualPreviewMode) return null;
@@ -269,6 +306,8 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
     if (!manualPreviewMode) {
       writeDismissedVersion(getReleaseDismissKey(bestUpdate));
     }
+    setApkReadyOnDisk(false);
+    setDownloadPercent(isApkRuntime ? 0 : null);
     setInstallPhase('downloading');
     setInstallMessage(
       isApkRuntime
@@ -303,9 +342,11 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
                 <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-sky-400" />
               </span>
               <span className="truncate font-semibold tracking-tight">
-                {isApkRuntime
-                  ? `Update v${bestUpdate.version} ready`
-                  : `iClient v${bestUpdate.version} APK`}
+                {installPhase === 'downloading' && downloadPercent !== null
+                  ? `Downloading ${downloadPercent}%`
+                  : isApkRuntime
+                    ? `Update v${bestUpdate.version} ready`
+                    : `iClient v${bestUpdate.version} APK`}
               </span>
             </button>
 
@@ -452,22 +493,40 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
               </div>
             </div>
 
-            {/* Live in-APK download/install feedback */}
+            {/* Live in-APK download progress & install feedback */}
             {installMessage && (
               <div
                 role="status"
-                className={`p-3 rounded-xl border text-xs flex items-start gap-2 leading-relaxed ${
+                className={`p-3 rounded-xl border text-xs space-y-2 leading-relaxed ${
                   installPhase === 'error'
                     ? 'border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200'
-                    : installPhase === 'permission_required'
+                    : installPhase === 'permission_required' || installPhase === 'cancelled'
                       ? 'border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200'
-                      : 'border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200'
+                      : installPhase === 'updated'
+                        ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                        : 'border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200'
                 }`}
               >
-                {installPhase === 'permission_required' && (
-                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2">
+                  {installPhase === 'permission_required' && (
+                    <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span className="tabular-nums">{installMessage}</span>
+                </div>
+                {installPhase === 'downloading' && (
+                  <div className="w-full h-1.5 rounded-full bg-blue-200/70 dark:bg-blue-900/60 overflow-hidden">
+                    <div
+                      className={`h-full bg-blue-600 dark:bg-blue-400 transition-all duration-200 ${
+                        downloadPercent === null ? 'w-1/2 animate-pulse' : ''
+                      }`}
+                      style={
+                        downloadPercent !== null
+                          ? { width: `${Math.min(100, Math.max(4, downloadPercent))}%` }
+                          : undefined
+                      }
+                    />
+                  </div>
                 )}
-                <span>{installMessage}</span>
               </div>
             )}
 
@@ -482,14 +541,28 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
                     className="w-full min-h-[48px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
                   >
                     <Download className="w-4 h-4" />
-                    <span>
+                    <span className="tabular-nums">
                       {installPhase === 'downloading'
-                        ? 'Downloading Update...'
-                        : isApkRuntime
-                          ? `Download & Update to v${bestUpdate.version}`
-                          : `Download iClient APK (v${bestUpdate.version})`}
+                        ? downloadPercent !== null
+                          ? `Downloading ${downloadPercent}%...`
+                          : 'Downloading Update...'
+                        : installPhase === 'installing' || installPhase === 'confirming'
+                          ? 'Applying Update...'
+                          : isApkRuntime
+                            ? `Download & Update to v${bestUpdate.version}`
+                            : `Download iClient APK (v${bestUpdate.version})`}
                     </span>
                   </button>
+
+                  {isApkRuntime && apkReadyOnDisk && (
+                    <button
+                      type="button"
+                      onClick={() => openDownloadedClientApk()}
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-950/50"
+                    >
+                      Open Downloaded APK Manually
+                    </button>
+                  )}
 
                   <div className="grid grid-cols-2 gap-2">
                     <button

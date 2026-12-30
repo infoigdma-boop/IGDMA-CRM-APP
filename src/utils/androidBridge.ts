@@ -6,6 +6,7 @@ interface NativeIClientBridge {
   saveBase64File?: (filename: string, mimeType: string, base64Payload: string) => void;
   openExternalUrl?: (url: string) => void;
   downloadAndInstallApk?: (url: string, version: string) => void;
+  openDownloadedApk?: () => void;
   signInWithGoogle?: (serverClientId: string) => void;
   getAppVersion?: () => string;
   isOnline?: () => boolean;
@@ -30,7 +31,11 @@ export interface NativeAppVersionInfo {
 
 export type NativeApkInstallStatus =
   | 'downloading'
+  | 'progress'
   | 'installing'
+  | 'confirming'
+  | 'updated'
+  | 'cancelled'
   | 'permission_required'
   | 'browser_fallback'
   | 'error';
@@ -44,6 +49,12 @@ declare global {
     __iClientNavigateCallback?: (tab: string) => 'consumed' | void;
     __iClientNotificationPermCallback?: (granted: boolean) => void;
     __iClientApkUpdateStatus?: (status: NativeApkInstallStatus, detail?: string) => void;
+    __iClientApkUpdateProgress?: (
+      percent: number,
+      downloadedBytes: number,
+      totalBytes: number,
+      label?: string,
+    ) => void;
   }
 }
 
@@ -299,4 +310,17 @@ export function downloadAndInstallClientApk(url: string, version: string): 'nati
   }
   openSafeExternalUrl(url);
   return 'browser';
+}
+
+export function openDownloadedClientApk(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.iClientAndroid?.openDownloadedApk) {
+      window.iClientAndroid.openDownloadedApk();
+      return true;
+    }
+  } catch {
+    // Ignore outside Android shell
+  }
+  return false;
 }

@@ -3,8 +3,8 @@ import { db } from '../config/firebase';
 import { getNativeAppVersion } from '../utils/androidBridge';
 import type { ClientAppReleaseConfig } from '../types/crm';
 
-export const CURRENT_APK_VERSION = '1.2.2';
-export const CURRENT_APK_VERSION_CODE = 8;
+export const CURRENT_APK_VERSION = '1.3.0';
+export const CURRENT_APK_VERSION_CODE = 10;
 
 export const APK_UPDATE_MODAL_EVENT = 'iclient:open-apk-update';
 export const APK_UPDATE_STATE_EVENT = 'iclient:apk-update-state';
@@ -273,6 +273,14 @@ function readGitHubCache(repo: string): GitHubCheckResult | null {
 function writeGitHubCache(result: GitHubCheckResult): void {
   try {
     localStorage.setItem(GITHUB_CACHE_KEY, JSON.stringify(result));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearGitHubApkCache(): void {
+  try {
+    localStorage.removeItem(GITHUB_CACHE_KEY);
   } catch {
     // Ignore storage errors
   }

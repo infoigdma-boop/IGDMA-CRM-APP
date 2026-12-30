@@ -13,6 +13,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -83,12 +84,20 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -102,6 +111,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String PREF_LAST_NOTIFIED_VERSION = "last_notified_update_version";
     private static final String PREF_NOTIFIED_ALERT_IDS = "notified_alert_ids_csv";
     private static final String PREF_ASKED_NOTIF_PERM = "asked_post_notifications";
+    private static final String PREF_LAST_LAUNCHED_VERSION_CODE = "last_launched_version_code";
     private static final String EXTRA_NAV_TAB = "extra_nav_tab";
     private static final int MAX_REMEMBERED_ALERT_IDS = 60;
     private static final int MAX_PENDING_ALERTS = 3;
@@ -129,13 +139,18 @@ public class MainActivity extends AppCompatActivity {
     private byte[] pendingExportBytes;
     private String pendingEmailSignInLink;
     private String pendingNavTab;
+    private String pendingJustUpdatedVersion;
     private String pendingUpdateVersion;
     private String pendingUpdateUrl;
     private long activeApkDownloadId = -1L;
     private String activeApkDownloadUrl;
     private File activeApkTargetFile;
     private File pendingInstallApkFile;
+    private File lastDownloadedApkFile;
     private BroadcastReceiver apkDownloadReceiver;
+    private BroadcastReceiver uiInstallFeedbackReceiver;
+    private ExecutorService apkDownloadExecutor;
+    private volatile boolean apkDownloadInProgress = false;
     private final List<PendingAlert> pendingAppAlerts = new ArrayList<>();
     private boolean pageReady = false;
     private long lastBackPressAt = 0L;
@@ -147,15 +162,12 @@ public class MainActivity extends AppCompatActivity {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
                     File ready = pendingInstallApkFile;
                     pendingInstallApkFile = null;
-                    launchApkInstaller(ready);
+                    installWithPackageInstallerSession(ready);
                 } else {
                     dispatchApkUpdateStatus(
                         "permission_required",
                         "Enable \"Install unknown apps\" for iClient to install updates inside the app."
                     );
-                    if (activeApkDownloadUrl != null) {
-                        openExternalUri(Uri.parse(activeApkDownloadUrl));
-                    }
                 }
             }
         });
@@ -208,6 +220,8 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
 
         ensureNotificationChannels();
+        ensureUiInstallFeedbackReceiver();
+        checkAndHandlePostUpdateLaunch();
         requestNotificationPermissionOnce();
         captureIncomingIntent(getIntent(), false);
         applySystemBarsTheme(false);
@@ -220,6 +234,9 @@ public class MainActivity extends AppCompatActivity {
         root.setBackgroundColor(Color.parseColor("#F8FAFC"));
 
         webView = new WebView(this);
+        if (pendingJustUpdatedVersion != null) {
+            webView.clearCache(true);
+        }
         webView.setLayoutParams(new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
@@ -291,6 +308,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 dispatchPendingEmailLink();
                 dispatchPendingNavTab();
+                dispatchPendingJustUpdated();
             }
 
             @Override
@@ -628,6 +646,19 @@ public class MainActivity extends AppCompatActivity {
         public void downloadAndInstallApk(String url, String version) {
             if (url == null || url.trim().isEmpty()) return;
             runOnUiThread(() -> startInAppApkDownload(url.trim(), version != null ? version.trim() : ""));
+        }
+
+        @JavascriptInterface
+        public void openDownloadedApk() {
+            runOnUiThread(() -> {
+                if (lastDownloadedApkFile != null && lastDownloadedApkFile.exists()) {
+                    launchApkInstaller(lastDownloadedApkFile);
+                } else if (activeApkDownloadUrl != null && !activeApkDownloadUrl.isEmpty()) {
+                    openExternalUri(Uri.parse(activeApkDownloadUrl));
+                } else {
+                    dispatchApkUpdateStatus("error", "No downloaded APK found yet. Tap Download & Update first.");
+                }
+            });
         }
 
         @JavascriptInterface
@@ -1029,17 +1060,98 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void checkAndHandlePostUpdateLaunch() {
+        try {
+            NotificationManagerCompat.from(this).cancel(AppUpdatedReceiver.UPDATED_NOTIFICATION_ID);
+        } catch (Exception ignored) {
+            // Ignore
+        }
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            String versionName = info.versionName != null ? info.versionName.trim() : "1.0.0";
+            long currentCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? info.getLongVersionCode()
+                : info.versionCode;
+
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            long lastCode = prefs.getLong(PREF_LAST_LAUNCHED_VERSION_CODE, 0L);
+            String receiverMarkedVersion = prefs.getString(AppUpdatedReceiver.PREF_JUST_UPDATED_VERSION, "");
+
+            boolean versionAdvanced = lastCode > 0L && currentCode > lastCode;
+            boolean markedByReceiver = receiverMarkedVersion != null && !receiverMarkedVersion.isEmpty();
+
+            if (versionAdvanced || markedByReceiver) {
+                pendingJustUpdatedVersion = markedByReceiver ? receiverMarkedVersion : versionName;
+                cleanupDownloadedApks();
+            }
+
+            prefs.edit()
+                .putLong(PREF_LAST_LAUNCHED_VERSION_CODE, currentCode)
+                .remove(AppUpdatedReceiver.PREF_JUST_UPDATED_VERSION)
+                .remove(AppUpdatedReceiver.PREF_JUST_UPDATED_CODE)
+                .apply();
+        } catch (Exception ignored) {
+            // Keep running
+        }
+    }
+
+    private void dispatchPendingJustUpdated() {
+        if (webView == null || pendingJustUpdatedVersion == null) return;
+        String ver = pendingJustUpdatedVersion;
+        pendingJustUpdatedVersion = null;
+        dispatchApkUpdateStatus("updated", "Updated to iClient v" + ver + " with the latest changes!");
+    }
+
+    private void cleanupDownloadedApks() {
+        try {
+            File downloadDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (downloadDir == null || !downloadDir.exists()) return;
+            File[] existingFiles = downloadDir.listFiles();
+            if (existingFiles != null) {
+                for (File f : existingFiles) {
+                    if (f != null && f.getName().startsWith("iClient-update-") && f.getName().endsWith(".apk")) {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Ignore cleanup failure
+        }
+    }
+
+    private void ensureUiInstallFeedbackReceiver() {
+        if (uiInstallFeedbackReceiver != null) return;
+        uiInstallFeedbackReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || !ApkInstallResultReceiver.ACTION_UI_INSTALL_FEEDBACK.equals(intent.getAction())) {
+                    return;
+                }
+                String status = intent.getStringExtra(ApkInstallResultReceiver.EXTRA_UI_STATUS);
+                String message = intent.getStringExtra(ApkInstallResultReceiver.EXTRA_UI_MESSAGE);
+                if (status != null) {
+                    dispatchApkUpdateStatus(status, message);
+                }
+            }
+        };
+        ContextCompat.registerReceiver(
+            this,
+            uiInstallFeedbackReceiver,
+            new IntentFilter(ApkInstallResultReceiver.ACTION_UI_INSTALL_FEEDBACK),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        );
+    }
+
     private void startInAppApkDownload(String url, String version) {
+        if (apkDownloadInProgress) {
+            dispatchApkUpdateStatus("downloading", "Update download is already running...");
+            return;
+        }
         try {
             Uri parsed = Uri.parse(url);
             if (parsed == null || !"https".equalsIgnoreCase(parsed.getScheme())) {
-                dispatchApkUpdateStatus("error", "Invalid APK download link.");
-                return;
-            }
-            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            if (dm == null) {
-                dispatchApkUpdateStatus("browser_fallback", "Opening download in browser...");
-                openExternalUri(parsed);
+                dispatchApkUpdateStatus("error", "Invalid APK download link (HTTPS required).");
                 return;
             }
 
@@ -1054,42 +1166,233 @@ public class MainActivity extends AppCompatActivity {
                 downloadDir.mkdirs();
             }
 
-            File[] existingFiles = downloadDir.listFiles();
-            if (existingFiles != null) {
-                for (File f : existingFiles) {
-                    if (f != null && f.getName().startsWith("iClient-update-") && f.getName().endsWith(".apk")) {
-                        //noinspection ResultOfMethodCallIgnored
-                        f.delete();
-                    }
-                }
-            }
+            cleanupDownloadedApks();
 
             String safeVer = version.replaceAll("[^0-9A-Za-z._-]", "");
             if (safeVer.isEmpty()) safeVer = "latest";
-            String fileName = "iClient-update-" + safeVer + ".apk";
-            File targetFile = new File(downloadDir, fileName);
-
-            ensureApkDownloadReceiver();
-
-            DownloadManager.Request req = new DownloadManager.Request(parsed);
-            req.setTitle("iClient Update v" + safeVer);
-            req.setDescription("Downloading latest iClient APK...");
-            req.setMimeType("application/vnd.android.package-archive");
-            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            req.setAllowedOverMetered(true);
-            req.setAllowedOverRoaming(true);
-            req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, fileName);
+            final String displayVer = safeVer;
+            final File targetFile = new File(downloadDir, "iClient-update-" + safeVer + ".apk");
 
             activeApkDownloadUrl = url;
             activeApkTargetFile = targetFile;
-            activeApkDownloadId = dm.enqueue(req);
+            apkDownloadInProgress = true;
 
-            Toast.makeText(this, "Downloading iClient v" + safeVer + "...", Toast.LENGTH_SHORT).show();
-            dispatchApkUpdateStatus("downloading", "Downloading iClient v" + safeVer + " in background...");
+            if (apkDownloadExecutor == null || apkDownloadExecutor.isShutdown()) {
+                apkDownloadExecutor = Executors.newSingleThreadExecutor();
+            }
+
+            dispatchApkUpdateProgress(0, 0L, 0L, "Connecting to iClient v" + displayVer + " download...");
+            dispatchApkUpdateStatus("downloading", "Downloading iClient v" + displayVer + "...");
+
+            apkDownloadExecutor.execute(() -> downloadApkDirectAndInstall(url, displayVer, targetFile));
         } catch (Exception e) {
-            dispatchApkUpdateStatus("browser_fallback", "Opening download in browser...");
-            openExternalUri(Uri.parse(url));
+            apkDownloadInProgress = false;
+            dispatchApkUpdateStatus("error", "Could not start download: " + e.getMessage());
         }
+    }
+
+    private void downloadApkDirectAndInstall(String initialUrl, String displayVer, File targetFile) {
+        HttpURLConnection conn = null;
+        try {
+            String currentUrl = initialUrl;
+            int status = 0;
+            for (int hop = 0; hop < 6; hop++) {
+                URL u = new URL(currentUrl);
+                if (!"https".equalsIgnoreCase(u.getProtocol())) {
+                    throw new IllegalStateException("Blocked non-HTTPS download redirect.");
+                }
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("User-Agent", "iClient-Android/" + displayVer);
+                conn.setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream, */*");
+                status = conn.getResponseCode();
+
+                if (status == HttpURLConnection.HTTP_MOVED_TEMP
+                    || status == HttpURLConnection.HTTP_MOVED_PERM
+                    || status == HttpURLConnection.HTTP_SEE_OTHER
+                    || status == 307
+                    || status == 308) {
+                    String nextLoc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (nextLoc == null || nextLoc.trim().isEmpty()) {
+                        throw new IllegalStateException("Empty redirect URL from download server.");
+                    }
+                    currentUrl = new URL(u, nextLoc.trim()).toString();
+                    continue;
+                }
+                break;
+            }
+
+            if (conn == null || status < 200 || status >= 300) {
+                throw new IllegalStateException("Download server returned HTTP " + status + ".");
+            }
+
+            long totalBytes = conn.getContentLengthLong();
+            byte[] buffer = new byte[16 * 1024];
+            long downloaded = 0L;
+            long lastEmitAt = 0L;
+            boolean headerChecked = false;
+
+            try (InputStream in = conn.getInputStream();
+                 FileOutputStream out = new FileOutputStream(targetFile)) {
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    if (!headerChecked && read >= 2) {
+                        headerChecked = true;
+                        if (buffer[0] != 0x50 || buffer[1] != 0x4B) {
+                            throw new IllegalStateException("Downloaded file is not a valid APK package.");
+                        }
+                    }
+                    out.write(buffer, 0, read);
+                    downloaded += read;
+
+                    long now = SystemClock.uptimeMillis();
+                    if (now - lastEmitAt >= 220L) {
+                        lastEmitAt = now;
+                        int pct = totalBytes > 0
+                            ? (int) Math.min(99L, Math.round((downloaded * 100.0) / totalBytes))
+                            : -1;
+                        dispatchApkUpdateProgress(
+                            pct,
+                            downloaded,
+                            totalBytes,
+                            formatProgressLabel(displayVer, pct, downloaded, totalBytes)
+                        );
+                    }
+                }
+                out.flush();
+            }
+
+            if (!headerChecked || downloaded < 100_000L) {
+                throw new IllegalStateException("Downloaded APK appears incomplete (" + downloaded + " bytes).");
+            }
+
+            dispatchApkUpdateProgress(
+                100,
+                downloaded,
+                downloaded,
+                formatProgressLabel(displayVer, 100, downloaded, downloaded)
+            );
+
+            lastDownloadedApkFile = targetFile;
+            apkDownloadInProgress = false;
+
+            runOnUiThread(() -> proceedWithDownloadedApk(targetFile));
+        } catch (Exception e) {
+            apkDownloadInProgress = false;
+            if (targetFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                targetFile.delete();
+            }
+            String msg = e.getMessage() != null && !e.getMessage().isEmpty()
+                ? e.getMessage()
+                : "Download interrupted.";
+            dispatchApkUpdateStatus("error", "Download failed: " + msg + " You can tap \"Open in Browser\" below.");
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    private static String formatProgressLabel(String ver, int pct, long downloaded, long total) {
+        double mbDown = downloaded / (1024.0 * 1024.0);
+        if (total > 0 && pct >= 0) {
+            double mbTotal = total / (1024.0 * 1024.0);
+            return String.format(
+                Locale.US,
+                "Downloading v%s · %d%% (%.1f / %.1f MB)",
+                ver,
+                pct,
+                mbDown,
+                mbTotal
+            );
+        }
+        return String.format(Locale.US, "Downloading v%s · %.1f MB", ver, mbDown);
+    }
+
+    private void proceedWithDownloadedApk(File apkFile) {
+        if (apkFile == null || !apkFile.exists()) {
+            dispatchApkUpdateStatus("error", "Downloaded APK file could not be found.");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallApkFile = apkFile;
+            dispatchApkUpdateStatus(
+                "permission_required",
+                "Allow \"Install unknown apps\" for iClient so updates apply inside the app."
+            );
+            Toast.makeText(
+                this,
+                "Enable \"Allow from this source\" to install the update",
+                Toast.LENGTH_LONG
+            ).show();
+            Intent permIntent = new Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + getPackageName())
+            );
+            unknownSourcesLauncher.launch(permIntent);
+            return;
+        }
+        installWithPackageInstallerSession(apkFile);
+    }
+
+    private void installWithPackageInstallerSession(File apkFile) {
+        dispatchApkUpdateStatus("installing", "Preparing Android update installer...");
+        if (apkDownloadExecutor == null || apkDownloadExecutor.isShutdown()) {
+            apkDownloadExecutor = Executors.newSingleThreadExecutor();
+        }
+        apkDownloadExecutor.execute(() -> {
+            PackageInstaller.Session session = null;
+            try {
+                PackageInstaller packageInstaller = getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams params =
+                    new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setAppPackageName(getPackageName());
+
+                int sessionId = packageInstaller.createSession(params);
+                session = packageInstaller.openSession(sessionId);
+
+                try (FileInputStream in = new FileInputStream(apkFile);
+                     OutputStream out = session.openWrite("base.apk", 0, apkFile.length())) {
+                    byte[] buffer = new byte[32 * 1024];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                    }
+                    session.fsync(out);
+                }
+
+                Intent callbackIntent = new Intent(this, ApkInstallResultReceiver.class);
+                callbackIntent.setAction(ApkInstallResultReceiver.ACTION_INSTALL_RESULT);
+                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    piFlags |= PendingIntent.FLAG_MUTABLE;
+                }
+                PendingIntent statusIntent = PendingIntent.getBroadcast(
+                    this,
+                    sessionId,
+                    callbackIntent,
+                    piFlags
+                );
+
+                session.commit(statusIntent.getIntentSender());
+                session.close();
+                session = null;
+            } catch (Exception e) {
+                if (session != null) {
+                    try {
+                        session.abandon();
+                    } catch (Exception ignored) {
+                        // Ignore
+                    }
+                }
+                runOnUiThread(() -> launchApkInstaller(apkFile));
+            }
+        });
     }
 
     private void ensureApkDownloadReceiver() {
@@ -1124,25 +1427,8 @@ public class MainActivity extends AppCompatActivity {
                 if (status == DownloadManager.STATUS_SUCCESSFUL && activeApkTargetFile != null && activeApkTargetFile.exists()) {
                     File readyApk = activeApkTargetFile;
                     activeApkDownloadId = -1L;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
-                        pendingInstallApkFile = readyApk;
-                        dispatchApkUpdateStatus(
-                            "permission_required",
-                            "Allow \"Install unknown apps\" for iClient so updates install automatically."
-                        );
-                        Toast.makeText(
-                            this,
-                            "Enable \"Allow from this source\" to install the update",
-                            Toast.LENGTH_LONG
-                        ).show();
-                        Intent permIntent = new Intent(
-                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:" + getPackageName())
-                        );
-                        unknownSourcesLauncher.launch(permIntent);
-                    } else {
-                        launchApkInstaller(readyApk);
-                    }
+                    lastDownloadedApkFile = readyApk;
+                    proceedWithDownloadedApk(readyApk);
                     return;
                 }
             }
@@ -1169,7 +1455,7 @@ public class MainActivity extends AppCompatActivity {
             Intent installIntent = new Intent(Intent.ACTION_VIEW);
             installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
             installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            dispatchApkUpdateStatus("installing", "Opening Android update installer...");
+            dispatchApkUpdateStatus("confirming", "Opening Android package installer...");
             startActivity(installIntent);
         } catch (Exception e) {
             if (activeApkDownloadUrl != null && !activeApkDownloadUrl.isEmpty()) {
@@ -1179,6 +1465,16 @@ public class MainActivity extends AppCompatActivity {
                 dispatchApkUpdateStatus("error", "Unable to open the APK installer.");
             }
         }
+    }
+
+    private void dispatchApkUpdateProgress(int percent, long downloadedBytes, long totalBytes, String label) {
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            String labelArg = JSONObject.quote(label != null ? label : "");
+            String script = "if(window.__iClientApkUpdateProgress){window.__iClientApkUpdateProgress("
+                + percent + "," + downloadedBytes + "," + totalBytes + "," + labelArg + ");}";
+            webView.evaluateJavascript(script, null);
+        });
     }
 
     private void dispatchApkUpdateStatus(String status, @Nullable String detail) {
@@ -1338,6 +1634,18 @@ public class MainActivity extends AppCompatActivity {
                 // Already unregistered
             }
             apkDownloadReceiver = null;
+        }
+        if (uiInstallFeedbackReceiver != null) {
+            try {
+                unregisterReceiver(uiInstallFeedbackReceiver);
+            } catch (Exception ignored) {
+                // Already unregistered
+            }
+            uiInstallFeedbackReceiver = null;
+        }
+        if (apkDownloadExecutor != null) {
+            apkDownloadExecutor.shutdownNow();
+            apkDownloadExecutor = null;
         }
         if (webView != null) {
             webView.removeJavascriptInterface("iClientAndroid");
