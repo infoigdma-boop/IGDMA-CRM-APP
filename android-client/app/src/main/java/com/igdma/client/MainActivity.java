@@ -64,7 +64,6 @@ import androidx.webkit.WebViewAssetLoader;
 
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
-import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
 
 import org.json.JSONObject;
 
@@ -609,7 +608,7 @@ public class MainActivity extends AppCompatActivity {
                                     GoogleIdTokenCredential.createFrom(credential.getData());
                                 String idToken = tokenCred.getIdToken();
                                 dispatchGoogleAuthResult(idToken, null);
-                            } catch (GoogleIdTokenParsingException e) {
+                            } catch (IllegalArgumentException e) {
                                 dispatchGoogleAuthResult(null, "Could not verify the Google sign-in token. Please try again.");
                             }
                         } else {
