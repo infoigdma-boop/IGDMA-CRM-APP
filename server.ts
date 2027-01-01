@@ -7,6 +7,7 @@ import nodemailer from 'nodemailer';
 import { GoogleGenAI } from '@google/genai';
 import type { Request, Response, NextFunction } from 'express';
 import { mountMysqlRoutes } from './server/mysqlRoutes.ts';
+import { getDbProvider, readActiveSqlConfigStatus } from './server/mysqlDb.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -396,17 +397,19 @@ async function bootstrap() {
     defaultJsonParser(req, res, next);
   });
 
-  // Health check
+  // Health check (non-sensitive: reports active DB provider and configuration flag only)
   app.get('/api/health', (_req, res) => {
-    const provider = (process.env.DB_PROVIDER || 'firebase').trim().toLowerCase() === 'mysql' ? 'mysql' : 'firebase';
+    const provider = getDbProvider();
+    const sqlStatus = readActiveSqlConfigStatus();
     res.json({
       ok: true,
       mode: IS_PROD ? 'production' : 'development',
       provider,
+      databaseConfigured: provider === 'firebase' ? true : sqlStatus.configured,
     });
   });
 
-  // Dual Database Layer (cPanel MySQL primary when DB_PROVIDER=mysql, Firebase fallback)
+  // Multi-Database Layer (cPanel PostgreSQL primary when DB_PROVIDER=postgres, MySQL or Firebase supported)
   mountMysqlRoutes(app, { requireAdmin });
 
   // Safe SMTP configuration status (never returns passwords or credentials)

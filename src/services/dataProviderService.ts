@@ -1,15 +1,17 @@
 import { auth } from '../config/firebase';
 
-export type DbProviderMode = 'mysql' | 'firebase';
+export type DbProviderMode = 'postgres' | 'mysql' | 'firebase';
 
 export interface MysqlReadinessStatus {
   ok: boolean;
   provider: DbProviderMode;
+  engine?: 'postgres' | 'mysql';
   configured: boolean;
   connected: boolean;
   missingEnv: string[];
   hostMasked: string;
   database: string;
+  schema?: string;
   serverVersion: string | null;
   presentTables: string[];
   missingTables: string[];
@@ -21,13 +23,13 @@ export interface MysqlReadinessStatus {
 export interface SafeAiKeyInfo {
   configured: boolean;
   hint: string;
-  source: 'mysql' | 'env' | 'none';
+  source: 'postgres' | 'mysql' | 'env' | 'none';
 }
 
 export interface SafeAiConfigView {
   provider: 'gemini' | 'openrouter' | 'groq' | 'huggingface' | 'github_models';
   modelId: string;
-  storage: 'mysql' | 'env_fallback';
+  storage: 'postgres' | 'mysql' | 'env_fallback';
   encryptionKeyPersistent: boolean;
   keys: {
     gemini: SafeAiKeyInfo;
@@ -155,16 +157,20 @@ export async function fetchDataStatus(): Promise<DataStatusResponse> {
   return json as DataStatusResponse;
 }
 
-export async function testMysqlConnection(): Promise<MysqlReadinessStatus> {
+export async function testMysqlConnection(
+  provider?: 'postgres' | 'mysql',
+): Promise<MysqlReadinessStatus> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/data/test-connection', { method: 'POST', headers });
+  const qs = provider ? `?provider=${encodeURIComponent(provider)}` : '';
+  const res = await fetch(apiUrl(`/api/admin/data/test-connection${qs}`), { method: 'POST', headers });
   const json = await res.json();
   return json as MysqlReadinessStatus;
 }
 
-export async function fetchMysqlSchemaSql(): Promise<string> {
+export async function fetchMysqlSchemaSql(provider?: 'postgres' | 'mysql'): Promise<string> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/data/schema-sql', { headers });
+  const qs = provider ? `?provider=${encodeURIComponent(provider)}` : '';
+  const res = await fetch(apiUrl(`/api/admin/data/schema-sql${qs}`), { headers });
   const json = await res.json();
   if (!res.ok || !json.ok) {
     throw new Error(json.error || 'Could not load schema SQL.');

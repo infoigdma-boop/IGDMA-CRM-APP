@@ -12,10 +12,11 @@ import {
   getDbProvider,
   getMysqlRowById,
   getPublicSiteDataFromMysql,
+  isSqlProviderActive,
   listMysqlRows,
   logMysqlActivity,
   makeRecordId,
-  readMysqlConfig,
+  readActiveSqlConfigStatus,
   readResolvedAiConfig,
   resolveAllowedTable,
   resolveSafeUploadFile,
@@ -85,20 +86,22 @@ function enforceRateLimit(scope: string, maxRequests: number, windowMs: number) 
 }
 
 function ensureMysqlActive(res: Response): boolean {
-  if (getDbProvider() !== 'mysql') {
+  const status = readActiveSqlConfigStatus();
+  if (status.provider === 'firebase') {
     res.status(409).json({
       ok: false,
       provider: 'firebase',
-      error: 'DB_PROVIDER is currently set to "firebase". Set DB_PROVIDER=mysql and MySQL credentials in server Secrets to use cPanel MySQL routes.',
+      error:
+        'DB_PROVIDER is currently set to "firebase". Set DB_PROVIDER=postgres (recommended) with PG_* / DATABASE_URL, or DB_PROVIDER=mysql with MYSQL_*, in your server .env.',
     });
     return false;
   }
-  const cfg = readMysqlConfig();
-  if (!cfg.configured) {
+  if (!status.configured) {
+    const label = status.provider === 'postgres' ? 'cPanel PostgreSQL' : 'cPanel MySQL';
     res.status(503).json({
       ok: false,
-      provider: 'mysql',
-      error: `Missing cPanel MySQL configuration: ${cfg.missingFields.join(', ')}.`,
+      provider: status.provider,
+      error: `Missing ${label} configuration: ${status.missingFields.join(', ')}.`,
     });
     return false;
   }
@@ -301,7 +304,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
   // 1. Public read-only site data endpoint (published CMS/SEO/redirects/settings only)
   app.get('/api/public/site-data', async (_req, res) => {
     const provider = getDbProvider();
-    if (provider !== 'mysql') {
+    if (provider === 'firebase') {
       res.json({
         ok: true,
         provider: 'firebase',
@@ -315,8 +318,8 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     } catch (err) {
       res.status(502).json({
         ok: false,
-        provider: 'mysql',
-        error: err instanceof Error ? err.message.slice(0, 200) : 'Could not load public MySQL site data.',
+        provider,
+        error: err instanceof Error ? err.message.slice(0, 200) : `Could not load public ${provider} site data.`,
       });
     }
   });
@@ -360,21 +363,41 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
   app.post(
     '/api/admin/data/test-connection',
     requireAdmin,
-    enforceRateLimit('mysql_test', 20, 60_000),
-    async (_req, res) => {
-      const readiness = await checkMysqlReadiness();
+    enforceRateLimit('sql_test', 20, 60_000),
+    async (req, res) => {
+      const requested = String(req.query.provider || (req.body as Record<string, unknown> | undefined)?.provider || '')
+        .trim()
+        .toLowerCase();
+      const preferred =
+        requested === 'postgres' || requested === 'postgresql' || requested === 'pg'
+          ? 'postgres'
+          : requested === 'mysql'
+            ? 'mysql'
+            : undefined;
+      const readiness = await checkMysqlReadiness(preferred);
       res.status(readiness.connected ? 200 : 503).json(readiness);
     },
   );
 
-  // 4. Downloadable / Copyable SQL Schema Endpoint (Admin only)
-  app.get('/api/admin/data/schema-sql', requireAdmin, (_req, res) => {
-    const sqlPath = path.resolve(process.cwd(), 'docs', 'cpanel-mysql-schema.sql');
+  // 4. Downloadable / Copyable SQL Schema Endpoint (Admin only — PostgreSQL or MySQL)
+  app.get('/api/admin/data/schema-sql', requireAdmin, (req, res) => {
+    const requested = String(req.query.provider || '').trim().toLowerCase();
+    const active = getDbProvider();
+    const target: 'postgres' | 'mysql' =
+      requested === 'mysql'
+        ? 'mysql'
+        : requested === 'postgres' || requested === 'postgresql' || requested === 'pg'
+          ? 'postgres'
+          : active === 'mysql'
+            ? 'mysql'
+            : 'postgres';
+    const filename = target === 'postgres' ? 'cpanel-postgres-schema.sql' : 'cpanel-mysql-schema.sql';
+    const sqlPath = path.resolve(process.cwd(), 'docs', filename);
     if (!fs.existsSync(sqlPath)) {
-      res.status(404).json({ ok: false, error: 'Schema SQL file not found.' });
+      res.status(404).json({ ok: false, error: `Schema SQL file (${filename}) not found.` });
       return;
     }
-    res.json({ ok: true, sql: fs.readFileSync(sqlPath, 'utf8') });
+    res.json({ ok: true, provider: target, filename, sql: fs.readFileSync(sqlPath, 'utf8') });
   });
 
   // 5. Encrypted Admin AI Agent Configuration (stored in MySQL `settings` table when DB_PROVIDER=mysql)
@@ -456,7 +479,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
         const caption = String(body.caption ?? '').trim().slice(0, 500);
 
         let record: Record<string, unknown> | null = null;
-        if (getDbProvider() === 'mysql' && readMysqlConfig().configured) {
+        if (isSqlProviderActive() && readActiveSqlConfigStatus().configured) {
           record = await createMysqlRow('media', {
             filename: saved.filename,
             url: saved.url,
@@ -522,7 +545,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
         });
         res.json({
           ok: true,
-          provider: 'mysql',
+          provider: getDbProvider(),
           table,
           rows: rows.map((r) => sanitizeRowForClient(table, r)),
         });
@@ -709,13 +732,14 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
       }
 
       const providerMode = getDbProvider();
-      let contextBlock = 'Active DB provider: firebase (safe fallback mode). No MySQL writes will be applied until DB_PROVIDER=mysql is configured.';
-      if (providerMode === 'mysql' && readMysqlConfig().configured) {
+      let contextBlock =
+        'Active DB provider: firebase (safe fallback mode). No SQL writes will be applied until DB_PROVIDER=postgres (or mysql) is configured.';
+      if (isSqlProviderActive() && readActiveSqlConfigStatus().configured) {
         try {
           const ctx = await buildMysqlAgentContext();
           contextBlock = JSON.stringify(ctx, null, 2);
         } catch (err) {
-          contextBlock = `MySQL context temporarily unavailable: ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`;
+          contextBlock = `${providerMode} context temporarily unavailable: ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`;
         }
       }
 
