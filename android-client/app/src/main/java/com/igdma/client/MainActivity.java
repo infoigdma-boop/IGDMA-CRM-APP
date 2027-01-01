@@ -756,13 +756,33 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        // 2. Passwordless email magic sign-in deep link (iclient://auth?link=...)
+        // 2. Deep links (iclient://feed?post=... and iclient://auth?link=...)
         if (!Intent.ACTION_VIEW.equals(intent.getAction())) return;
         Uri data = intent.getData();
         if (data == null) return;
         String scheme = data.getScheme();
         String host = data.getHost();
-        if (!"iclient".equalsIgnoreCase(scheme) || !"auth".equalsIgnoreCase(host)) return;
+        if (!"iclient".equalsIgnoreCase(scheme)) return;
+
+        if ("feed".equalsIgnoreCase(host)) {
+            String postId = data.getQueryParameter("post");
+            if (postId != null && !postId.trim().isEmpty()) {
+                String cleanPost = postId.trim();
+                if (cleanPost.matches("[A-Za-z0-9_-]{3,120}")) {
+                    pendingNavTab = "feed?post=" + cleanPost;
+                } else {
+                    pendingNavTab = "feed";
+                }
+            } else {
+                pendingNavTab = "feed";
+            }
+            if (dispatchIfReady && pageReady) {
+                dispatchPendingNavTab();
+            }
+            return;
+        }
+
+        if (!"auth".equalsIgnoreCase(host)) return;
 
         String rawLink = data.getQueryParameter("link");
         if (rawLink == null || rawLink.trim().isEmpty()) return;

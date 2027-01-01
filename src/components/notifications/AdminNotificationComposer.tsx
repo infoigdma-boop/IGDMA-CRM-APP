@@ -28,7 +28,7 @@ import {
 } from '../../types/crm';
 
 interface AdminNotificationComposerProps {
-  onNavigate?: (tab: AppTab) => void;
+  onNavigate?: (tab: AppTab, subPage?: string) => void;
 }
 
 const TONE_OPTIONS: {
@@ -589,7 +589,7 @@ export const AdminNotificationComposer: React.FC<AdminNotificationComposerProps>
               {onNavigate && (
                 <button
                   type="button"
-                  onClick={() => onNavigate('admin')}
+                  onClick={() => onNavigate('admin', 'smtp')}
                   className="text-accent hover:underline font-medium"
                 >
                   Check SMTP Setup

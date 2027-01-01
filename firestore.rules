@@ -52,6 +52,17 @@ service cloud.firestore {
       return val is list && val.size() <= maxLen && (val.size() == 0 || val[0] is string);
     }
 
+    function isValidChannelList(val, maxItems) {
+      return val is list && val.size() <= maxItems
+        && (val.size() == 0 || (
+          val[0] is map
+          && val[0].keys().hasOnly(['label', 'value', 'primary'])
+          && (!('label' in val[0]) || (val[0].label is string && val[0].label.size() <= 40))
+          && val[0].value is string && val[0].value.size() <= 200
+          && (!('primary' in val[0]) || val[0].primary is bool)
+        ));
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
@@ -559,43 +570,117 @@ service cloud.firestore {
 
     function isValidCompany(data) {
       return data.keys().hasAll(['id', 'name', 'ownerUid', 'createdAt'])
-        && data.keys().hasOnly(['id', 'name', 'website', 'industry', 'country', 'ownerUid', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'website', 'industry', 'companySize', 'country', 'city', 'address',
+          'email', 'phone', 'emails', 'phones', 'linkedinUrl', 'clientId', 'leadIds', 'tags',
+          'notes', 'ownerUid', 'updatedAt', 'createdAt'
+        ])
         && data.id is string && data.id.size() <= 128
         && data.name is string && data.name.size() <= 140
         && isOptStr(data, 'website', 300)
         && isOptStr(data, 'industry', 100)
+        && (!('companySize' in data) || data.companySize in ['1-10', '11-50', '51-200', '201+'])
         && isOptStr(data, 'country', 80)
+        && isOptStr(data, 'city', 80)
+        && isOptStr(data, 'address', 300)
+        && isOptStr(data, 'email', 200)
+        && isOptStr(data, 'phone', 40)
+        && (!('emails' in data) || isValidChannelList(data.emails, 10))
+        && (!('phones' in data) || isValidChannelList(data.phones, 10))
+        && isOptStr(data, 'linkedinUrl', 300)
+        && isOptId(data, 'clientId')
+        && (!('leadIds' in data) || isBoundedStrList(data.leadIds, 50))
+        && (!('tags' in data) || isBoundedStrList(data.tags, 15))
+        && isOptStr(data, 'notes', 2000)
         && data.ownerUid is string && data.ownerUid.size() <= 128
+        && (!('updatedAt' in data) || data.updatedAt is timestamp)
         && data.createdAt is timestamp;
     }
 
     function isValidContact(data) {
       return data.keys().hasAll(['id', 'companyId', 'name', 'email', 'ownerUid', 'createdAt'])
-        && data.keys().hasOnly(['id', 'companyId', 'name', 'email', 'phone', 'role', 'ownerUid', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyName', 'profileType', 'name', 'jobTitle', 'role',
+          'email', 'phone', 'whatsapp', 'emails', 'phones', 'linkedinUrl',
+          'country', 'city', 'clientId', 'leadIds', 'tags', 'notes',
+          'ownerUid', 'updatedAt', 'createdAt'
+        ])
         && data.id is string && data.id.size() <= 128
         && data.companyId is string && data.companyId.size() <= 128
+        && isOptStr(data, 'companyName', 140)
+        && (!('profileType' in data) || data.profileType in ['person', 'business_contact'])
         && data.name is string && data.name.size() <= 120
+        && isOptStr(data, 'jobTitle', 100)
+        && isOptStr(data, 'role', 80)
         && data.email is string && data.email.size() <= 200
         && isOptStr(data, 'phone', 40)
-        && isOptStr(data, 'role', 80)
+        && isOptStr(data, 'whatsapp', 40)
+        && (!('emails' in data) || isValidChannelList(data.emails, 10))
+        && (!('phones' in data) || isValidChannelList(data.phones, 10))
+        && isOptStr(data, 'linkedinUrl', 300)
+        && isOptStr(data, 'country', 80)
+        && isOptStr(data, 'city', 80)
+        && isOptId(data, 'clientId')
+        && (!('leadIds' in data) || isBoundedStrList(data.leadIds, 50))
+        && (!('tags' in data) || isBoundedStrList(data.tags, 15))
+        && isOptStr(data, 'notes', 2000)
         && data.ownerUid is string && data.ownerUid.size() <= 128
+        && (!('updatedAt' in data) || data.updatedAt is timestamp)
         && data.createdAt is timestamp;
     }
 
     function isValidLead(data) {
       return data.keys().hasAll(['id', 'name', 'companyName', 'email', 'source', 'estMonthlyBudgetUsd', 'status', 'ownerUid', 'createdAt'])
-        && data.keys().hasOnly(['id', 'name', 'companyName', 'email', 'phone', 'source', 'estMonthlyBudgetUsd', 'estTraffic', 'status', 'ownerUid', 'notes', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'leadType', 'name', 'companyName', 'email', 'phone', 'emails', 'phones',
+          'contactId', 'companyId', 'convertedClientId', 'convertedAt', 'country', 'city', 'useCase', 'tags',
+          'source', 'estMonthlyBudgetUsd', 'estTraffic', 'status', 'ownerUid', 'notes',
+          'jobTitle', 'websiteUrl', 'industry', 'companySize', 'serviceInterest',
+          'painPoints', 'budgetConfirmed', 'authorityLevel', 'timelineUrgency',
+          'utmSource', 'utmMedium', 'utmCampaign', 'landingPage',
+          'leadScore', 'scoreOverride', 'followUpDate', 'disqualifiedReason', 'updatedAt',
+          'createdAt'
+        ])
         && data.id is string && data.id.size() <= 128
+        && (!('leadType' in data) || data.leadType in ['person', 'business'])
         && data.name is string && data.name.size() <= 120
         && data.companyName is string && data.companyName.size() <= 140
         && data.email is string && data.email.size() <= 200
         && isOptStr(data, 'phone', 40)
+        && (!('emails' in data) || isValidChannelList(data.emails, 10))
+        && (!('phones' in data) || isValidChannelList(data.phones, 10))
+        && isOptId(data, 'contactId')
+        && isOptId(data, 'companyId')
+        && isOptId(data, 'convertedClientId')
+        && (!('convertedAt' in data) || data.convertedAt is timestamp)
+        && isOptStr(data, 'country', 80)
+        && isOptStr(data, 'city', 80)
+        && isOptStr(data, 'useCase', 160)
+        && (!('tags' in data) || isBoundedStrList(data.tags, 15))
         && data.source is string && data.source.size() <= 80
         && data.estMonthlyBudgetUsd is number && data.estMonthlyBudgetUsd >= 0
         && isOptNum(data, 'estTraffic')
         && data.status in ['New', 'Qualified', 'Contacted', 'Converted', 'Disqualified']
         && data.ownerUid is string && data.ownerUid.size() <= 128
         && isOptStr(data, 'notes', 2000)
+        && isOptStr(data, 'jobTitle', 100)
+        && isOptStr(data, 'websiteUrl', 240)
+        && isOptStr(data, 'industry', 80)
+        && (!('companySize' in data) || data.companySize in ['1-10', '11-50', '51-200', '201+'])
+        && (!('serviceInterest' in data) || data.serviceInterest in ['SEO', 'Paid Ads', 'CRO', 'Social Media', 'Web Dev', 'Full Funnel', 'AI & Automation', 'Other'])
+        && isOptStr(data, 'painPoints', 1200)
+        && (!('budgetConfirmed' in data) || data.budgetConfirmed is bool)
+        && (!('authorityLevel' in data) || data.authorityLevel in ['Decision Maker', 'Champion', 'Influencer', 'Researcher'])
+        && (!('timelineUrgency' in data) || data.timelineUrgency in ['Immediate', 'This Quarter', '3-6 Months', 'Exploratory'])
+        && isOptStr(data, 'utmSource', 80)
+        && isOptStr(data, 'utmMedium', 80)
+        && isOptStr(data, 'utmCampaign', 120)
+        && isOptStr(data, 'landingPage', 240)
+        && (!('leadScore' in data) || (data.leadScore is number && data.leadScore >= 0 && data.leadScore <= 100))
+        && (!('scoreOverride' in data) || data.scoreOverride is bool)
+        && isOptStr(data, 'followUpDate', 32)
+        && isOptStr(data, 'disqualifiedReason', 240)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp)
         && data.createdAt is timestamp;
     }
 
@@ -731,15 +816,38 @@ service cloud.firestore {
 
     function isValidClient(data) {
       return data.keys().hasAll(['id', 'name', 'primaryEmail', 'country', 'currency', 'status', 'totalRetainerUsd', 'createdAt'])
-        && data.keys().hasOnly(['id', 'name', 'companyId', 'primaryEmail', 'country', 'currency', 'status', 'totalRetainerUsd', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'companyId', 'primaryContactId', 'primaryEmail', 'primaryPhone',
+          'emails', 'phones', 'websiteUrl', 'industry', 'companySize', 'city', 'billingAddress',
+          'sourceLeadId', 'accountTier', 'healthStatus', 'accountManagerUid', 'renewalDate',
+          'tags', 'internalAdminNotes', 'country', 'currency', 'status', 'totalRetainerUsd',
+          'updatedAt', 'createdAt'
+        ])
         && data.id is string && data.id.size() <= 128
         && data.name is string && data.name.size() <= 140
         && isOptId(data, 'companyId')
+        && isOptId(data, 'primaryContactId')
         && data.primaryEmail is string && data.primaryEmail.size() <= 200
+        && isOptStr(data, 'primaryPhone', 40)
+        && (!('emails' in data) || isValidChannelList(data.emails, 10))
+        && (!('phones' in data) || isValidChannelList(data.phones, 10))
+        && isOptStr(data, 'websiteUrl', 300)
+        && isOptStr(data, 'industry', 100)
+        && (!('companySize' in data) || data.companySize in ['1-10', '11-50', '51-200', '201+'])
+        && isOptStr(data, 'city', 80)
+        && isOptStr(data, 'billingAddress', 300)
+        && isOptId(data, 'sourceLeadId')
+        && (!('accountTier' in data) || data.accountTier in ['Standard', 'Growth', 'VIP', 'Enterprise'])
+        && (!('healthStatus' in data) || data.healthStatus in ['Healthy', 'Watch', 'At Risk'])
+        && isOptId(data, 'accountManagerUid')
+        && isOptStr(data, 'renewalDate', 32)
+        && (!('tags' in data) || isBoundedStrList(data.tags, 15))
+        && isOptStr(data, 'internalAdminNotes', 3000)
         && data.country is string && data.country.size() <= 80
         && isValidCurrency(data.currency)
         && data.status in ['Onboarding', 'Active', 'Paused', 'Churned']
         && data.totalRetainerUsd is number && data.totalRetainerUsd >= 0
+        && (!('updatedAt' in data) || data.updatedAt is timestamp)
         && data.createdAt is timestamp;
     }
 

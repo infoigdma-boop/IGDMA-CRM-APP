@@ -3,7 +3,12 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { SiteConfigProvider, useSiteConfig } from './context/SiteConfigContext';
 import { ToastProvider } from './components/ui/Toast';
-import { CLIENT_APK_ALLOWED_TABS, ICLIENT_APP_NAME, IS_CLIENT_APK } from './config/appMode';
+import {
+  APK_PREVIEW_EVENT,
+  CLIENT_APK_ALLOWED_TABS,
+  ICLIENT_APP_NAME,
+  useIsClientApk,
+} from './config/appMode';
 import {
   buildIClientAuthDeepLink,
   consumePendingNavTab,
@@ -13,43 +18,52 @@ import {
 import { DEFAULT_LOGO_URL } from './types/crm';
 import { ArrowRight, Mail, Smartphone } from 'lucide-react';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { BrandLogoSplash } from './components/ui/BrandLogoSplash';
 import { ClientUpdateBanner } from './components/ui/ClientUpdateBanner';
 import { CURRENT_APK_VERSION } from './services/apkUpdateService';
 import { AppShell, NAV_ITEMS } from './components/layout/AppShell';
+import { MobileApkPreviewModal } from './components/layout/MobileApkPreviewModal';
 import { GuestFeedShell } from './components/auth/GuestFeedShell';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
-import { FeedPage } from './pages/FeedPage';
+import { FeedPage, type FeedPrimaryTab } from './pages/FeedPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { LeadsPage } from './pages/LeadsPage';
 import { AuditsPage } from './pages/AuditsPage';
 import { ProposalsPage } from './pages/ProposalsPage';
-import { DealsPage } from './pages/DealsPage';
+import { DealsPage, type DealsTab } from './pages/DealsPage';
 import { ClientsPage } from './pages/ClientsPage';
-import { ServicesPage } from './pages/ServicesPage';
+import { ServicesPage, type ServicesView } from './pages/ServicesPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { TasksPage } from './pages/TasksPage';
 import { WorkReportsPage } from './pages/WorkReportsPage';
 import { WorkDiaryPage } from './pages/WorkDiaryPage';
-import { FinancePage } from './pages/FinancePage';
+import { FinancePage, type FinanceTab } from './pages/FinancePage';
 import { TimeLogsPage } from './pages/TimeLogsPage';
 import { FilesPage } from './pages/FilesPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
-import { TeamPage } from './pages/TeamPage';
+import { TeamPage, type TeamTab } from './pages/TeamPage';
 import { IChatPage } from './pages/IChatPage';
-import { NotificationsPage } from './pages/NotificationsPage';
+import { NotificationsPage, type NotificationsTab } from './pages/NotificationsPage';
 import { SheetsStudioPage } from './pages/SheetsStudioPage';
-import { SettingsPage } from './pages/SettingsPage';
+import { SettingsPage, type SettingsTab } from './pages/SettingsPage';
 import { AdminControlPage } from './pages/AdminControlPage';
 import { ClientAiPage } from './pages/ClientAiPage';
+import { buildHashUrl, getSubPageMeta } from './config/navigation';
+import { getHashQueryParam, getHashQueryParams, splitHashParts, updateHashQuery } from './utils/urlQuery';
 import type { AdminCmsTab, AppTab } from './types/crm';
 
 const VALID_TABS = new Set<AppTab>(NAV_ITEMS.map((i) => i.id));
 
-function parseHashTab(): AppTab {
-  if (typeof window === 'undefined') return 'feed';
-  const raw = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase() as AppTab;
-  return VALID_TABS.has(raw) ? raw : 'feed';
+function parseHashRoute(): { tab: AppTab; subPage?: string } {
+  if (typeof window === 'undefined') return { tab: 'feed' };
+  const { pathPart } = splitHashParts(window.location.hash);
+  const cleaned = pathPart.replace(/^\/+/, '').trim().toLowerCase();
+  if (!cleaned) return { tab: 'feed' };
+  const [rawTab, rawSub] = cleaned.split('/');
+  const tab = VALID_TABS.has(rawTab as AppTab) ? (rawTab as AppTab) : 'feed';
+  const subPage = rawSub && getSubPageMeta(tab, rawSub) ? rawSub : undefined;
+  return { tab, subPage };
 }
 
 const EmailLinkHandoffScreen: React.FC<{
@@ -210,22 +224,91 @@ const WorkspaceRouter: React.FC = () => {
     signOut,
   } = useAuth();
   const { isTabAllowed } = useSiteConfig();
-  const [activeTab, setActiveTab] = useState<AppTab>(() => parseHashTab());
-  const [adminSection, setAdminSection] = useState<AdminCmsTab>('branding');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<AppTab>(() => parseHashRoute().tab);
+  const [subPages, setSubPages] = useState<Partial<Record<AppTab, string>>>(() => {
+    const initial = parseHashRoute();
+    return initial.subPage ? { [initial.tab]: initial.subPage } : {};
+  });
+  const [searchQuery, setSearchQuery] = useState(() => getHashQueryParam('q') || '');
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
   const [pendingClientId, setPendingClientId] = useState<string | null>(null);
   const [pendingUserUid, setPendingUserUid] = useState<string | null>(null);
   const [pendingChatRoomId, setPendingChatRoomId] = useState<string | null>(null);
+  const [introSplashDone, setIntroSplashDone] = useState(false);
+
+  const { isClientApk, isStrictApk, isPreviewApk, isApkEmbed, isApkGuest } = useIsClientApk();
+  const [apkPreviewState, setApkPreviewState] = useState<{
+    open: boolean;
+    tab?: AppTab;
+    guest?: boolean;
+    auth?: 'signin' | 'signup' | null;
+  }>(() => ({
+    open:
+      !isStrictApk &&
+      !isApkEmbed &&
+      isPreviewApk &&
+      typeof window !== 'undefined' &&
+      window.innerWidth >= 768,
+  }));
 
   useEffect(() => {
-    if (IS_CLIENT_APK) {
-      document.title = `${ICLIENT_APP_NAME} — Client Portal`;
+    if (isStrictApk || isApkEmbed) return;
+    const onOpenPreview = (evt: Event) => {
+      const custom = evt as CustomEvent<{
+        tab?: AppTab;
+        guest?: boolean;
+        auth?: 'signin' | 'signup';
+      }>;
+      setApkPreviewState({
+        open: true,
+        tab: custom.detail?.tab,
+        guest: custom.detail?.guest,
+        auth: custom.detail?.auth ?? null,
+      });
+    };
+    window.addEventListener(APK_PREVIEW_EVENT, onOpenPreview);
+    return () => window.removeEventListener(APK_PREVIEW_EVENT, onOpenPreview);
+  }, [isStrictApk, isApkEmbed]);
+
+  useEffect(() => {
+    if (!isStrictApk && !isApkEmbed && isPreviewApk && typeof window !== 'undefined' && window.innerWidth >= 768) {
+      setApkPreviewState((prev) => (prev.open ? prev : { open: true }));
     }
-  }, []);
+  }, [isStrictApk, isApkEmbed, isPreviewApk]);
+
+  const closeApkPreview = () => {
+    setApkPreviewState({ open: false });
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('apk')) {
+        url.searchParams.delete('apk');
+        window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+        window.dispatchEvent(new CustomEvent('iclient:querychange'));
+      }
+      updateHashQuery({ apk: null });
+    }
+  };
 
   useEffect(() => {
-    const onHash = () => setActiveTab(parseHashTab());
+    if (!isClientApk) return;
+    const prevTitle = document.title;
+    document.title = `${ICLIENT_APP_NAME} — Client Portal`;
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [isClientApk]);
+
+  useEffect(() => {
+    const onHash = () => {
+      const parsed = parseHashRoute();
+      setActiveTab(parsed.tab);
+      setSubPages((prev) => ({
+        ...prev,
+        [parsed.tab]: parsed.subPage,
+      }));
+      const urlQ = getHashQueryParam('q') || '';
+      setSearchQuery((prev) => (prev === urlQ ? prev : urlQ));
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -254,13 +337,33 @@ const WorkspaceRouter: React.FC = () => {
     if (!profile || !isAndroidNativeShell()) return;
 
     const applyNavTab = (rawTab: string) => {
-      const candidate = rawTab.trim().toLowerCase() as AppTab;
+      const cleaned = rawTab.trim();
+      const qIdx = cleaned.indexOf('?');
+      const pathPart = (qIdx >= 0 ? cleaned.slice(0, qIdx) : cleaned).toLowerCase();
+      const queryPart = qIdx >= 0 ? cleaned.slice(qIdx + 1) : '';
+      const [tabPart, subPart] = pathPart.split('/');
+      const candidate = tabPart as AppTab;
       if (!VALID_TABS.has(candidate)) return;
-      if (IS_CLIENT_APK && !CLIENT_APK_ALLOWED_TABS.has(candidate)) return;
+      if (isClientApk && !CLIENT_APK_ALLOWED_TABS.has(candidate)) return;
+      const validSub = subPart && getSubPageMeta(candidate, subPart) ? subPart : undefined;
+      const parsedQuery: Record<string, string> = {};
+      if (queryPart) {
+        new URLSearchParams(queryPart).forEach((val, key) => {
+          if (/^[a-zA-Z0-9_-]{1,32}$/.test(key) && val.length <= 160) {
+            parsedQuery[key] = val;
+          }
+        });
+      }
       setActiveTab(candidate);
-      setSearchQuery('');
-      if (window.location.hash !== `#/${candidate}`) {
-        window.location.hash = `#/${candidate}`;
+      setSubPages((prev) => ({ ...prev, [candidate]: validSub }));
+      setSearchQuery(parsedQuery.q || '');
+      const targetHash = buildHashUrl(
+        candidate,
+        validSub,
+        Object.keys(parsedQuery).length > 0 ? parsedQuery : undefined,
+      );
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
       }
     };
 
@@ -274,30 +377,53 @@ const WorkspaceRouter: React.FC = () => {
     return () => {
       window.__iClientNavigateCallback = undefined;
     };
-  }, [profile]);
+  }, [profile, isClientApk]);
 
-  const handleNavigate = (tab: AppTab, nextAdminSection?: AdminCmsTab) => {
-    if (nextAdminSection) setAdminSection(nextAdminSection);
+  const handleSearchChange = (q: string) => {
+    setSearchQuery(q);
+    updateHashQuery({ q: q.trim() || null });
+  };
+
+  const handleNavigate = (
+    tab: AppTab,
+    subPage?: string,
+    queryParams?: Record<string, string | null | undefined>,
+  ) => {
+    const cleanSub = subPage && getSubPageMeta(tab, subPage) ? subPage : undefined;
     setActiveTab(tab);
-    setSearchQuery('');
-    if (window.location.hash !== `#/${tab}`) {
-      window.location.hash = `#/${tab}`;
+    setSubPages((prev) => ({ ...prev, [tab]: cleanSub }));
+    const nextSearch = queryParams?.q ? String(queryParams.q) : '';
+    setSearchQuery(nextSearch);
+    const targetHash = buildHashUrl(tab, cleanSub, queryParams);
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const syncSubPageUrl = (tab: AppTab, subPage: string, preserveQuery = false) => {
+    const cleanSub = getSubPageMeta(tab, subPage) ? subPage : undefined;
+    setSubPages((prev) => ({ ...prev, [tab]: cleanSub }));
+    let queryObj: Record<string, string> | undefined;
+    if (preserveQuery) {
+      const existing = getHashQueryParams();
+      queryObj = {};
+      existing.forEach((val, key) => {
+        queryObj![key] = val;
+      });
+    }
+    const targetHash = buildHashUrl(tab, cleanSub, queryObj);
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  };
+
+  const renderRouteContent = () => {
   if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-4">
-        <img
-          src={DEFAULT_LOGO_URL}
-          alt="IGDMA"
-          className="h-14 w-auto max-w-[84px] object-contain"
-        />
-        <div className="w-7 h-7 border-2 border-slate-300 dark:border-slate-700 border-t-blue-600 rounded-full animate-spin" />
-        <p className="text-xs text-slate-500 dark:text-slate-400">Loading workspace...</p>
-      </div>
-    );
+    if (!introSplashDone) {
+      return <div className="min-h-screen bg-[#04070e]" />;
+    }
+    return <BrandLogoSplash persistent statusText="Loading Client Portal..." />;
   }
 
   if (emailLinkHandoffUrl && !firebaseUser) {
@@ -329,24 +455,13 @@ const WorkspaceRouter: React.FC = () => {
   }
 
   if (emailLinkSubmitting) {
-    return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-4">
-        <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 p-2 flex items-center justify-center shadow-2xs">
-          <img
-            src={DEFAULT_LOGO_URL}
-            alt="iClient"
-            className="w-full h-full object-contain"
-          />
-        </div>
-        <div className="w-7 h-7 border-2 border-slate-300 dark:border-slate-700 border-t-blue-600 rounded-full animate-spin" />
-        <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
-          Signing you in from your email link...
-        </p>
-      </div>
-    );
+    if (!introSplashDone) {
+      return <div className="min-h-screen bg-[#04070e]" />;
+    }
+    return <BrandLogoSplash persistent statusText="Signing you in from your email link..." />;
   }
 
-  if (!firebaseUser) {
+  if (!firebaseUser || isApkGuest) {
     return <GuestFeedShell />;
   }
 
@@ -399,7 +514,7 @@ const WorkspaceRouter: React.FC = () => {
     );
   }
 
-  if (IS_CLIENT_APK && profile.role !== 'Client') {
+  if (isStrictApk && profile.role !== 'Client') {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 safe-top safe-bottom">
         <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 text-center shadow-sm space-y-5">
@@ -447,7 +562,7 @@ const WorkspaceRouter: React.FC = () => {
   }
 
   const guardByCms = (tab: AppTab, node: React.ReactNode) => {
-    if ((IS_CLIENT_APK && !CLIENT_APK_ALLOWED_TABS.has(tab)) || !isTabAllowed(tab, profile.role)) {
+    if ((isClientApk && !CLIENT_APK_ALLOWED_TABS.has(tab)) || !isTabAllowed(tab, profile.role)) {
       return (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center max-w-md mx-auto mt-10">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -472,7 +587,13 @@ const WorkspaceRouter: React.FC = () => {
   const renderPage = () => {
     switch (activeTab) {
       case 'feed':
-        return <FeedPage onNavigate={handleNavigate} />;
+        return (
+          <FeedPage
+            onNavigate={handleNavigate}
+            initialTab={(subPages.feed as FeedPrimaryTab | undefined) || 'all'}
+            onTabChange={(next) => syncSubPageUrl('feed', next)}
+          />
+        );
       case 'client_ai':
         return guardByCms('client_ai', <ClientAiPage />);
       case 'dashboard':
@@ -485,7 +606,7 @@ const WorkspaceRouter: React.FC = () => {
             }}
             onOpenUser={(uid) => {
               setPendingUserUid(uid);
-              handleNavigate('team');
+              handleNavigate('team', 'roles');
             }}
             onOpenChatRoom={(roomId) => {
               setPendingChatRoomId(roomId);
@@ -498,18 +619,35 @@ const WorkspaceRouter: React.FC = () => {
           />
         );
       case 'leads':
-        return guardByCms('leads', <LeadsPage searchQuery={searchQuery} />);
+        return guardByCms(
+          'leads',
+          <LeadsPage
+            searchQuery={searchQuery}
+            initialSubPage={(subPages.leads as 'all' | 'pipeline' | 'people' | 'companies' | undefined) || 'all'}
+            onSubPageChange={(next) => syncSubPageUrl('leads', next)}
+            onNavigate={handleNavigate}
+          />,
+        );
       case 'audits':
         return guardByCms('audits', <AuditsPage onNavigate={handleNavigate} />);
       case 'proposals':
         return guardByCms('proposals', <ProposalsPage onNavigate={handleNavigate} />);
       case 'deals':
-        return guardByCms('deals', <DealsPage searchQuery={searchQuery} />);
+        return guardByCms(
+          'deals',
+          <DealsPage
+            searchQuery={searchQuery}
+            initialTab={(subPages.deals as DealsTab | undefined) || 'deals'}
+            onTabChange={(next) => syncSubPageUrl('deals', next)}
+          />,
+        );
       case 'services':
         return guardByCms(
           'services',
           <ServicesPage
             searchQuery={searchQuery}
+            initialView={(subPages.services as ServicesView | undefined) || 'marketplace'}
+            onViewChange={(next) => syncSubPageUrl('services', next)}
             onNavigateToProjects={() => handleNavigate('projects')}
             onNavigateToOrders={() => handleNavigate('orders')}
             onNavigateToFinance={() => handleNavigate('finance')}
@@ -527,7 +665,7 @@ const WorkspaceRouter: React.FC = () => {
             onNavigate={handleNavigate}
             onOpenClient={(clientId) => {
               setPendingClientId(clientId);
-              handleNavigate('clients');
+              handleNavigate('clients', 'all', { client: clientId });
             }}
           />,
         );
@@ -536,12 +674,15 @@ const WorkspaceRouter: React.FC = () => {
           'clients',
           <ClientsPage
             searchQuery={searchQuery}
-            initialClientId={pendingClientId}
+            initialSubPage={(subPages.clients as 'all' | 'people' | 'companies' | undefined) || 'all'}
+            onSubPageChange={(next) => syncSubPageUrl('clients', next)}
+            initialClientId={pendingClientId || getHashQueryParam('client')}
             onConsumeInitialClient={() => setPendingClientId(null)}
             onOpenUser={(uid) => {
               setPendingUserUid(uid);
-              handleNavigate('team');
+              handleNavigate('team', 'roles');
             }}
+            onNavigate={handleNavigate}
           />,
         );
       case 'projects':
@@ -549,6 +690,7 @@ const WorkspaceRouter: React.FC = () => {
           'projects',
           <ProjectsPage
             searchQuery={searchQuery}
+            onNavigate={handleNavigate}
             onAddTaskForProject={(projectId) => {
               setPendingProjectId(projectId);
               handleNavigate('tasks');
@@ -573,7 +715,13 @@ const WorkspaceRouter: React.FC = () => {
       case 'files':
         return guardByCms('files', <FilesPage />);
       case 'finance':
-        return guardByCms('finance', <FinancePage />);
+        return guardByCms(
+          'finance',
+          <FinancePage
+            initialTab={(subPages.finance as FinanceTab | undefined) || 'invoices'}
+            onTabChange={(next) => syncSubPageUrl('finance', next)}
+          />,
+        );
       case 'approvals':
         return guardByCms('approvals', <ApprovalsPage searchQuery={searchQuery} />);
       case 'ichat':
@@ -587,13 +735,20 @@ const WorkspaceRouter: React.FC = () => {
       case 'notifications':
         return guardByCms(
           'notifications',
-          <NotificationsPage searchQuery={searchQuery} onNavigate={handleNavigate} />,
+          <NotificationsPage
+            searchQuery={searchQuery}
+            initialTab={(subPages.notifications as NotificationsTab | undefined) || 'inbox'}
+            onTabChange={(next) => syncSubPageUrl('notifications', next)}
+            onNavigate={handleNavigate}
+          />,
         );
       case 'team':
         return guardByCms(
           'team',
           <TeamPage
             searchQuery={searchQuery}
+            initialTab={subPages.team as TeamTab | undefined}
+            onTabChange={(next) => syncSubPageUrl('team', next)}
             initialUserUid={pendingUserUid}
             onConsumeInitialUser={() => setPendingUserUid(null)}
             onOpenClient={(clientId) => {
@@ -607,10 +762,21 @@ const WorkspaceRouter: React.FC = () => {
       case 'admin':
         return guardByCms(
           'admin',
-          <AdminControlPage initialSection={adminSection} onNavigate={handleNavigate} />,
+          <AdminControlPage
+            initialSection={(subPages.admin as AdminCmsTab | undefined) || 'branding'}
+            onSectionChange={(next) => syncSubPageUrl('admin', next)}
+            onNavigate={handleNavigate}
+          />,
         );
       case 'settings':
-        return guardByCms('settings', <SettingsPage />);
+        return guardByCms(
+          'settings',
+          <SettingsPage
+            initialTab={subPages.settings as SettingsTab | undefined}
+            onTabChange={(next) => syncSubPageUrl('settings', next)}
+            onOpenClientAccount={() => handleNavigate('clients')}
+          />,
+        );
       default:
         return <DashboardPage onNavigate={handleNavigate} />;
     }
@@ -619,12 +785,36 @@ const WorkspaceRouter: React.FC = () => {
   return (
     <AppShell
       activeTab={activeTab}
+      activeSubPage={subPages[activeTab]}
       onNavigate={handleNavigate}
       searchQuery={searchQuery}
-      onSearchChange={setSearchQuery}
+      onSearchChange={handleSearchChange}
     >
       {renderPage()}
     </AppShell>
+  );
+  };
+
+  return (
+    <>
+      {renderRouteContent()}
+      {!introSplashDone && (
+        <BrandLogoSplash
+          isReady={!loading && !emailLinkSubmitting}
+          statusText={emailLinkSubmitting ? 'Signing you in from your email link...' : 'Loading Client Portal...'}
+          onFinished={() => setIntroSplashDone(true)}
+        />
+      )}
+      {!isStrictApk && !isApkEmbed && (
+        <MobileApkPreviewModal
+          open={apkPreviewState.open}
+          onClose={closeApkPreview}
+          initialTab={apkPreviewState.tab ?? activeTab}
+          initialGuest={apkPreviewState.guest}
+          initialAuth={apkPreviewState.auth}
+        />
+      )}
+    </>
   );
 };
 

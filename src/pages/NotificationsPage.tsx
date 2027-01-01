@@ -26,6 +26,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../components/ui/Toast';
 import { AdminNotificationComposer } from '../components/notifications/AdminNotificationComposer';
 import { deleteDocumentById, updateDocumentFields } from '../services/firestoreService';
+import { useUrlQueryState } from '../utils/urlQuery';
 import {
   getBrowserNotificationPermission,
   getLocalAlertPrefs,
@@ -47,9 +48,13 @@ import {
   type NotificationSettings,
 } from '../types/crm';
 
+export type NotificationsTab = 'inbox' | 'broadcast' | 'rules';
+
 interface NotificationsPageProps {
   searchQuery?: string;
-  onNavigate: (tab: AppTab) => void;
+  initialTab?: NotificationsTab;
+  onTabChange?: (tab: NotificationsTab) => void;
+  onNavigate: (tab: AppTab, subPage?: string) => void;
 }
 
 type CategoryFilterKey =
@@ -169,6 +174,8 @@ function groupByDateBucket(items: CrmNotification[]) {
 
 export const NotificationsPage: React.FC<NotificationsPageProps> = ({
   searchQuery = '',
+  initialTab,
+  onTabChange,
   onNavigate,
 }) => {
   const { profile, authReady } = useAuth();
@@ -177,8 +184,25 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
 
   const isAdmin = profile ? isOwnerOrAdminRole(profile.role) : false;
 
-  const [viewTab, setViewTab] = useState<'inbox' | 'broadcast' | 'rules'>('inbox');
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilterKey>('all');
+  const resolveNotifTab = (candidate?: NotificationsTab): NotificationsTab => {
+    if (candidate === 'broadcast' && !isAdmin) return 'inbox';
+    return candidate || 'inbox';
+  };
+  const [viewTab, setViewTab] = useState<NotificationsTab>(() => resolveNotifTab(initialTab));
+
+  useEffect(() => {
+    if (initialTab) {
+      const next = resolveNotifTab(initialTab);
+      if (next !== viewTab) setViewTab(next);
+    }
+  }, [initialTab, isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const selectViewTab = (next: NotificationsTab) => {
+    const allowed = resolveNotifTab(next);
+    setViewTab(allowed);
+    onTabChange?.(allowed);
+  };
+  const [categoryFilter, setCategoryFilter] = useUrlQueryState<CategoryFilterKey>('ncat', 'all');
   const [localSearch, setLocalSearch] = useState('');
   const [notifications, setNotifications] = useState<CrmNotification[]>([]);
   const [loading, setLoading] = useState(true);
@@ -354,14 +378,14 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+          <div className="inline-flex items-center rounded-full bg-slate-100 dark:bg-slate-800 p-1 gap-1">
             <button
               type="button"
-              onClick={() => setViewTab('inbox')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+              onClick={() => selectViewTab('inbox')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                 viewTab === 'inbox'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Bell className="w-3.5 h-3.5" />
@@ -376,11 +400,11 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
             {isAdmin && (
               <button
                 type="button"
-                onClick={() => setViewTab('broadcast')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                onClick={() => selectViewTab('broadcast')}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                   viewTab === 'broadcast'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900 dark:hover:text-slate-100'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <Send className="w-3.5 h-3.5" />
@@ -390,11 +414,11 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
 
             <button
               type="button"
-              onClick={() => setViewTab('rules')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+              onClick={() => selectViewTab('rules')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                 viewTab === 'rules'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -407,8 +431,8 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
       {/* INBOX VIEW */}
       {viewTab === 'inbox' && (
         <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-5 items-start">
-          {/* Category Rail */}
-          <aside className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2 space-y-0.5">
+          {/* Category Filter Rail / Horizontal Strip */}
+          <aside className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2 flex lg:flex-col gap-1.5 lg:gap-1 overflow-x-auto no-scrollbar">
             {CATEGORY_FILTERS.map((cat) => {
               const Icon = cat.icon;
               const active = categoryFilter === cat.key;
@@ -418,18 +442,18 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                   key={cat.key}
                   type="button"
                   onClick={() => setCategoryFilter(cat.key)}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                  className={`shrink-0 lg:w-full flex items-center justify-between gap-2 px-4 py-2 min-h-[36px] rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                     active
-                      ? 'bg-accent-soft text-accent font-semibold'
+                      ? 'bg-accent-soft text-accent'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 truncate">
+                  <span className="flex items-center gap-2 truncate">
                     <Icon className="w-4 h-4 shrink-0" />
                     <span className="truncate">{cat.label}</span>
                   </span>
                   {count > 0 && (
-                    <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                    <span className="font-mono tabular-nums text-[11px] opacity-75">
                       {count}
                     </span>
                   )}
@@ -441,7 +465,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           {/* Feed Panel */}
           <div className="space-y-4 min-w-0">
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="relative flex-1 min-w-[200px]">
+              <div className="relative w-full sm:w-auto flex-1 min-w-0 sm:min-w-[200px]">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
@@ -760,7 +784,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
               <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={() => onNavigate('admin')}
+                  onClick={() => onNavigate('admin', 'smtp')}
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:underline"
                 >
                   <Mail className="w-3.5 h-3.5" />

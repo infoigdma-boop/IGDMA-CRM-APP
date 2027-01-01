@@ -131,7 +131,11 @@ export const FilesPage: React.FC = () => {
     }
   };
 
-  const clientName = (id: string) => clients.find((c) => c.id === id)?.name || id;
+  const clientName = (id: string) => {
+    const c = clients.find((x) => x.id === id);
+    if (!c) return id;
+    return c.primaryEmail ? `${c.name} (${c.primaryEmail})` : c.name;
+  };
   const projectName = (id?: string) => (id ? projects.find((p) => p.id === id)?.name || '' : '');
 
   const columns: ColumnDef<CrmFile>[] = [
@@ -242,7 +246,11 @@ export const FilesPage: React.FC = () => {
               className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
               <option value="">Select client...</option>
-              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.primaryEmail ? `${c.name} (${c.primaryEmail})` : c.name}
+                </option>
+              ))}
             </select>
           </div>
           <div>

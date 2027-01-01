@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowUpCircle,
   Bell,
   Briefcase,
   Building2,
   Camera,
   CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -50,8 +50,9 @@ import {
 } from '../../services/apkUpdateService';
 import {
   CLIENT_APK_ALLOWED_TABS,
-  ICLIENT_BOTTOM_TAB_IDS,
-  IS_CLIENT_APK,
+  sanitizeCustomApkBottomTabs,
+  useCustomApkBottomTabs,
+  useIsClientApk,
 } from '../../config/appMode';
 import {
   getNativeAppVersion,
@@ -59,6 +60,7 @@ import {
   openSafeExternalUrl,
 } from '../../utils/androidBridge';
 import { TopBar } from './TopBar';
+import { PullToRefresh } from '../ui/PullToRefresh';
 import { ProfilePhotoActionModal } from '../profile/ProfilePhotoActionModal';
 import {
   DEFAULT_MENU_ITEMS,
@@ -67,6 +69,7 @@ import {
   type AppTab,
   type UserRole,
 } from '../../types/crm';
+import { getSubPageMeta, getSubPagesForTab } from '../../config/navigation';
 
 interface NavItem {
   id: AppTab;
@@ -261,7 +264,8 @@ const BANNER_STYLES: Record<AnnouncementTone, string> = {
 
 interface AppShellProps {
   activeTab: AppTab;
-  onNavigate: (tab: AppTab) => void;
+  activeSubPage?: string;
+  onNavigate: (tab: AppTab, subPage?: string) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   children: React.ReactNode;
@@ -269,16 +273,22 @@ interface AppShellProps {
 
 export const AppShell: React.FC<AppShellProps> = ({
   activeTab,
+  activeSubPage,
   onNavigate,
   searchQuery,
   onSearchChange,
   children,
 }) => {
   const { profile, signOut } = useAuth();
+  const { isClientApk } = useIsClientApk();
   const { config, getMenuItemsForRole, getMobileTabsForRole } = useSiteConfig();
   const [collapsed, setCollapsed] = useState(false);
+  const [expandedParents, setExpandedParents] = useState<Partial<Record<AppTab, boolean>>>({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [customizingBottomBar, setCustomizingBottomBar] = useState(false);
+  const [editingSlotIdx, setEditingSlotIdx] = useState<0 | 1 | 2>(0);
+  const [customBottomTabs, saveCustomBottomTabs, resetCustomBottomTabs] = useCustomApkBottomTabs(profile?.uid);
   const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
   const [logoBroken, setLogoBroken] = useState(false);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
@@ -397,12 +407,12 @@ export const AppShell: React.FC<AppShellProps> = ({
   const visibleItems = useMemo(() => {
     if (!profile) return [];
     return getMenuItemsForRole(profile.role)
-      .filter((m) => !IS_CLIENT_APK || CLIENT_APK_ALLOWED_TABS.has(m.id))
+      .filter((m) => !isClientApk || CLIENT_APK_ALLOWED_TABS.has(m.id))
       .map((m) => ({
         ...m,
         icon: NAV_ICON_MAP.get(m.id) ?? LayoutDashboard,
       }));
-  }, [profile, getMenuItemsForRole]);
+  }, [profile, getMenuItemsForRole, isClientApk]);
 
   const activeItem =
     visibleItems.find((i) => i.id === activeTab) ||
@@ -411,25 +421,43 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const groups = Array.from(new Set(visibleItems.map((i) => i.section)));
 
+  const effectiveCustomBottomTabs = useMemo<[AppTab, AppTab, AppTab]>(() => {
+    const allowedPool = new Set<AppTab>(visibleItems.map((i) => i.id));
+    return sanitizeCustomApkBottomTabs(customBottomTabs, allowedPool);
+  }, [customBottomTabs, visibleItems]);
+
   const mobileBottomTabs = useMemo(() => {
     if (!profile) return [];
-    if (IS_CLIENT_APK) {
-      return ICLIENT_BOTTOM_TAB_IDS.map((id) => {
-        const match = visibleItems.find((item) => item.id === id) || NAV_ITEMS.find((item) => item.id === id);
-        if (!match) return null;
-        return {
-          id: match.id,
-          label: match.id === 'workdiary' ? 'Diary' : match.label.split(' ')[0],
-          icon: match.icon,
-        };
-      }).filter((x): x is { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> } => x !== null);
+    if (isClientApk) {
+      const slotIds: AppTab[] = ['feed', ...effectiveCustomBottomTabs];
+      return slotIds
+        .map((id) => {
+          const match = visibleItems.find((item) => item.id === id) || NAV_ITEMS.find((item) => item.id === id);
+          if (!match) return null;
+          return {
+            id: match.id,
+            label:
+              match.id === 'workdiary'
+                ? 'Diary'
+                : match.id === 'client_ai'
+                  ? 'AI'
+                  : match.id === 'notifications'
+                    ? 'Alerts'
+                    : match.label.split(' ')[0],
+            icon: match.icon,
+          };
+        })
+        .filter(
+          (x): x is { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> } =>
+            x !== null,
+        );
     }
     return getMobileTabsForRole(profile.role).map((m) => ({
       id: m.id,
       label: m.label.split(' ')[0],
       icon: NAV_ICON_MAP.get(m.id) ?? LayoutDashboard,
     }));
-  }, [profile, visibleItems, getMobileTabsForRole]);
+  }, [profile, visibleItems, getMobileTabsForRole, isClientApk, effectiveCustomBottomTabs]);
 
   const bottomTabIdSet = useMemo(
     () => new Set<AppTab>(mobileBottomTabs.map((t) => t.id)),
@@ -446,7 +474,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     [moreSheetItems],
   );
 
-  const isMoreTabActive = IS_CLIENT_APK && !bottomTabIdSet.has(activeTab);
+  const isMoreTabActive = isClientApk && !bottomTabIdSet.has(activeTab);
 
   const handleBannerAction = () => {
     const target = (config.announcement.ctaTarget || '').trim();
@@ -460,15 +488,22 @@ export const AppShell: React.FC<AppShellProps> = ({
     }
   };
 
+  const activeSubMeta = useMemo(
+    () => getSubPageMeta(activeTab, activeSubPage),
+    [activeTab, activeSubPage],
+  );
+
+  const toggleParentExpand = (tabId: AppTab) => {
+    setExpandedParents((prev) => ({
+      ...prev,
+      [tabId]: !(prev[tabId] ?? activeTab === tabId),
+    }));
+  };
+
   const openProfileSettings = () => {
-    try {
-      sessionStorage.setItem('igdma_settings_tab', 'profile');
-    } catch {
-      // Ignore storage errors
-    }
     setMoreSheetOpen(false);
     setMobileMenuOpen(false);
-    onNavigate('settings');
+    onNavigate('settings', 'profile');
   };
 
   const openHelpSupport = () => {
@@ -565,38 +600,78 @@ export const AppShell: React.FC<AppShellProps> = ({
                   {items.map((item) => {
                     const Icon = item.icon;
                     const isActive = activeTab === item.id;
+                    const subPages = profile ? getSubPagesForTab(item.id, profile.role) : [];
+                    const hasSubPages = !collapsed && subPages.length > 1;
+                    const isExpanded = expandedParents[item.id] ?? isActive;
+                    const currentSubId = activeSubPage || subPages[0]?.id;
                     return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => onNavigate(item.id)}
-                        title={collapsed ? item.label : undefined}
-                        className={`w-full flex items-center gap-2.5 h-9 rounded-lg text-sm transition-colors whitespace-nowrap ${
-                          collapsed ? 'justify-center px-0' : 'px-2.5'
-                        } ${
-                          isActive
-                            ? 'bg-accent-soft text-accent font-medium'
-                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
-                        }`}
-                      >
-                        <Icon className="w-4 h-4 shrink-0" />
-                        {!collapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
-                        {!collapsed && item.id === 'notifications' && unreadNotifsCount > 0 && (
-                          <span className="ml-auto px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono text-[10px] font-semibold tabular-nums">
-                            {unreadNotifsCount > 49 ? '49+' : unreadNotifsCount}
-                          </span>
+                      <div key={item.id}>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => onNavigate(item.id)}
+                            title={collapsed ? item.label : undefined}
+                            className={`flex-1 min-w-0 flex items-center gap-2.5 h-9 rounded-lg text-sm transition-colors whitespace-nowrap ${
+                              collapsed ? 'justify-center px-0' : 'px-2.5'
+                            } ${
+                              isActive
+                                ? 'bg-accent-soft text-accent font-medium'
+                                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4 shrink-0" />
+                            {!collapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+                            {!collapsed && item.id === 'notifications' && unreadNotifsCount > 0 && (
+                              <span className="ml-auto px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono text-[10px] font-semibold tabular-nums">
+                                {unreadNotifsCount > 49 ? '49+' : unreadNotifsCount}
+                              </span>
+                            )}
+                            {!collapsed && item.id === 'approvals' && pendingApprovalsCount > 0 && (
+                              <span className="ml-auto px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[10px] font-semibold tabular-nums">
+                                {pendingApprovalsCount}
+                              </span>
+                            )}
+                            {!collapsed && item.id === 'orders' && pendingOrdersCount > 0 && (
+                              <span className="ml-auto px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 font-mono text-[10px] font-semibold tabular-nums">
+                                {pendingOrdersCount}
+                              </span>
+                            )}
+                          </button>
+                          {hasSubPages && (
+                            <button
+                              type="button"
+                              onClick={() => toggleParentExpand(item.id)}
+                              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${item.label} pages`}
+                              className="w-7 h-9 shrink-0 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            >
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-0' : '-rotate-90'}`}
+                              />
+                            </button>
+                          )}
+                        </div>
+                        {hasSubPages && isExpanded && (
+                          <div className="mt-0.5 ml-4 pl-2.5 border-l border-slate-200 dark:border-slate-800 space-y-0.5 py-0.5">
+                            {subPages.map((sub) => {
+                              const subActive = isActive && currentSubId === sub.id;
+                              return (
+                                <button
+                                  key={sub.id}
+                                  type="button"
+                                  onClick={() => onNavigate(item.id, sub.id)}
+                                  className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs transition-colors truncate ${
+                                    subActive
+                                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold'
+                                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                                  }`}
+                                >
+                                  {sub.shortLabel || sub.label}
+                                </button>
+                              );
+                            })}
+                          </div>
                         )}
-                        {!collapsed && item.id === 'approvals' && pendingApprovalsCount > 0 && (
-                          <span className="ml-auto px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[10px] font-semibold tabular-nums">
-                            {pendingApprovalsCount}
-                          </span>
-                        )}
-                        {!collapsed && item.id === 'orders' && pendingOrdersCount > 0 && (
-                          <span className="ml-auto px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 font-mono text-[10px] font-semibold tabular-nums">
-                            {pendingOrdersCount}
-                          </span>
-                        )}
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -694,28 +769,71 @@ export const AppShell: React.FC<AppShellProps> = ({
                       .map((item) => {
                         const Icon = item.icon;
                         const isActive = activeTab === item.id;
+                        const subPages = profile ? getSubPagesForTab(item.id, profile.role) : [];
+                        const hasSubPages = subPages.length > 1;
+                        const isExpanded = expandedParents[item.id] ?? isActive;
+                        const currentSubId = activeSubPage || subPages[0]?.id;
                         return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              onNavigate(item.id);
-                              setMobileMenuOpen(false);
-                            }}
-                            className={`w-full flex items-center gap-3 min-h-[44px] px-3 rounded-lg text-sm transition-colors ${
-                              isActive
-                                ? 'bg-accent-soft text-accent font-medium'
-                                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            <Icon className="w-4 h-4 shrink-0" />
-                            <span className="flex-1 text-left">{item.label}</span>
-                            {item.id === 'notifications' && unreadNotifsCount > 0 && (
-                              <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono text-[10px] font-semibold tabular-nums">
-                                {unreadNotifsCount > 49 ? '49+' : unreadNotifsCount}
-                              </span>
+                          <div key={item.id}>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onNavigate(item.id);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={`flex-1 min-w-0 flex items-center gap-3 min-h-[44px] px-3 rounded-lg text-sm transition-colors ${
+                                  isActive
+                                    ? 'bg-accent-soft text-accent font-medium'
+                                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <Icon className="w-4 h-4 shrink-0" />
+                                <span className="flex-1 text-left truncate">{item.label}</span>
+                                {item.id === 'notifications' && unreadNotifsCount > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono text-[10px] font-semibold tabular-nums">
+                                    {unreadNotifsCount > 49 ? '49+' : unreadNotifsCount}
+                                  </span>
+                                )}
+                              </button>
+                              {hasSubPages && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleParentExpand(item.id)}
+                                  aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${item.label} pages`}
+                                  className="min-w-[40px] min-h-[44px] rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                >
+                                  <ChevronDown
+                                    className={`w-4 h-4 transition-transform ${isExpanded ? 'rotate-0' : '-rotate-90'}`}
+                                  />
+                                </button>
+                              )}
+                            </div>
+                            {hasSubPages && isExpanded && (
+                              <div className="mt-0.5 ml-5 pl-3 border-l border-slate-200 dark:border-slate-800 space-y-0.5 py-1">
+                                {subPages.map((sub) => {
+                                  const subActive = isActive && currentSubId === sub.id;
+                                  return (
+                                    <button
+                                      key={sub.id}
+                                      type="button"
+                                      onClick={() => {
+                                        onNavigate(item.id, sub.id);
+                                        setMobileMenuOpen(false);
+                                      }}
+                                      className={`w-full text-left px-3 py-2 min-h-[38px] rounded-lg text-xs transition-colors truncate ${
+                                        subActive
+                                          ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold'
+                                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                                      }`}
+                                    >
+                                      {sub.shortLabel || sub.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
                             )}
-                          </button>
+                          </div>
                         );
                       })}
                   </div>
@@ -761,18 +879,30 @@ export const AppShell: React.FC<AppShellProps> = ({
       <div className="flex-1 flex flex-col min-w-0">
         <TopBar
           pageTitle={activeItem.label}
+          subPageTitle={activeSubMeta?.label}
           sectionLabel={activeItem.section}
           searchQuery={searchQuery}
           onSearchChange={onSearchChange}
           onNavigate={onNavigate}
+          onBackToParent={activeSubMeta ? () => onNavigate(activeTab) : undefined}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
-        <main className="flex-1 px-0 md:px-6 pt-0 pb-[60px] md:py-5 md:pb-8 min-w-0 max-w-[1440px] w-full mx-auto space-y-0 md:space-y-5">
+        <main
+          className={`flex-1 min-w-0 w-full md:pb-8 ${
+            activeTab === 'ichat'
+              ? 'px-0 pt-0 pb-[calc(60px+env(safe-area-inset-bottom,0px))] space-y-0'
+              : activeTab === 'feed'
+                ? 'px-0 pt-0 pb-[calc(72px+env(safe-area-inset-bottom,0px))] space-y-0'
+                : 'px-0 md:px-6 pt-0 pb-[calc(72px+env(safe-area-inset-bottom,0px))] md:py-5 max-w-[1440px] mx-auto space-y-0 md:space-y-5'
+          }`}
+        >
           {isOffline && (
             <div
               role="status"
               aria-live="polite"
-              className="no-print mx-3 mt-2 md:mx-0 md:mt-0 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-4 py-2.5 flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-200"
+              className={`no-print rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-4 py-2.5 flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-200 ${
+                activeTab === 'feed' ? 'mx-3 my-2 md:mx-6 md:my-2.5' : 'mx-3 mt-2 md:mx-0 md:mt-0'
+              }`}
             >
               <WifiOff className="w-4 h-4 shrink-0" />
               <p className="leading-snug">
@@ -782,9 +912,9 @@ export const AppShell: React.FC<AppShellProps> = ({
           )}
           {config.announcement.enabled && config.announcement.message.trim() && (
             <div
-              className={`no-print mx-3 mt-2 md:mx-0 md:mt-0 rounded-xl border px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
-                BANNER_STYLES[config.announcement.tone]
-              }`}
+              className={`no-print rounded-xl border px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                activeTab === 'feed' ? 'mx-3 my-2 md:mx-6 md:my-2.5' : 'mx-3 mt-2 md:mx-0 md:mt-0'
+              } ${BANNER_STYLES[config.announcement.tone]}`}
             >
               <div className="flex items-start sm:items-center gap-2 min-w-0">
                 <Megaphone className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
@@ -801,14 +931,16 @@ export const AppShell: React.FC<AppShellProps> = ({
               )}
             </div>
           )}
-          <div className={activeTab === 'feed' ? '' : 'px-3.5 py-3 md:p-0'}>
-            {children}
-          </div>
+          <PullToRefresh disabled={activeTab === 'ichat'}>
+            <div className={activeTab === 'feed' || activeTab === 'ichat' ? (activeTab === 'ichat' ? 'px-0 md:px-0 py-0' : '') : 'px-3.5 py-3 md:p-0'}>
+              {children}
+            </div>
+          </PullToRefresh>
         </main>
       </div>
 
       {/* Mobile Bottom Navigation Bar */}
-      {IS_CLIENT_APK ? (
+      {isClientApk ? (
         <>
           <nav
             aria-label="iClient bottom navigation"
@@ -864,13 +996,9 @@ export const AppShell: React.FC<AppShellProps> = ({
                   }`}
                 >
                   <LayoutGrid className="w-[20px] h-[20px]" />
-                  {(unreadNotifsCount > 0 || apkUpdate?.hasUpdate) && (
+                  {unreadNotifsCount > 0 && (
                     <span className="absolute -top-1 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white font-mono text-[9px] font-semibold tabular-nums flex items-center justify-center">
-                      {unreadNotifsCount > 0
-                        ? unreadNotifsCount > 9
-                          ? '9+'
-                          : unreadNotifsCount
-                        : '↑'}
+                      {unreadNotifsCount > 9 ? '9+' : unreadNotifsCount}
                     </span>
                   )}
                 </span>
@@ -949,98 +1077,176 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </div>
 
                 <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-                  {moreSheetGroups.map((section) => {
-                    const items = moreSheetItems.filter((i) => i.section === section);
-                    return (
-                      <div key={section} className="space-y-2.5">
-                        <p className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                          {section}
-                        </p>
-                        <div className="grid grid-cols-2 gap-2.5">
-                          {items.map((item) => {
-                            const Icon = item.icon;
-                            const isActive = activeTab === item.id;
-                            return (
-                              <button
-                                key={item.id}
-                                type="button"
-                                onClick={() => {
-                                  setMoreSheetOpen(false);
-                                  onNavigate(item.id);
-                                }}
-                                className={`min-h-[56px] px-4 py-3 rounded-2xl border text-left flex items-center gap-3 transition-colors ${
-                                  isActive
-                                    ? 'bg-slate-900 dark:bg-sky-950/60 border-slate-900 dark:border-sky-700 text-white dark:text-sky-200'
-                                    : 'bg-slate-50/80 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                                }`}
-                              >
-                                <Icon className="w-5 h-5 shrink-0" />
-                                <span className="text-[13px] font-semibold truncate flex-1">{item.label}</span>
-                                {item.id === 'notifications' && unreadNotifsCount > 0 && (
-                                  <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white font-mono text-[10px] font-semibold tabular-nums">
-                                    {unreadNotifsCount > 49 ? '49+' : unreadNotifsCount}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
+                  {customizingBottomBar ? (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                            Customize Last 3 Bottom Icons
+                          </h3>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Feed (left) and More (right) stay fixed. Pick any 3 quick shortcuts for slots 2–4.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => resetCustomBottomTabs()}
+                          className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline shrink-0"
+                        >
+                          Reset Default
+                        </button>
+                      </div>
+
+                      {/* Live 5-Slot Preview Selector */}
+                      <div className="grid grid-cols-5 gap-1.5 p-2 rounded-2xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+                        <div className="min-h-[54px] rounded-xl bg-white/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/70 flex flex-col items-center justify-center gap-0.5 opacity-75">
+                          <Home className="w-4 h-4 text-slate-500" />
+                          <span className="text-[10px] font-semibold text-slate-500">Feed</span>
+                          <span className="text-[8px] uppercase tracking-wider text-slate-400">Fixed</span>
+                        </div>
+
+                        {effectiveCustomBottomTabs.map((slotId, idx) => {
+                          const meta = visibleItems.find((i) => i.id === slotId) || NAV_ITEMS.find((i) => i.id === slotId);
+                          const SlotIcon = meta?.icon || LayoutDashboard;
+                          const isEditing = editingSlotIdx === idx;
+                          return (
+                            <button
+                              key={`slot-${idx}`}
+                              type="button"
+                              onClick={() => setEditingSlotIdx(idx as 0 | 1 | 2)}
+                              className={`min-h-[54px] px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all ${
+                                isEditing
+                                  ? 'bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-500 shadow-xs'
+                                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              <SlotIcon className="w-4 h-4" />
+                              <span className="text-[10px] font-semibold truncate max-w-full">
+                                {meta?.id === 'workdiary'
+                                  ? 'Diary'
+                                  : meta?.id === 'client_ai'
+                                    ? 'AI'
+                                    : meta?.label.split(' ')[0] || slotId}
+                              </span>
+                              <span className={`text-[8px] uppercase tracking-wider ${isEditing ? 'text-white/80' : 'text-blue-600 dark:text-blue-400'}`}>
+                                Slot {idx + 2}
+                              </span>
+                            </button>
+                          );
+                        })}
+
+                        <div className="min-h-[54px] rounded-xl bg-white/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/70 flex flex-col items-center justify-center gap-0.5 opacity-75">
+                          <LayoutGrid className="w-4 h-4 text-slate-500" />
+                          <span className="text-[10px] font-semibold text-slate-500">More</span>
+                          <span className="text-[8px] uppercase tracking-wider text-slate-400">Fixed</span>
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
 
-                <div className="px-5 py-4 border-t border-slate-100 dark:border-slate-800 shrink-0 space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreSheetOpen(false);
-                      requestOpenApkUpdateModal(true, true);
-                    }}
-                    className={`w-full min-h-[60px] px-4 py-3 rounded-2xl border text-left flex items-center justify-between gap-3 transition-colors ${
-                      apkUpdate?.hasUpdate
-                        ? 'border-blue-300 dark:border-blue-800 bg-blue-50/80 dark:bg-blue-950/40 text-slate-900 dark:text-slate-100 hover:bg-blue-100/70 dark:hover:bg-blue-950/60'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                          apkUpdate?.hasUpdate
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        {apkUpdate?.hasUpdate ? (
-                          <ArrowUpCircle className="w-5 h-5" />
-                        ) : (
-                          <RefreshCw className="w-5 h-5" />
-                        )}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold truncate">
-                          {apkUpdate?.hasUpdate && apkUpdate.bestUpdate
-                            ? `App Update Ready · v${apkUpdate.bestUpdate.version}`
-                            : 'App Updates'}
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Choose Icon for Slot {editingSlotIdx + 2}
                         </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
-                          {apkUpdate?.hasUpdate && apkUpdate.bestUpdate
-                            ? `${apkUpdate.bestUpdate.source === 'github' ? 'GitHub Release' : 'Firebase'} · Tap to update`
-                            : `v${apkUpdate?.installedVersion || getNativeAppVersion()?.versionName || CURRENT_APK_VERSION} · Check GitHub & Firebase`}
-                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {visibleItems
+                            .filter((item) => item.id !== 'feed')
+                            .map((item) => {
+                              const Icon = item.icon;
+                              const activeSlot = effectiveCustomBottomTabs[editingSlotIdx] === item.id;
+                              const inOtherSlotIdx = effectiveCustomBottomTabs.findIndex(
+                                (id, idx) => id === item.id && idx !== editingSlotIdx,
+                              );
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const next: [AppTab, AppTab, AppTab] = [...effectiveCustomBottomTabs] as [
+                                      AppTab,
+                                      AppTab,
+                                      AppTab,
+                                    ];
+                                    const prevAtEditing = next[editingSlotIdx];
+                                    if (inOtherSlotIdx !== -1) {
+                                      next[inOtherSlotIdx] = prevAtEditing;
+                                    }
+                                    next[editingSlotIdx] = item.id;
+                                    saveCustomBottomTabs(next);
+                                  }}
+                                  className={`min-h-[46px] px-3 py-2 rounded-xl border text-left flex items-center gap-2.5 transition-colors ${
+                                    activeSlot
+                                      ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                                      : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                  }`}
+                                >
+                                  <Icon className="w-4 h-4 shrink-0" />
+                                  <span className="text-xs font-semibold truncate flex-1">{item.label}</span>
+                                  {inOtherSlotIdx !== -1 && (
+                                    <span className="text-[10px] font-mono opacity-75">
+                                      #{inOtherSlotIdx + 2}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                        </div>
                       </div>
                     </div>
-                    <span
-                      className={`shrink-0 text-xs font-semibold whitespace-nowrap ${
-                        apkUpdate?.hasUpdate
-                          ? 'text-blue-600 dark:text-blue-400'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {apkUpdate?.hasUpdate ? 'Update' : 'Check'}
-                    </span>
-                  </button>
+                  ) : (
+                    moreSheetGroups.map((section) => {
+                      const items = moreSheetItems.filter((i) => i.section === section);
+                      return (
+                        <div key={section} className="space-y-2.5">
+                          <p className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                            {section}
+                          </p>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            {items.map((item) => {
+                              const Icon = item.icon;
+                              const isActive = activeTab === item.id;
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setMoreSheetOpen(false);
+                                    onNavigate(item.id);
+                                  }}
+                                  className={`min-h-[56px] px-4 py-3 rounded-2xl border text-left flex items-center gap-3 transition-colors ${
+                                    isActive
+                                      ? 'bg-slate-900 dark:bg-sky-950/60 border-slate-900 dark:border-sky-700 text-white dark:text-sky-200'
+                                      : 'bg-slate-50/80 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                  }`}
+                                >
+                                  <Icon className="w-5 h-5 shrink-0" />
+                                  <span className="text-[13px] font-semibold truncate flex-1">{item.label}</span>
+                                  {item.id === 'notifications' && unreadNotifsCount > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white font-mono text-[10px] font-semibold tabular-nums">
+                                      {unreadNotifsCount > 49 ? '49+' : unreadNotifsCount}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
 
+                <div className="px-5 py-4 border-t border-slate-100 dark:border-slate-800 shrink-0 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setCustomizingBottomBar((prev) => !prev)}
+                    className={`w-full min-h-[42px] px-4 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
+                      customizingBottomBar
+                        ? 'bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>{customizingBottomBar ? 'Done Customizing Bottom Bar' : 'Customize Last 3 Bottom Icons'}</span>
+                  </button>
                   <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
@@ -1069,6 +1275,25 @@ export const AppShell: React.FC<AppShellProps> = ({
                   >
                     <LogOut className="w-4 h-4 shrink-0" />
                     <span>Sign Out of iClient</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreSheetOpen(false);
+                      requestOpenApkUpdateModal(true, true);
+                    }}
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200/80 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/50 flex items-center justify-between gap-2 transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0 truncate">
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate font-mono tabular-nums">
+                        App v{apkUpdate?.installedVersion || getNativeAppVersion()?.versionName || CURRENT_APK_VERSION}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[11px] font-medium whitespace-nowrap">
+                      Check updates
+                    </span>
                   </button>
                 </div>
               </div>

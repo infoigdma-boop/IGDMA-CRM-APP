@@ -32,6 +32,7 @@ import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
 import { getEffectiveClientIds } from '../utils/clientScope';
+import { useUrlQueryState } from '../utils/urlQuery';
 import {
   DEFAULT_PAYMENT_CONFIG,
   isFinanceOrAdminRole,
@@ -43,6 +44,7 @@ import {
   type CrmClient,
   type CrmOrder,
   type CrmStaffPublic,
+  type CrmUser,
   type OrderStatus,
   type PaymentConfig,
 } from '../types/crm';
@@ -69,9 +71,10 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   const [orders, setOrders] = useState<CrmOrder[]>([]);
   const [clients, setClients] = useState<CrmClient[]>([]);
   const [staff, setStaff] = useState<CrmStaffPublic[]>([]);
+  const [staffEmailMap, setStaffEmailMap] = useState<Map<string, string>>(new Map());
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All');
+  const [statusFilter, setStatusFilter] = useUrlQueryState<'All' | OrderStatus>('ostatus', 'All');
 
   const [selectedOrder, setSelectedOrder] = useState<CrmOrder | null>(null);
   const [saving, setSaving] = useState(false);
@@ -100,7 +103,16 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             );
             setOrders(sorted);
           }),
-          listCollectionPage<CrmClient>('crm_clients', [], 100).then((r) => setClients(r.items))
+          listCollectionPage<CrmClient>('crm_clients', [], 100).then((r) => setClients(r.items)),
+          listCollectionPage<CrmUser>('crm_users', [], 150)
+            .then((r) => {
+              const map = new Map<string, string>();
+              for (const u of r.items) {
+                if (u.uid && u.email) map.set(u.uid, u.email);
+              }
+              setStaffEmailMap(map);
+            })
+            .catch(() => setStaffEmailMap(new Map()))
         );
       } else {
         const clientOrderJobs: Promise<CrmOrder[]>[] = [
@@ -612,7 +624,13 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                 {client?.name || o.orderedByName}
               </p>
             )}
-            <p className="text-[11px] text-slate-500 truncate max-w-[190px]">{o.orderedByEmail}</p>
+            <p className="text-[11px] text-slate-500 truncate max-w-[220px]">
+              {o.orderedByEmail}
+              {client?.primaryEmail &&
+              client.primaryEmail.toLowerCase() !== (o.orderedByEmail || '').toLowerCase()
+                ? ` · Account: ${client.primaryEmail}`
+                : ''}
+            </p>
           </div>
         );
       },
@@ -620,11 +638,19 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     {
       key: 'manager',
       header: 'Assignee',
-      render: (o) => (
-        <span className="text-xs text-slate-600 dark:text-slate-300">
-          {o.assignedManagerUid ? staffMap.get(o.assignedManagerUid)?.displayName || 'Staff' : 'Unassigned'}
-        </span>
-      ),
+      render: (o) => {
+        if (!o.assignedManagerUid) {
+          return <span className="text-xs text-slate-600 dark:text-slate-300">Unassigned</span>;
+        }
+        const name = staffMap.get(o.assignedManagerUid)?.displayName || 'Staff';
+        const email = isStaff ? staffEmailMap.get(o.assignedManagerUid) : undefined;
+        return (
+          <div className="min-w-0">
+            <p className="text-xs text-slate-600 dark:text-slate-300 truncate">{name}</p>
+            {email && <p className="text-[11px] text-slate-500 truncate max-w-[180px]">{email}</p>}
+          </div>
+        );
+      },
     },
     {
       key: 'priceUsd',
@@ -745,7 +771,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       </div>
 
       {/* Status Filter Bar */}
-      <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-lg overflow-x-auto max-w-full">
+      <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-full overflow-x-auto max-w-full no-scrollbar">
         {(['All', ...ORDER_STATUSES] as const).map((st) => {
           const count = st === 'All' ? orders.length : orders.filter((o) => o.status === st).length;
           return (
@@ -753,7 +779,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               key={st}
               type="button"
               onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`px-4 py-2 min-h-[36px] rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                 statusFilter === st
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -836,6 +862,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                   className="px-3 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-75"
                 >
                   Client: {clientMap.get(selectedOrder.clientId)?.name}
+                  {clientMap.get(selectedOrder.clientId)?.primaryEmail
+                    ? ` · ${clientMap.get(selectedOrder.clientId)?.primaryEmail}`
+                    : ''}
                 </button>
               )}
               {selectedOrder.projectId && onNavigate && (
@@ -1044,6 +1073,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                       {staff.map((m) => (
                         <option key={m.uid} value={m.uid}>
                           {m.displayName} ({m.role})
+                          {staffEmailMap.get(m.uid) ? ` · ${staffEmailMap.get(m.uid)}` : ''}
                         </option>
                       ))}
                     </select>

@@ -250,39 +250,119 @@ export interface CrmSettings {
   updatedAt?: Timestamp | null;
 }
 
+export interface ContactChannelEntry {
+  label: string;
+  value: string;
+  primary?: boolean;
+}
+
+export type LeadType = 'person' | 'business';
+export type ClientAccountTier = 'Standard' | 'Growth' | 'VIP' | 'Enterprise';
+export type ClientHealthStatus = 'Healthy' | 'Watch' | 'At Risk';
+
 export interface CrmCompany {
   id: string;
   name: string;
   website?: string;
   industry?: string;
+  companySize?: LeadCompanySize;
   country?: string;
+  city?: string;
+  address?: string;
+  email?: string;
+  phone?: string;
+  emails?: ContactChannelEntry[];
+  phones?: ContactChannelEntry[];
+  linkedinUrl?: string;
+  clientId?: string;
+  leadIds?: string[];
+  tags?: string[];
+  notes?: string;
   ownerUid: string;
+  updatedAt?: Timestamp | null;
   createdAt: Timestamp | null;
 }
 
 export interface CrmContact {
   id: string;
   companyId: string;
+  companyName?: string;
+  profileType?: 'person' | 'business_contact';
   name: string;
+  jobTitle?: string;
+  role?: string;
   email: string;
   phone?: string;
-  role?: string;
+  whatsapp?: string;
+  emails?: ContactChannelEntry[];
+  phones?: ContactChannelEntry[];
+  linkedinUrl?: string;
+  country?: string;
+  city?: string;
+  clientId?: string;
+  leadIds?: string[];
+  tags?: string[];
+  notes?: string;
   ownerUid: string;
+  updatedAt?: Timestamp | null;
   createdAt: Timestamp | null;
 }
 
+export type LeadAuthority = 'Decision Maker' | 'Champion' | 'Influencer' | 'Researcher';
+export type LeadTimeline = 'Immediate' | 'This Quarter' | '3-6 Months' | 'Exploratory';
+export type LeadServiceInterest =
+  | 'SEO'
+  | 'Paid Ads'
+  | 'CRO'
+  | 'Social Media'
+  | 'Web Dev'
+  | 'Full Funnel'
+  | 'AI & Automation'
+  | 'Other';
+export type LeadCompanySize = '1-10' | '11-50' | '51-200' | '201+';
+
 export interface CrmLead {
   id: string;
+  leadType?: LeadType;
   name: string;
   companyName: string;
   email: string;
   phone?: string;
+  emails?: ContactChannelEntry[];
+  phones?: ContactChannelEntry[];
+  contactId?: string;
+  companyId?: string;
+  convertedClientId?: string;
+  convertedAt?: Timestamp | null;
+  country?: string;
+  city?: string;
+  useCase?: string;
+  tags?: string[];
   source: string;
   estMonthlyBudgetUsd: number;
   estTraffic?: number;
   status: LeadStatus;
   ownerUid: string;
   notes?: string;
+  // Experienced Marketer Qualification (BANT, Attribution & Scoring)
+  jobTitle?: string;
+  websiteUrl?: string;
+  industry?: string;
+  companySize?: LeadCompanySize;
+  serviceInterest?: LeadServiceInterest;
+  painPoints?: string;
+  budgetConfirmed?: boolean;
+  authorityLevel?: LeadAuthority;
+  timelineUrgency?: LeadTimeline;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  landingPage?: string;
+  leadScore?: number;
+  scoreOverride?: boolean;
+  followUpDate?: string;
+  disqualifiedReason?: string;
+  updatedAt?: Timestamp | null;
   createdAt: Timestamp | null;
 }
 
@@ -370,11 +450,28 @@ export interface CrmClient {
   id: string;
   name: string;
   companyId?: string;
+  primaryContactId?: string;
   primaryEmail: string;
+  primaryPhone?: string;
+  emails?: ContactChannelEntry[];
+  phones?: ContactChannelEntry[];
+  websiteUrl?: string;
+  industry?: string;
+  companySize?: LeadCompanySize;
+  city?: string;
+  billingAddress?: string;
+  sourceLeadId?: string;
+  accountTier?: ClientAccountTier;
+  healthStatus?: ClientHealthStatus;
+  accountManagerUid?: string;
+  renewalDate?: string;
+  tags?: string[];
+  internalAdminNotes?: string;
   country: string;
   currency: Currency;
   status: ClientStatus;
   totalRetainerUsd: number;
+  updatedAt?: Timestamp | null;
   createdAt: Timestamp | null;
 }
 
@@ -762,11 +859,156 @@ export const DEAL_STAGES: DealStage[] = [
 
 export const LEAD_STATUSES: LeadStatus[] = [
   'New',
-  'Qualified',
   'Contacted',
+  'Qualified',
   'Converted',
   'Disqualified',
 ];
+
+export const LEAD_AUTHORITIES: LeadAuthority[] = [
+  'Decision Maker',
+  'Champion',
+  'Influencer',
+  'Researcher',
+];
+
+export const LEAD_TIMELINES: LeadTimeline[] = [
+  'Immediate',
+  'This Quarter',
+  '3-6 Months',
+  'Exploratory',
+];
+
+export const LEAD_SERVICE_INTERESTS: LeadServiceInterest[] = [
+  'SEO',
+  'Paid Ads',
+  'CRO',
+  'Social Media',
+  'Web Dev',
+  'Full Funnel',
+  'AI & Automation',
+  'Other',
+];
+
+export const LEAD_COMPANY_SIZES: LeadCompanySize[] = ['1-10', '11-50', '51-200', '201+'];
+
+export const LEAD_SOURCES = [
+  'Inbound Web',
+  'Google Ads',
+  'Meta Ads',
+  'LinkedIn',
+  'Referral',
+  'Cold Outreach',
+  'Partner',
+] as const;
+
+export interface LeadScoreBreakdown {
+  score: number;
+  tier: 'Hot' | 'Warm' | 'Cold';
+  bantCount: number;
+  bantChecks: {
+    budget: boolean;
+    authority: boolean;
+    need: boolean;
+    timeline: boolean;
+  };
+  breakdown: {
+    budget: number;
+    authority: number;
+    timeline: number;
+    need: number;
+    intent: number;
+  };
+}
+
+export function computeLeadScore(lead: Partial<CrmLead>): LeadScoreBreakdown {
+  const monthlyBudget = Math.max(0, Number(lead.estMonthlyBudgetUsd) || 0);
+  let budgetPts = 0;
+  if (monthlyBudget >= 10000) budgetPts = 25;
+  else if (monthlyBudget >= 5000) budgetPts = 20;
+  else if (monthlyBudget >= 2500) budgetPts = 15;
+  else if (monthlyBudget >= 1000) budgetPts = 10;
+  else if (monthlyBudget > 0) budgetPts = 5;
+  if (lead.budgetConfirmed) budgetPts += 5;
+  budgetPts = Math.min(30, budgetPts);
+
+  const authorityPts =
+    lead.authorityLevel === 'Decision Maker'
+      ? 20
+      : lead.authorityLevel === 'Champion'
+        ? 14
+        : lead.authorityLevel === 'Influencer'
+          ? 10
+          : lead.authorityLevel === 'Researcher'
+            ? 4
+            : 0;
+
+  const timelinePts =
+    lead.timelineUrgency === 'Immediate'
+      ? 20
+      : lead.timelineUrgency === 'This Quarter'
+        ? 15
+        : lead.timelineUrgency === '3-6 Months'
+          ? 8
+          : lead.timelineUrgency === 'Exploratory'
+            ? 3
+            : 0;
+
+  let needPts = 0;
+  if (lead.serviceInterest) needPts += 5;
+  if (lead.painPoints && lead.painPoints.trim().length >= 12) needPts += 7;
+  else if (lead.painPoints && lead.painPoints.trim().length > 0) needPts += 4;
+  if (lead.websiteUrl && lead.websiteUrl.trim().length > 0) needPts += 3;
+  needPts = Math.min(15, needPts);
+
+  let intentPts = 0;
+  const highIntentSources = new Set(['Inbound Web', 'Referral', 'Google Ads', 'Meta Ads', 'LinkedIn']);
+  if (lead.source && highIntentSources.has(lead.source)) intentPts += 6;
+  else if (lead.source) intentPts += 3;
+  if ((lead.utmSource && lead.utmSource.trim()) || (lead.utmCampaign && lead.utmCampaign.trim())) {
+    intentPts += 4;
+  }
+  const traffic = Math.max(0, Number(lead.estTraffic) || 0);
+  if (traffic >= 10000) intentPts += 5;
+  else if (traffic >= 1000) intentPts += 3;
+  else if (traffic > 0) intentPts += 1;
+  intentPts = Math.min(15, intentPts);
+
+  const computed = Math.max(0, Math.min(100, budgetPts + authorityPts + timelinePts + needPts + intentPts));
+  const finalScore =
+    lead.scoreOverride && typeof lead.leadScore === 'number'
+      ? Math.max(0, Math.min(100, Math.round(lead.leadScore)))
+      : computed;
+
+  const bantChecks = {
+    budget: Boolean(lead.budgetConfirmed || monthlyBudget >= 1000),
+    authority: Boolean(lead.authorityLevel),
+    need: Boolean(lead.serviceInterest || (lead.painPoints && lead.painPoints.trim().length > 0)),
+    timeline: Boolean(lead.timelineUrgency),
+  };
+  const bantCount =
+    (bantChecks.budget ? 1 : 0) +
+    (bantChecks.authority ? 1 : 0) +
+    (bantChecks.need ? 1 : 0) +
+    (bantChecks.timeline ? 1 : 0);
+
+  const tier: 'Hot' | 'Warm' | 'Cold' =
+    finalScore >= 70 ? 'Hot' : finalScore >= 40 ? 'Warm' : 'Cold';
+
+  return {
+    score: finalScore,
+    tier,
+    bantCount,
+    bantChecks,
+    breakdown: {
+      budget: budgetPts,
+      authority: authorityPts,
+      timeline: timelinePts,
+      need: needPts,
+      intent: intentPts,
+    },
+  };
+}
 
 export const WEBSITE_AUDIT_STATUSES: WebsiteAuditStatus[] = [
   'Pending Review',

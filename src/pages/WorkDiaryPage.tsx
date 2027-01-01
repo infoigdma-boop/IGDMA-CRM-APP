@@ -23,11 +23,13 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { IS_CLIENT_APK } from '../config/appMode';
+import { useIsClientApk } from '../config/appMode';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../components/ui/Toast';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { APP_REFRESH_EVENT } from '../components/ui/PullToRefresh';
+import { useUrlQueryState } from '../utils/urlQuery';
 import {
   deleteDocumentById,
   documentId,
@@ -49,10 +51,11 @@ import {
   type CrmStaffPublic,
   type CrmTask,
   type CrmTimeSession,
+  type CrmUser,
 } from '../types/crm';
 
 interface WorkDiaryPageProps {
-  onNavigate?: (tab: AppTab) => void;
+  onNavigate?: (tab: AppTab, subPage?: string) => void;
 }
 
 function formatDayKey(date: Date): string {
@@ -122,6 +125,7 @@ function dedupeById<T extends { id: string }>(items: T[]): T[] {
 
 export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
   const { firebaseUser, profile, setDesktopPassword } = useAuth();
+  const { isClientApk } = useIsClientApk();
   const { formatMoney } = useTheme();
   const { showToast } = useToast();
 
@@ -130,7 +134,7 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
   const canViewAllStaff = Boolean(profile && (isAdmin || profile.role === 'Manager'));
 
   const [selectedDate, setSelectedDate] = useState<string>(() => formatDayKey(new Date()));
-  const [projectFilter, setProjectFilter] = useState<string>('All');
+  const [projectFilter, setProjectFilter] = useUrlQueryState<string>('project', 'All');
   const [clientFilter, setClientFilter] = useState<string>('All');
   const [memberFilter, setMemberFilter] = useState<string>('All');
   const [sessionFilter, setSessionFilter] = useState<string>('All');
@@ -138,6 +142,7 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
   const [projects, setProjects] = useState<CrmProject[]>([]);
   const [clients, setClients] = useState<CrmClient[]>([]);
   const [staff, setStaff] = useState<CrmStaffPublic[]>([]);
+  const [userEmailMap, setUserEmailMap] = useState<Map<string, string>>(new Map());
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [sessions, setSessions] = useState<CrmTimeSession[]>([]);
   const [screenshots, setScreenshots] = useState<CrmScreenshot[]>([]);
@@ -257,7 +262,7 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
 
       try {
         if (canViewAllStaff) {
-          const [pRes, cRes, stRes, tRes, sessItems, shotItems] = await Promise.all([
+          const [pRes, cRes, stRes, uRes, tRes, sessItems, shotItems] = await Promise.all([
             listCollectionPage<CrmProject>('crm_projects', [], 150).catch((err) => {
               recordQueryErr('Projects', err);
               return { items: [] as CrmProject[] };
@@ -269,6 +274,9 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
             listCollectionPage<CrmStaffPublic>('crm_staff_public', [], 100).catch(() => ({
               items: [] as CrmStaffPublic[],
             })),
+            listCollectionPage<CrmUser>('crm_users', [], 150).catch(() => ({
+              items: [] as CrmUser[],
+            })),
             listCollectionPage<CrmTask>('crm_tasks', [], 250).catch(() => ({
               items: [] as CrmTask[],
             })),
@@ -278,6 +286,11 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
           setProjects(pRes.items);
           setClients(cRes.items);
           setStaff(stRes.items.filter((m) => isStaffRole(m.role)));
+          const emailMap = new Map<string, string>();
+          for (const u of uRes.items) {
+            if (u.uid && u.email) emailMap.set(u.uid, u.email);
+          }
+          setUserEmailMap(emailMap);
           setTasks(tRes.items);
           setSessions(sessItems);
           setScreenshots(shotItems);
@@ -299,6 +312,9 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
           setProjects(pRes.items);
           setClients(cRes.items);
           setStaff([{ uid: profile.uid, displayName: profile.displayName, role: profile.role }]);
+          const selfEmailMap = new Map<string, string>();
+          if (profile.uid && profile.email) selfEmailMap.set(profile.uid, profile.email);
+          setUserEmailMap(selfEmailMap);
           setTasks(tRes.items);
           setSessions(sessItems);
           setScreenshots(shotItems);
@@ -388,6 +404,12 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
     void loadDiary(false);
   }, [loadDiary]);
 
+  useEffect(() => {
+    const onRefresh = () => void loadDiary(true);
+    window.addEventListener(APP_REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(APP_REFRESH_EVENT, onRefresh);
+  }, [loadDiary]);
+
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
     [projects],
@@ -420,6 +442,26 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
       return clientId.startsWith('cli_') ? 'Client Workspace' : clientId || 'Client';
     },
     [clientMap, projectMap, isStaff, profile],
+  );
+
+  const resolveClientLabel = useCallback(
+    (clientId: string, projectId?: string): string => {
+      let clientObj = clientMap.get(clientId);
+      if (!clientObj && projectId) {
+        const proj = projectMap.get(projectId);
+        if (proj?.clientId) clientObj = clientMap.get(proj.clientId);
+      }
+      const name = resolveClientName(clientId, projectId);
+      if (clientObj?.primaryEmail) return `${name} (${clientObj.primaryEmail})`;
+      if (!isStaff && profile?.email) return `${name} (${profile.email})`;
+      return name;
+    },
+    [clientMap, projectMap, resolveClientName, isStaff, profile],
+  );
+
+  const resolveWorkerEmail = useCallback(
+    (uid: string, fallbackEmail?: string): string => fallbackEmail || userEmailMap.get(uid) || '',
+    [userEmailMap],
   );
 
   // Shots matching Project/Client/Member/Session filters across ALL dates (helps explain empty "Today" views)
@@ -725,20 +767,20 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
+      {/* Simplified Executive Header */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
             <Camera className="w-5 h-5" />
           </div>
-          <div>
-            <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
-              Work Diary &amp; Time Audit
+          <div className="min-w-0">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 truncate">
+              Work Diary
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
               {isStaff
-                ? 'Session breakdown, exact screenshot timestamps, client & project billing context, and private HD proof of work.'
-                : 'Transparent proof-of-work sessions, exact capture timestamps, project billing details, and activity logs.'}
+                ? 'Full activity, work sessions, and verified proof of work.'
+                : 'Daily work activity, hours logged, and verified progress snapshots.'}
             </p>
           </div>
         </div>
@@ -747,28 +789,29 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
             type="button"
             onClick={() => void loadDiary(true)}
             disabled={refreshing}
-            className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 w-9 sm:w-auto sm:px-3.5 h-9 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap disabled:opacity-60"
+            aria-label="Refresh Work Diary"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            Refresh
+            <span className="hidden sm:inline">Refresh</span>
           </button>
-          {!IS_CLIENT_APK && isStaff && isAdmin && onNavigate && (
+          {!isClientApk && isStaff && isAdmin && onNavigate && (
             <button
               type="button"
-              onClick={() => onNavigate('team')}
-              className="px-3.5 h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
+              onClick={() => onNavigate('team', 'requests')}
+              className="hidden sm:inline-flex items-center px-3.5 h-9 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
             >
               Role Requests
             </button>
           )}
-          {!IS_CLIENT_APK && isStaff && (
+          {!isClientApk && isStaff && (
             <button
               type="button"
               onClick={() => setDownloadModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 h-9 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 h-9 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
-              iTracker (.exe)
+              <span className="hidden sm:inline">iTracker (.exe)</span>
             </button>
           )}
         </div>
@@ -776,7 +819,7 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
 
       {/* Diagnostic Warning if any Firestore query was rejected */}
       {diaryError && (
-        <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+        <div className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
           <div className="flex-1 min-w-0">
             <p className="font-semibold">Some Work Diary records could not be loaded</p>
@@ -785,69 +828,81 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
           <button
             type="button"
             onClick={() => void loadDiary(true)}
-            className="px-2.5 h-7 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium shrink-0"
+            className="px-3 h-7 rounded-full bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold shrink-0"
           >
             Retry
           </button>
         </div>
       )}
 
-      {/* 5-Metric Executive KPI Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-center justify-between gap-2">
-          <div>
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Tracked Time</p>
-            <p className="font-mono text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
+      {/* Clean KPI Summary Strip (4 cards for Clients, 5 for Staff) */}
+      <div className={`grid grid-cols-2 ${isStaff ? 'sm:grid-cols-3 lg:grid-cols-5' : 'sm:grid-cols-4'} gap-2.5 sm:gap-3`}>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Time Logged</p>
+            <p className="font-mono text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5 truncate">
               {loading ? '—' : formatDurationHuman(stats.totalMinutes)}
             </p>
           </div>
-          <Clock className="w-5 h-5 text-slate-400 shrink-0" />
+          <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center shrink-0">
+            <Clock className="w-4 h-4" />
+          </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-center justify-between gap-2">
-          <div>
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Work Sessions</p>
-            <p className="font-mono text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Sessions</p>
+            <p className="font-mono text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
               {loading ? '—' : stats.sessionCount}
             </p>
           </div>
-          <Layers className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+          <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+            <Layers className="w-4 h-4" />
+          </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-center justify-between gap-2">
-          <div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-2">
+          <div className="min-w-0">
             <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Avg Activity</p>
-            <p className="font-mono text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
+            <p className="font-mono text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
               {loading ? '—' : `${stats.avgActivity}%`}
             </p>
           </div>
-          <Activity className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+            <Activity className="w-4 h-4" />
+          </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-center justify-between gap-2">
-          <div>
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Screenshots</p>
-            <p className="font-mono text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Snapshots</p>
+            <p className="font-mono text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
               {loading ? '—' : stats.shotCount}
             </p>
           </div>
-          <Camera className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-        </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-center justify-between gap-2 col-span-2 sm:col-span-1">
-          <div>
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Est. Hourly</p>
-            <p className="font-mono text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
-              {loading ? '—' : formatMoney(stats.estSpend, 'USD')}
-            </p>
+          <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            <Camera className="w-4 h-4" />
           </div>
-          <DollarSign className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
         </div>
+        {isStaff && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-2 col-span-2 sm:col-span-1">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Est. Hourly</p>
+              <p className="font-mono text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5 truncate">
+                {loading ? '—' : formatMoney(stats.estSpend, 'USD')}
+              </p>
+            </div>
+            <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <DollarSign className="w-4 h-4" />
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Filters Toolbar */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center gap-2.5">
-        <div className="flex items-center gap-1">
+      {/* Streamlined Date & Filter Bar */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-2.5 overflow-hidden">
+        <div className="flex items-center gap-1.5 min-w-0 w-full lg:w-auto overflow-x-auto no-scrollbar pb-0.5 lg:pb-0">
           <button
             type="button"
             onClick={() => shiftDate(-1)}
-            className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800"
+            className="w-9 h-9 rounded-full border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
             aria-label="Previous day"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -856,12 +911,12 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
             type="date"
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
-            className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100"
+            className="h-9 px-3 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100 min-w-0 flex-1 sm:flex-none"
           />
           <button
             type="button"
             onClick={() => shiftDate(1)}
-            className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800"
+            className="w-9 h-9 rounded-full border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
             aria-label="Next day"
           >
             <ChevronRight className="w-4 h-4" />
@@ -869,10 +924,10 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
           <button
             type="button"
             onClick={() => setSelectedDate(formatDayKey(new Date()))}
-            className={`px-2.5 h-9 rounded-lg text-xs font-medium border ${
+            className={`px-3.5 h-9 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
               selectedDate === formatDayKey(new Date())
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                ? 'border-accent bg-accent text-white'
+                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             Today
@@ -880,78 +935,83 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
           <button
             type="button"
             onClick={() => setSelectedDate('')}
-            className={`px-2.5 h-9 rounded-lg text-xs font-medium border ${
+            className={`px-3.5 h-9 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
               selectedDate === ''
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                ? 'border-accent bg-accent text-white'
+                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            All Dates ({screenshots.length})
+            All ({screenshots.length})
           </button>
         </div>
 
-        <select
-          value={projectFilter}
-          onChange={(e) => {
-            setProjectFilter(e.target.value);
-            setSessionFilter('All');
-          }}
-          className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
-        >
-          <option value="All">All Projects</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-
-        {canViewAllStaff && clients.length > 0 && (
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2 w-full lg:w-auto lg:ml-auto min-w-0">
           <select
-            value={clientFilter}
+            aria-label="Filter by project"
+            value={projectFilter}
             onChange={(e) => {
-              setClientFilter(e.target.value);
+              setProjectFilter(e.target.value);
               setSessionFilter('All');
             }}
-            className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+            className="h-9 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 w-full sm:w-auto min-w-0 max-w-full sm:max-w-[220px] truncate"
           >
-            <option value="All">All Clients</option>
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
+            <option value="All">All Projects</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
               </option>
             ))}
           </select>
-        )}
 
-        {canViewAllStaff && staff.length > 0 && (
-          <select
-            value={memberFilter}
-            onChange={(e) => {
-              setMemberFilter(e.target.value);
-              setSessionFilter('All');
-            }}
-            className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
-          >
-            <option value="All">All Team Members</option>
-            {staff.map((m) => (
-              <option key={m.uid} value={m.uid}>
-                {m.displayName} ({m.role})
-              </option>
-            ))}
-          </select>
-        )}
+          {canViewAllStaff && clients.length > 0 && (
+            <select
+              aria-label="Filter by client"
+              value={clientFilter}
+              onChange={(e) => {
+                setClientFilter(e.target.value);
+                setSessionFilter('All');
+              }}
+              className="h-9 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 w-full sm:w-auto min-w-0 max-w-full sm:max-w-[220px] truncate"
+            >
+              <option value="All">All Clients</option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
 
-        {sessionFilter !== 'All' && (
-          <button
-            type="button"
-            onClick={() => setSessionFilter('All')}
-            className="inline-flex items-center gap-1 px-2.5 h-9 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-xs font-medium text-blue-700 dark:text-blue-300"
-          >
-            Session Filtered
-            <X className="w-3.5 h-3.5" />
-          </button>
-        )}
+          {canViewAllStaff && staff.length > 0 && (
+            <select
+              aria-label="Filter by team member"
+              value={memberFilter}
+              onChange={(e) => {
+                setMemberFilter(e.target.value);
+                setSessionFilter('All');
+              }}
+              className="h-9 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 w-full sm:w-auto min-w-0 max-w-full sm:max-w-[230px] truncate"
+            >
+              <option value="All">All Team Members</option>
+              {staff.map((m) => (
+                <option key={m.uid} value={m.uid}>
+                  {m.displayName} ({m.role})
+                </option>
+              ))}
+            </select>
+          )}
+
+          {sessionFilter !== 'All' && (
+            <button
+              type="button"
+              onClick={() => setSessionFilter('All')}
+              className="inline-flex items-center justify-center gap-1 px-3 h-9 rounded-full border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-xs font-semibold text-blue-700 dark:text-blue-300 w-full sm:w-auto"
+            >
+              Clear Session
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Work Sessions Breakdown Section */}
@@ -971,7 +1031,8 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
           <div className="space-y-2.5">
             {filteredSessions.map((sess) => {
               const proj = projectMap.get(sess.projectId);
-              const clientName = resolveClientName(sess.clientId, sess.projectId);
+              const clientName = resolveClientLabel(sess.clientId, sess.projectId);
+              const workerEmail = resolveWorkerEmail(sess.userUid, sess.userEmail);
               const linkedTask = sess.taskId ? taskMap.get(sess.taskId) : undefined;
               const startDt = toJsDate(sess.startedAt ?? sess.createdAt);
               const endDt =
@@ -998,8 +1059,13 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
                     {/* Left: Worker, Client, Project Details & Task */}
                     <div className="space-y-1.5 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 break-words max-w-full">
                           {sess.userName}
+                          {workerEmail ? (
+                            <span className="text-xs font-normal text-slate-500 dark:text-slate-400 break-all">
+                              {' '}({workerEmail})
+                            </span>
+                          ) : null}
                         </span>
                         <StatusBadge status={sess.status} />
                         <span className="text-xs text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
@@ -1029,14 +1095,14 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
                       )}
 
                       {editingSessionId === sess.id ? (
-                        <div className="flex items-center gap-2 pt-1 max-w-xl">
+                        <div className="flex flex-wrap items-center gap-2 pt-1 max-w-xl">
                           <input
                             type="text"
                             maxLength={500}
                             value={editingSessionMemo}
                             onChange={(e) => setEditingSessionMemo(e.target.value)}
                             placeholder="Describe what was worked on..."
-                            className="flex-1 h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                            className="flex-1 min-w-[160px] h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
                           />
                           <button
                             type="button"
@@ -1106,7 +1172,7 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
                         onClick={() =>
                           setSessionFilter(isSelectedSession ? 'All' : sess.id)
                         }
-                        className={`px-3 h-8 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors font-mono tabular-nums ${
+                        className={`px-3.5 h-8 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors font-mono tabular-nums ${
                           isSelectedSession
                             ? 'bg-accent text-white border-accent'
                             : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -1161,8 +1227,15 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
           {[1, 2, 3, 4].map((n) => (
             <div
               key={n}
-              className="h-60 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse"
-            />
+              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
+            >
+              <div className="aspect-video fb-shimmer" />
+              <div className="p-3 space-y-2">
+                <div className="h-1.5 w-full rounded-full fb-shimmer" />
+                <div className="h-3.5 w-2/3 rounded fb-shimmer" />
+                <div className="h-3 w-1/2 rounded fb-shimmer" />
+              </div>
+            </div>
           ))}
         </div>
       ) : groupedByHour.length === 0 ? (
@@ -1186,7 +1259,7 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
                 Check All Dates
               </button>
             )}
-            {isStaff && !IS_CLIENT_APK && (
+            {isStaff && !isClientApk && (
               <button
                 type="button"
                 onClick={() => setDownloadModalOpen(true)}
@@ -1221,8 +1294,9 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
                   const barTone =
                     pct >= 70 ? 'bg-emerald-500' : pct >= 35 ? 'bg-amber-500' : 'bg-rose-500';
                   const proj = projectMap.get(shot.projectId);
-                  const clientName = resolveClientName(shot.clientId, shot.projectId);
+                  const clientName = resolveClientLabel(shot.clientId, shot.projectId);
                   const sess = sessionMap.get(shot.sessionId);
+                  const workerEmail = resolveWorkerEmail(shot.userUid, sess?.userEmail);
                   const linkedTask = sess?.taskId ? taskMap.get(sess.taskId) : undefined;
                   const resolvedImgSrc = fullResImages[shot.id] || shot.imageUrl;
                   const isImgBroken = Boolean(brokenImgIds[shot.id]) && !fullResImages[shot.id];
@@ -1278,6 +1352,11 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
                           <div className="flex items-center justify-between gap-2 pt-0.5">
                             <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                               {shot.userName}
+                              {workerEmail ? (
+                                <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                                  {' '}({workerEmail})
+                                </span>
+                              ) : null}
                             </p>
                             {shot.flagged && <StatusBadge status="Flagged" />}
                           </div>
@@ -1394,11 +1473,12 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
       {activeLightboxShot && (() => {
         const shotDate = toJsDate(activeLightboxShot.capturedAt ?? activeLightboxShot.createdAt);
         const proj = projectMap.get(activeLightboxShot.projectId);
-        const clientName = resolveClientName(
+        const clientName = resolveClientLabel(
           activeLightboxShot.clientId,
           activeLightboxShot.projectId,
         );
         const sess = sessionMap.get(activeLightboxShot.sessionId);
+        const workerEmail = resolveWorkerEmail(activeLightboxShot.userUid, sess?.userEmail);
         const linkedTask = sess?.taskId ? taskMap.get(sess.taskId) : undefined;
         const lightboxSrc = fullResImages[activeLightboxShot.id] || activeLightboxShot.imageUrl;
 
@@ -1414,7 +1494,8 @@ export const WorkDiaryPage: React.FC<WorkDiaryPageProps> = ({ onNavigate }) => {
               <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                    {activeLightboxShot.userName} · {clientName} · {proj?.name || 'Project'}
+                    {activeLightboxShot.userName}
+                    {workerEmail ? ` (${workerEmail})` : ''} · {clientName} · {proj?.name || 'Project'}
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums truncate">
                     {formatShortDate(shotDate)} at {formatExactTime(shotDate)} ·{' '}

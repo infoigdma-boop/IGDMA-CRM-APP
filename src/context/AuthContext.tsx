@@ -161,6 +161,24 @@ function formatAuthError(err: unknown, fallback: string): string {
   if (code === 'auth/unauthorized-continue-uri' || raw.includes('unauthorized-continue-uri') || code === 'auth/invalid-continue-uri') {
     return 'The sign-in redirect domain is not allowlisted in Firebase Console. Add igdma-agency-crm.ai.studio under Authentication → Settings → Authorized domains.';
   }
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+    return 'Incorrect email or password. If this email was registered with Google or a sign-in link, use Google below or click "Forgot password?" to set a password.';
+  }
+  if (code === 'auth/user-not-found') {
+    return 'No account found with this email yet. Switch to "Create Account" above to register.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'An account already exists for this email. Switch to "Sign In" or use "Forgot password?".';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Please choose a stronger password with at least 6 characters.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many login attempts. Wait a minute before trying again, or reset your password.';
+  }
+  if (code === 'auth/user-disabled') {
+    return 'This account has been disabled. Contact workspace support for assistance.';
+  }
   return raw.replace('Firebase: ', '');
 }
 
@@ -696,11 +714,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signInWithEmail = async (email: string, password: string) => {
     setError(null);
     setProfileError(null);
+    const cleanEmail = email.trim().toLowerCase();
     try {
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      setFirebaseUser(cred.user);
-      if (cred.user.emailVerified) {
-        await loadProfileForUser(cred.user);
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      try {
+        await reload(cred.user);
+      } catch {
+        // Ignore reload network hiccup
+      }
+      const latestUser = auth.currentUser || cred.user;
+      setFirebaseUser(latestUser);
+      if (latestUser.emailVerified) {
+        await loadProfileForUser(latestUser);
+        void writeAuditLog({
+          action: 'LOGIN',
+          entityType: 'auth',
+          entityId: latestUser.uid,
+          summary: `${latestUser.email || cleanEmail} signed in via Email & Password.`,
+        });
+      } else {
+        setLoading(false);
+        setAuthReady(true);
       }
     } catch (err) {
       setError(formatAuthError(err, 'Email sign-in failed.'));
@@ -716,6 +750,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ) => {
     setError(null);
     setProfileError(null);
+    const cleanEmail = email.trim().toLowerCase();
     try {
       const cleanWa = (whatsappNumber || '').trim().slice(0, 40);
       if (cleanWa) {
@@ -725,11 +760,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // Ignore storage errors
         }
       }
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
       if (name.trim()) {
         await updateProfile(cred.user, { displayName: name.trim().slice(0, 120) });
       }
       await sendEmailVerification(cred.user);
+      setFirebaseUser(cred.user);
+      setLoading(false);
+      setAuthReady(true);
     } catch (err) {
       setError(formatAuthError(err, 'Account creation failed.'));
       throw err;

@@ -13,6 +13,7 @@ import {
   ExternalLink,
   FileBarChart2,
   FileText,
+  Flame,
   FolderKanban,
   Globe,
   Megaphone,
@@ -62,6 +63,7 @@ import { useToast } from '../components/ui/Toast';
 import { PublishReportModal, RequestReportModal } from '../components/dashboard/WorkReportModals';
 import {
   canViewFinanceRole,
+  computeLeadScore,
   DEAL_STAGES,
   DEFAULT_MENU_ITEMS,
   isOwnerOrAdminRole,
@@ -558,6 +560,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const effectivePendingAudits =
     pendingAuditsCount || staffAudits.filter((a) => a.status === 'Pending Review').length;
 
+  const activeLeads = leads.filter((l) => l.status !== 'Converted' && l.status !== 'Disqualified');
+  const hotLeadsCount = activeLeads.filter((l) => computeLeadScore(l).score >= 70).length;
+  const activeLeadsPipelineUsd = activeLeads.reduce(
+    (s, l) => s + (Number(l.estMonthlyBudgetUsd) || 0),
+    0,
+  );
+  const prioritizedLeads = [...activeLeads]
+    .sort((a, b) => computeLeadScore(b).score - computeLeadScore(a).score)
+    .slice(0, 5);
+
   const hasAlerts =
     (isStaff && pendingReportRequests.length > 0) ||
     (canSeed && (pendingApprovalRequestsCount > 0 || pendingOrders.length > 0 || effectivePendingAudits > 0)) ||
@@ -937,9 +949,70 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
       )}
 
-      {/* 3b. Admin Main Dashboard: Website Audits, Proposals & Work Reports Hub */}
+      {/* 3b. Admin Main Dashboard: Lead Funnel, Website Audits, Proposals & Work Reports Hub */}
       {isStaff && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+          {/* Lead Funnel Snapshot Panel */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 tracking-tight">
+                  <Flame className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                  Lead Funnel
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                  {hotLeadsCount} hot · {formatMoney(activeLeadsPipelineUsd, 'USD')}/mo
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('leads')}
+                className="text-xs font-medium text-accent hover:underline whitespace-nowrap shrink-0"
+              >
+                Open Leads
+              </button>
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 flex-1">
+              {prioritizedLeads.map((ld) => {
+                const meta = computeLeadScore(ld);
+                const tierColor =
+                  meta.tier === 'Hot'
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : meta.tier === 'Warm'
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-slate-500 dark:text-slate-400';
+                return (
+                  <button
+                    key={ld.id}
+                    type="button"
+                    onClick={() => onNavigate('leads')}
+                    className="w-full px-5 py-3 flex items-start justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {ld.companyName || ld.name}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 font-mono tabular-nums">
+                        {formatMoney(ld.estMonthlyBudgetUsd, 'USD')}/mo · {ld.serviceInterest || ld.source}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right space-y-0.5">
+                      <p className={`text-[11px] font-mono font-bold tabular-nums ${tierColor}`}>
+                        {meta.tier} {meta.score}
+                      </p>
+                      <StatusBadge status={ld.status} />
+                    </div>
+                  </button>
+                );
+              })}
+              {prioritizedLeads.length === 0 && (
+                <p className="px-5 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No active leads right now. Add prospects in Leads to score BANT readiness.
+                </p>
+              )}
+            </div>
+          </section>
+
           {/* Website Audits Panel */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
@@ -1701,69 +1774,57 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                     <Activity className="w-4 h-4 text-accent" />
-                    User Profiles &amp; Live Activity
+                    Team &amp; User Profiles
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Click any user to inspect their 360° profile, role access, and all actions
+                    Inspect profiles &amp; access roles — full activity lives in Work Diary
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('team')}
-                  className="text-xs font-medium text-accent hover:underline whitespace-nowrap shrink-0"
-                >
-                  All Users ({users.length})
-                </button>
+                <div className="flex items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('workdiary')}
+                    className="text-xs font-medium text-accent hover:underline whitespace-nowrap"
+                  >
+                    See Full Activity
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('team')}
+                    className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
+                  >
+                    All Users ({users.length})
+                  </button>
+                </div>
               </div>
 
               {users.length > 0 && (
-                <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 flex flex-wrap gap-1.5">
-                  {users.slice(0, 8).map((u) => (
+                <div className="px-5 py-4 flex flex-wrap gap-2">
+                  {users.slice(0, 12).map((u) => (
                     <button
                       key={u.uid}
                       type="button"
                       onClick={() => (onOpenUser ? onOpenUser(u.uid) : onNavigate('team'))}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-accent text-xs text-slate-700 dark:text-slate-200 transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 hover:border-accent text-xs text-slate-700 dark:text-slate-200 transition-colors"
                     >
-                      <span className="font-medium truncate max-w-[120px]">{u.displayName}</span>
+                      <span className="font-medium truncate max-w-[140px]">{u.displayName}</span>
                       <span className="text-[10px] text-slate-400">{u.role}</span>
                     </button>
                   ))}
                 </div>
               )}
 
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {auditLogs.slice(0, 6).map((log) => {
-                  const actor = userByUidMap.get(log.actorUid);
-                  return (
-                    <button
-                      key={log.id}
-                      type="button"
-                      onClick={() =>
-                        actor && onOpenUser ? onOpenUser(actor.uid) : onNavigate('team')
-                      }
-                      className="w-full px-5 py-2.5 flex items-start justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
-                          {log.summary}
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                          {actor ? `${actor.displayName} (${actor.role})` : log.actorEmail} ·{' '}
-                          <span className="font-mono">{log.action}</span>
-                        </p>
-                      </div>
-                      <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0 tabular-nums">
-                        {log.createdAt?.toDate ? log.createdAt.toDate().toLocaleDateString() : 'Now'}
-                      </span>
-                    </button>
-                  );
-                })}
-                {auditLogs.length === 0 && (
-                  <p className="px-5 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                    No audit activity recorded yet.
-                  </p>
-                )}
+              <div className="px-5 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Daily work logs, session timings, and verified proof are centralized in Work Diary.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('workdiary')}
+                  className="text-xs font-semibold text-accent hover:underline whitespace-nowrap shrink-0"
+                >
+                  Open Diary →
+                </button>
               </div>
             </section>
           )}

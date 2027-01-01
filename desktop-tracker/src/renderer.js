@@ -139,6 +139,19 @@ function getSelectedProject() {
   return projects.find((p) => p.id === id) || null;
 }
 
+function getClientDisplayName(cid) {
+  if (!cid) return 'All Clients';
+  const c = clientsById[cid];
+  return c?.name || c?.company || (String(cid).startsWith('cli_') ? 'Client Workspace' : cid);
+}
+
+function formatClientWithEmail(cid) {
+  if (!cid) return 'All Clients';
+  const name = getClientDisplayName(cid);
+  const email = clientsById[cid]?.primaryEmail;
+  return email ? `${name} (${email})` : name;
+}
+
 function getShotBounds(project) {
   const minRaw = Number(project?.screenshotFrequencyMin) || DEFAULT_SHOTS_MIN;
   const maxRaw = Number(project?.screenshotFrequencyMax) || DEFAULT_SHOTS_MAX;
@@ -518,16 +531,14 @@ function populateClientSelect() {
   for (const p of projects) {
     const cid = p.clientId;
     if (cid && !clientMap.has(cid)) {
-      const c = clientsById[cid];
-      const displayName = c?.name || c?.company || (cid.startsWith('cli_') ? 'Client Workspace' : cid);
-      clientMap.set(cid, displayName);
+      clientMap.set(cid, formatClientWithEmail(cid));
     }
   }
 
   if (isOwnerOrAdmin()) {
-    for (const [cid, c] of Object.entries(clientsById)) {
+    for (const cid of Object.keys(clientsById)) {
       if (!clientMap.has(cid)) {
-        clientMap.set(cid, c.name || c.company || cid);
+        clientMap.set(cid, formatClientWithEmail(cid));
       }
     }
   }
@@ -535,11 +546,11 @@ function populateClientSelect() {
   const sortedClients = Array.from(clientMap.entries()).sort((a, b) => a[1].localeCompare(b[1]));
 
   clientSelect.innerHTML = '<option value="">All Clients</option>';
-  for (const [cid, name] of sortedClients) {
+  for (const [cid, label] of sortedClients) {
     const opt = document.createElement('option');
     opt.value = cid;
     const projCount = projects.filter((p) => p.clientId === cid).length;
-    opt.textContent = projCount > 0 ? `${name} (${projCount} project${projCount === 1 ? '' : 's'})` : name;
+    opt.textContent = projCount > 0 ? `${label} · ${projCount} project${projCount === 1 ? '' : 's'}` : label;
     clientSelect.appendChild(opt);
   }
 
@@ -598,14 +609,13 @@ function populateProjectSelect(preferredProjectId = '') {
     }
 
     const clientEntries = Array.from(projectsByClient.entries()).sort((a, b) => {
-      const nameA = clientsById[a[0]]?.name || (a[0] === 'unassigned' ? 'Direct / Internal' : a[0]);
-      const nameB = clientsById[b[0]]?.name || (b[0] === 'unassigned' ? 'Direct / Internal' : b[0]);
+      const nameA = a[0] === 'unassigned' ? 'Direct / Internal' : formatClientWithEmail(a[0]);
+      const nameB = b[0] === 'unassigned' ? 'Direct / Internal' : formatClientWithEmail(b[0]);
       return nameA.localeCompare(nameB);
     });
 
     for (const [cid, projs] of clientEntries) {
-      const cDoc = clientsById[cid];
-      const cLabel = cDoc?.name || (cid === 'unassigned' ? 'Direct / Internal Projects' : (cid.startsWith('cli_') ? 'Client Workspace' : cid));
+      const cLabel = cid === 'unassigned' ? 'Direct / Internal Projects' : formatClientWithEmail(cid);
       const group = document.createElement('optgroup');
       group.label = `Client: ${cLabel}`;
       for (const p of projs) {
@@ -846,10 +856,10 @@ function updateProjectMetaUI() {
 
   if (!project) {
     if (clientLine) clientLine.textContent = 'Client: Unassigned';
-    if (flowClient) flowClient.textContent = selectedClientId ? (clientsById[selectedClientId]?.name || 'Client') : 'All Clients';
+    if (flowClient) flowClient.textContent = selectedClientId ? getClientDisplayName(selectedClientId) : 'All Clients';
     if (flowProject) flowProject.textContent = 'Select Project';
     if (flowTask) flowTask.textContent = 'No Task';
-    if (contextClientTag) contextClientTag.textContent = 'Client: —';
+    if (contextClientTag) contextClientTag.textContent = selectedClientId ? `Client: ${formatClientWithEmail(selectedClientId)}` : 'Client: —';
     if (contextProjectTag) contextProjectTag.textContent = 'Project: —';
     if (billingNote) billingNote.textContent = 'Ask an Admin to assign you to a project in CRM Projects.';
     rateLabel.textContent = `${DEFAULT_SHOTS_MIN}–${DEFAULT_SHOTS_MAX} shots/hr`;
@@ -858,15 +868,18 @@ function updateProjectMetaUI() {
     return;
   }
 
-  const clientDoc = clientsById[project.clientId];
-  const clientLabel = clientDoc?.name || (project.clientId?.startsWith('cli_') ? 'Client Workspace' : project.clientId || 'Direct Client');
+  const clientShortName = getClientDisplayName(project.clientId);
+  const clientWithEmail = formatClientWithEmail(project.clientId);
   if (clientLine) {
-    clientLine.textContent = `Client: ${clientLabel} · ${project.status || 'In Progress'}`;
+    clientLine.textContent = `Client: ${clientWithEmail} · ${project.status || 'In Progress'}`;
   }
-  if (contextClientTag) contextClientTag.textContent = `Client: ${clientLabel}`;
+  if (contextClientTag) contextClientTag.textContent = `Client: ${clientWithEmail}`;
   if (contextProjectTag) contextProjectTag.textContent = `Project: ${project.name} (${project.status || 'In Progress'})`;
 
-  if (flowClient) flowClient.textContent = clientLabel;
+  if (flowClient) {
+    flowClient.textContent = clientShortName;
+    flowClient.title = clientWithEmail;
+  }
   if (flowProject) flowProject.textContent = project.name;
   if (flowTask) flowTask.textContent = currentTask ? currentTask.title : 'No Task';
 
@@ -1135,7 +1148,7 @@ async function takeAndUploadScreenshot(isManualCheckIn = false) {
     $('last-capture-card').classList.remove('hidden');
 
     // Trigger right-bottom Windows notification toast
-    const clientName = clientsById[activeSession.clientId]?.name || 'Client';
+    const clientName = activeSession.clientId ? formatClientWithEmail(activeSession.clientId) : 'Client';
     const projectName = project?.name || 'Project';
     const timeStr = new Date(capture.capturedAtIso).toLocaleTimeString([], {
       hour: '2-digit',
@@ -1948,11 +1961,6 @@ async function boot() {
   if (health?.justUpdated) {
     showToast(`Updated safely to iTracker v${health.version}. Previous version backed up.`);
   }
-
-  // Quietly check for updates after startup — asks user before applying anything
-  setTimeout(() => {
-    runSafeUpdateCheck(false);
-  }, 4000);
 }
 
 boot().catch((err) => {

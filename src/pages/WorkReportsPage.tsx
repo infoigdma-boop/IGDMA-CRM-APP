@@ -23,6 +23,7 @@ import {
   writeAuditLog,
 } from '../services/firestoreService';
 import { getEffectiveClientIds } from '../utils/clientScope';
+import { useUrlQueryState } from '../utils/urlQuery';
 import {
   isOwnerOrAdminRole,
   isStaffRole,
@@ -49,7 +50,7 @@ export const WorkReportsPage: React.FC<WorkReportsPageProps> = ({ searchQuery = 
   const [projects, setProjects] = useState<CrmProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [localSearch, setLocalSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('All');
+  const [statusFilter, setStatusFilter] = useUrlQueryState<string>('rstatus', 'All');
 
   const [requestOpen, setRequestOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
@@ -286,7 +287,7 @@ export const WorkReportsPage: React.FC<WorkReportsPageProps> = ({ searchQuery = 
             className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-accent"
           />
         </div>
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
           {['All', ...WORK_REPORT_STATUSES].map((st) => {
             const active = statusFilter === st;
             return (
@@ -294,7 +295,7 @@ export const WorkReportsPage: React.FC<WorkReportsPageProps> = ({ searchQuery = 
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
-                className={`shrink-0 px-3 h-8 rounded-lg text-xs font-medium border transition-colors ${
+                className={`shrink-0 px-4 py-2 min-h-[36px] rounded-full text-xs font-semibold border transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-accent-soft border-accent text-accent'
                     : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -360,7 +361,9 @@ export const WorkReportsPage: React.FC<WorkReportsPageProps> = ({ searchQuery = 
                         {rpt.reportType}
                         {rpt.periodLabel ? ` · ${rpt.periodLabel}` : ''}
                         {rpt.projectName ? ` · ${rpt.projectName}` : ''}
-                        {isStaff ? ` · ${rpt.clientName || rpt.clientEmail}` : ''}
+                        {isStaff
+                          ? ` · ${rpt.clientName && rpt.clientEmail ? `${rpt.clientName} (${rpt.clientEmail})` : rpt.clientName || rpt.clientEmail}`
+                          : ''}
                         {dateVal ? ` · ${formatDate(dateVal)}` : ''}
                       </p>
                     </div>

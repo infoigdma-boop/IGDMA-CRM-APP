@@ -24,6 +24,7 @@ import {
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
+import { useUrlQueryState } from '../utils/urlQuery';
 import {
   isOwnerOrAdminRole,
   type ApprovalRequestStatus,
@@ -100,8 +101,8 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ searchQuery = '' }
 
   const [requests, setRequests] = useState<CrmApprovalRequest[]>([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<'All' | ApprovalRequestStatus>('Pending');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | 'projects' | 'changes' | 'deletes'>('all');
+  const [statusFilter, setStatusFilter] = useUrlQueryState<'All' | ApprovalRequestStatus>('astatus', 'Pending');
+  const [categoryFilter, setCategoryFilter] = useUrlQueryState<'all' | 'projects' | 'changes' | 'deletes'>('acat', 'all');
   const [processingId, setProcessingId] = useState<string | null>(null);
 
   const [reviewModal, setReviewModal] = useState<{
@@ -254,13 +255,13 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ searchQuery = '' }
 
       {/* Filters */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-lg overflow-x-auto max-w-full">
+        <div className="flex items-center gap-1.5 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-full overflow-x-auto max-w-full no-scrollbar">
           {(['Pending', 'Approved', 'Rejected', 'All'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setStatusFilter(tab)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
+              className={`px-4 py-2 min-h-[38px] text-xs font-semibold rounded-full whitespace-nowrap transition-colors ${
                 statusFilter === tab
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -271,7 +272,7 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ searchQuery = '' }
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           <Filter className="w-3.5 h-3.5 text-slate-400 mr-0.5" />
           {(
             [
@@ -285,10 +286,10 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ searchQuery = '' }
               key={c.id}
               type="button"
               onClick={() => setCategoryFilter(c.id)}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+              className={`px-4 py-2 min-h-[36px] rounded-full border text-xs font-semibold whitespace-nowrap transition-colors ${
                 categoryFilter === c.id
-                  ? 'bg-slate-900 dark:bg-accent text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  ? 'bg-slate-900 dark:bg-accent border-slate-900 dark:border-accent text-white shadow-2xs'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               {c.label}

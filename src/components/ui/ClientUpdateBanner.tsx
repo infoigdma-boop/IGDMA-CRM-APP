@@ -12,8 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { db } from '../../config/firebase';
-import { IS_CLIENT_APK } from '../../config/appMode';
-import { useAuth } from '../../context/AuthContext';
+import { isStrictClientApk, useIsClientApk } from '../../config/appMode';
 import {
   APK_UPDATE_MODAL_EVENT,
   CURRENT_APK_VERSION,
@@ -35,8 +34,6 @@ import {
 } from '../../services/apkUpdateService';
 import {
   downloadAndInstallClientApk,
-  isAndroidNativeShell,
-  notifyAndroidUpdate,
   openDownloadedClientApk,
   openSafeExternalUrl,
   type NativeApkInstallStatus,
@@ -50,14 +47,6 @@ interface UpdateBannerProps {
 
 const DISMISSED_VERSION_KEY = 'iclient_dismissed_update_v';
 
-function readDismissedVersion(): string | null {
-  try {
-    return localStorage.getItem(DISMISSED_VERSION_KEY);
-  } catch {
-    return null;
-  }
-}
-
 function writeDismissedVersion(versionKey: string): void {
   try {
     localStorage.setItem(DISMISSED_VERSION_KEY, versionKey);
@@ -67,25 +56,17 @@ function writeDismissedVersion(versionKey: string): void {
 }
 
 /**
- * In-APK & Client Portal update manager backed by real-time Firestore
- * (`crm_settings/client_app_release`) and on-demand / cached GitHub Releases.
- * Automatically pops up when a newer APK is published inside iClient APK
- * or when a Client signs in on the web portal, and supports Admin previewing.
+ * Manual-only APK update manager backed by Firestore (`crm_settings/client_app_release`)
+ * and GitHub Releases. Popups and checks only activate when explicitly requested by the user
+ * (e.g. from the mobile More sheet footer or Admin Release preview).
  */
 export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
   currentVersion = CURRENT_APK_VERSION,
 }) => {
-  const { firebaseUser, profile, loading: authLoading } = useAuth();
   const { showToast } = useToast();
-  const isApkRuntime = IS_CLIENT_APK || isAndroidNativeShell();
-  const isClientAccount = !authLoading && profile?.role === 'Client';
-  const isAndroidWebGuest =
-    !authLoading &&
-    !firebaseUser &&
-    typeof navigator !== 'undefined' &&
-    /android/i.test(navigator.userAgent || '');
-
-  const autoCheckActive = isApkRuntime || isClientAccount || isAndroidWebGuest;
+  const { isClientApk, isStrictApk } = useIsClientApk();
+  const isApkRuntime = isClientApk;
+  const isNativeApk = isStrictApk || isStrictClientApk();
   const treatFirebaseAsAvailable = !isApkRuntime;
 
   const [{ version: installedVersion, versionCode: installedCode }, setInstalledInfo] = useState(() => {
@@ -152,21 +133,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
     publishApkUpdateState(summary);
   }, [listenerActive, installedVersion, installedCode, bestUpdate, githubResult, firebaseResult]);
 
-  // Trigger native Android notification & auto-open update popup when a new APK is detected
-  useEffect(() => {
-    if (!autoCheckActive || !bestUpdate) return;
-    if (isApkRuntime) {
-      notifyAndroidUpdate(bestUpdate.version, bestUpdate.downloadUrl);
-    }
-
-    const dismissKey = getReleaseDismissKey(bestUpdate);
-    if (readDismissedVersion() !== dismissKey) {
-      setBannerDismissed(false);
-      setPopupOpen(true);
-    }
-  }, [autoCheckActive, isApkRuntime, bestUpdate]);
-
-  // Real-time Firestore listener (works for signed-in clients, APK users, and Android web guests)
+  // Real-time Firestore listener (keeps More sheet state synced quietly; never auto-opens popups)
   useEffect(() => {
     if (!listenerActive) return;
     const unsub = onSnapshot(
@@ -191,18 +158,6 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
     );
     return () => unsub();
   }, [listenerActive, installedVersion, installedCode, treatFirebaseAsAvailable]);
-
-  // Initial cached GitHub check when repo is configured (respects 15-min TTL)
-  useEffect(() => {
-    if (!getConfiguredGitHubRepo()) return;
-    let active = true;
-    void fetchGitHubApkRelease(false).then((res) => {
-      if (active) setGithubResult(res);
-    });
-    return () => {
-      active = false;
-    };
-  }, [isApkRuntime]);
 
   const runManualCheck = useCallback(
     async (treatFbAsAvailable = treatFirebaseAsAvailable) => {
@@ -242,7 +197,7 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
 
   // Listen to native Android in-APK download progress & install status events
   useEffect(() => {
-    if (!isApkRuntime) return;
+    if (!isNativeApk) return;
     window.__iClientApkUpdateProgress = (percent, _downloadedBytes, _totalBytes, label) => {
       setInstallPhase('downloading');
       setDownloadPercent(percent >= 0 ? Math.min(100, Math.max(0, percent)) : null);
@@ -281,9 +236,9 @@ export const ClientUpdateBanner: React.FC<UpdateBannerProps> = ({
       window.__iClientApkUpdateProgress = undefined;
       window.__iClientApkUpdateStatus = undefined;
     };
-  }, [isApkRuntime, installedVersion, showToast]);
+  }, [isNativeApk, installedVersion, showToast]);
 
-  const canSurfaceIsland = Boolean(bestUpdate && !popupOpen && !bannerDismissed && (autoCheckActive || manualPreviewMode));
+  const canSurfaceIsland = Boolean(bestUpdate && !popupOpen && !bannerDismissed && manualPreviewMode);
   if (!canSurfaceIsland && !popupOpen && !manualPreviewMode) return null;
 
   const handleLater = () => {

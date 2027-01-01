@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
   Briefcase,
   Building2,
   Camera,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Globe,
   Lock,
   Mail,
@@ -18,6 +20,7 @@ import { updateProfile } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
 import { auth, db, formatFirestoreErrorMessage } from '../../config/firebase';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../context/ThemeContext';
 import {
   clampStr,
   listCollectionPage,
@@ -34,10 +37,13 @@ import {
   sanitizeProfilePhotoInput,
 } from '../../utils/avatarImage';
 import { ProfilePhotoActionModal } from './ProfilePhotoActionModal';
+import { openSafeExternalUrl } from '../../utils/androidBridge';
+import { StatusBadge } from '../ui/StatusBadge';
 import {
   isOwnerOrAdminRole,
   isStaffRole,
   type CrmClient,
+  type CrmStaffPublic,
   type PreferredContact,
 } from '../../types/crm';
 
@@ -83,8 +89,17 @@ function sanitizeOptionalWebsiteUrl(raw: string): string | null {
   }
 }
 
-export const ProfileEditorPanel: React.FC = () => {
+export interface ProfileEditorPanelProps {
+  onOpenClientAccount?: () => void;
+  hideClientWorkspaceCard?: boolean;
+}
+
+export const ProfileEditorPanel: React.FC<ProfileEditorPanelProps> = ({
+  onOpenClientAccount,
+  hideClientWorkspaceCard = false,
+}) => {
   const { profile, firebaseUser, refreshProfile } = useAuth();
+  const { formatMoney, formatDate } = useTheme();
   const { showToast } = useToast();
 
   const isStaff = profile ? isStaffRole(profile.role) : false;
@@ -112,6 +127,7 @@ export const ProfileEditorPanel: React.FC = () => {
   const [industry, setIndustry] = useState('');
   const [billingAddress, setBillingAddress] = useState('');
   const [linkedClients, setLinkedClients] = useState<CrmClient[]>([]);
+  const [staffPublic, setStaffPublic] = useState<CrmStaffPublic[]>([]);
 
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -151,6 +167,7 @@ export const ProfileEditorPanel: React.FC = () => {
     const sliceIds = getEffectiveClientIds(profile);
     if (!profile || isStaffRole(profile.role) || sliceIds.length === 0) {
       setLinkedClients([]);
+      setStaffPublic([]);
       return;
     }
     void listCollectionPage<CrmClient>(
@@ -159,6 +176,9 @@ export const ProfileEditorPanel: React.FC = () => {
       10
     )
       .then((res) => setLinkedClients(res.items))
+      .catch(() => {});
+    void listCollectionPage<CrmStaffPublic>('crm_staff_public', [], 50)
+      .then((res) => setStaffPublic(res.items))
       .catch(() => {});
   }, [profile]);
 
@@ -764,28 +784,151 @@ export const ProfileEditorPanel: React.FC = () => {
             </div>
           </div>
 
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
-            <p className="text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Linked Client Workspaces
-            </p>
-            {linkedClients.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {linkedClients.map((c) => (
-                  <span
-                    key={c.id}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200"
+          {!hideClientWorkspaceCard && (
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Executive Client Account Summary ({linkedClients.length})
+                </p>
+                {onOpenClientAccount && linkedClients.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onOpenClientAccount}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-[11px] font-semibold transition-colors"
                   >
-                    <Building2 className="w-3 h-3 text-slate-500" />
-                    {c.name}
-                  </span>
-                ))}
+                    <span>Open Full Client 360° Workspace</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
-            ) : (
-              <p className="text-xs text-slate-500">
-                No client workspace linked yet. Ask your agency admin to link your email under Team &amp; Audit.
-              </p>
-            )}
-          </div>
+
+              {linkedClients.length > 0 ? (
+                <div className="space-y-3">
+                  {linkedClients.map((c) => {
+                    const mgr = c.accountManagerUid
+                      ? staffPublic.find((s) => s.uid === c.accountManagerUid)
+                      : undefined;
+                    const tierTone =
+                      c.accountTier === 'Enterprise' || c.accountTier === 'VIP'
+                        ? 'text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800'
+                        : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700';
+                    const healthTone =
+                      c.healthStatus === 'At Risk'
+                        ? 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800'
+                        : c.healthStatus === 'Watch'
+                          ? 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800'
+                          : 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800';
+                    return (
+                      <div
+                        key={c.id}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap min-w-0">
+                            <Building2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                            <span className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                              {c.name}
+                            </span>
+                            <StatusBadge status={c.status} />
+                            <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${tierTone}`}>
+                              {c.accountTier || 'Standard'}
+                            </span>
+                            <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${healthTone}`}>
+                              {c.healthStatus || 'Healthy'}
+                            </span>
+                          </div>
+                          <span className="font-mono tabular-nums text-xs font-bold text-slate-900 dark:text-slate-100">
+                            {formatMoney(c.totalRetainerUsd, c.currency)} / mo
+                          </span>
+                        </div>
+
+                        <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                          <div>
+                            <dt className="text-slate-500">Account Manager</dt>
+                            <dd className="text-slate-900 dark:text-slate-100 font-medium mt-0.5 flex items-center gap-1.5 truncate">
+                              {mgr ? (
+                                <>
+                                  {mgr.avatarUrl ? (
+                                    <img
+                                      src={mgr.avatarUrl}
+                                      alt={mgr.displayName}
+                                      referrerPolicy="no-referrer"
+                                      className="w-4 h-4 rounded-full object-cover shrink-0"
+                                    />
+                                  ) : (
+                                    <span className="w-4 h-4 rounded-full bg-blue-600 text-white text-[9px] font-bold flex items-center justify-center shrink-0">
+                                      {mgr.displayName.slice(0, 1).toUpperCase()}
+                                    </span>
+                                  )}
+                                  <span className="truncate">{mgr.displayName}</span>
+                                </>
+                              ) : (
+                                'Unassigned'
+                              )}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-slate-500">Industry &amp; Size</dt>
+                            <dd className="text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+                              {[c.industry, c.companySize].filter(Boolean).join(' · ') || '—'}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-slate-500">Renewal Date</dt>
+                            <dd className="font-mono text-slate-900 dark:text-slate-100 mt-0.5">
+                              {c.renewalDate ? formatDate(c.renewalDate) : '—'}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-slate-500">Website</dt>
+                            <dd className="mt-0.5 truncate">
+                              {c.websiteUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openSafeExternalUrl(
+                                      /^https?:\/\//i.test(c.websiteUrl!)
+                                        ? c.websiteUrl!
+                                        : `https://${c.websiteUrl!}`,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline truncate"
+                                >
+                                  <span className="truncate">
+                                    {c.websiteUrl.replace(/^https?:\/\//i, '')}
+                                  </span>
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                </button>
+                              ) : (
+                                '—'
+                              )}
+                            </dd>
+                          </div>
+                        </dl>
+
+                        {c.tags && c.tags.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {c.tags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  No client workspace linked yet. Ask your agency admin to link your email under Team &amp; Audit.
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
 

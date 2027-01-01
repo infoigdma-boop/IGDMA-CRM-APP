@@ -35,6 +35,7 @@ import { OrderKickoffModal } from '../components/services/OrderKickoffModal';
 import { Modal } from '../components/ui/Modal';
 import { useToast } from '../components/ui/Toast';
 import { getEffectiveClientIds } from '../utils/clientScope';
+import { useUrlQueryState } from '../utils/urlQuery';
 import {
   getCategoryVisual,
   SERVICE_INSPIRATION_PACKS,
@@ -56,8 +57,12 @@ import {
   type ServiceTemplateTask,
 } from '../types/crm';
 
+export type ServicesView = 'marketplace' | 'manage' | 'inspiration';
+
 interface ServicesPageProps {
   searchQuery?: string;
+  initialView?: ServicesView;
+  onViewChange?: (view: ServicesView) => void;
   onNavigateToProjects?: () => void;
   onNavigateToOrders?: () => void;
   onNavigateToFinance?: () => void;
@@ -72,6 +77,8 @@ const BILLING_SHORT: Record<string, string> = {
 
 export const ServicesPage: React.FC<ServicesPageProps> = ({
   searchQuery = '',
+  initialView,
+  onViewChange,
   onNavigateToProjects,
   onNavigateToOrders,
   onNavigateToFinance,
@@ -89,7 +96,24 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
     ? !isStaff || (isSalesOrManagerRole(profile.role) && hasCapability('manage_projects', profile.role))
     : false;
 
-  const [view, setView] = useState<'marketplace' | 'manage' | 'inspiration'>('marketplace');
+  const resolveView = (candidate?: ServicesView): ServicesView => {
+    if (!canManage) return 'marketplace';
+    return candidate || 'marketplace';
+  };
+  const [view, setView] = useState<ServicesView>(() => resolveView(initialView));
+
+  useEffect(() => {
+    if (initialView) {
+      const next = resolveView(initialView);
+      if (next !== view) setView(next);
+    }
+  }, [initialView, canManage]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const selectView = (next: ServicesView) => {
+    const allowed = resolveView(next);
+    setView(allowed);
+    onViewChange?.(allowed);
+  };
   const [services, setServices] = useState<CrmService[]>([]);
   const [templates, setTemplates] = useState<CrmServiceTemplate[]>([]);
   const [clients, setClients] = useState<CrmClient[]>([]);
@@ -97,9 +121,9 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
   const [loading, setLoading] = useState(true);
 
   const [localSearch, setLocalSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('All');
-  const [billingFilter, setBillingFilter] = useState<'all' | 'one-time' | 'monthly' | 'quarterly'>('all');
-  const [sortBy, setSortBy] = useState<'featured' | 'price_asc' | 'price_desc'>('featured');
+  const [categoryFilter, setCategoryFilter] = useUrlQueryState<string>('scat', 'All');
+  const [billingFilter, setBillingFilter] = useUrlQueryState<'all' | 'one-time' | 'monthly' | 'quarterly'>('sbill', 'all');
+  const [sortBy, setSortBy] = useUrlQueryState<'featured' | 'price_asc' | 'price_desc'>('ssort', 'featured');
 
   const [detailService, setDetailService] = useState<CrmService | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -680,39 +704,39 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {canManage && (
-            <div className="inline-flex p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 gap-0.5">
+            <div className="inline-flex p-1 rounded-full bg-slate-200/70 dark:bg-slate-800/80 gap-1">
               <button
                 type="button"
-                onClick={() => setView('marketplace')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                onClick={() => selectView('marketplace')}
+                className={`px-4 py-2 min-h-[38px] rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                   view === 'marketplace'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 Marketplace
               </button>
               <button
                 type="button"
-                onClick={() => setView('manage')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                onClick={() => selectView('manage')}
+                className={`px-4 py-2 min-h-[38px] rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                   view === 'manage'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 Manage ({services.length})
               </button>
               <button
                 type="button"
-                onClick={() => setView('inspiration')}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                onClick={() => selectView('inspiration')}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                   view === 'inspiration'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                <Sparkles className="w-3 h-3" />
+                <Sparkles className="w-3.5 h-3.5" />
                 Templates
               </button>
             </div>
@@ -722,7 +746,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
             <button
               type="button"
               onClick={openNewService}
-              className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium"
+              className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
               New Service
@@ -746,37 +770,39 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
                   className="w-full h-9 pl-9 pr-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                 />
               </div>
-              <select
-                value={billingFilter}
-                onChange={(e) => setBillingFilter(e.target.value as typeof billingFilter)}
-                className="h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              >
-                <option value="all">All Pricing Models</option>
-                <option value="one-time">Fixed / One-Time</option>
-                <option value="monthly">Monthly Retainer</option>
-                <option value="quarterly">Quarterly</option>
-              </select>
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-                className="h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              >
-                <option value="featured">Sort: Featured</option>
-                <option value="price_asc">Price: Low to High</option>
-                <option value="price_desc">Price: High to Low</option>
-              </select>
+              <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 shrink-0 min-w-0">
+                <select
+                  value={billingFilter}
+                  onChange={(e) => setBillingFilter(e.target.value as typeof billingFilter)}
+                  className="h-9 px-3 text-xs rounded-full sm:rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 w-full sm:w-auto min-w-0 max-w-full truncate"
+                >
+                  <option value="all">All Pricing Models</option>
+                  <option value="one-time">Fixed / One-Time</option>
+                  <option value="monthly">Monthly Retainer</option>
+                  <option value="quarterly">Quarterly</option>
+                </select>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                  className="h-9 px-3 text-xs rounded-full sm:rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 w-full sm:w-auto min-w-0 max-w-full truncate"
+                >
+                  <option value="featured">Sort: Featured</option>
+                  <option value="price_asc">Price: Low to High</option>
+                  <option value="price_desc">Price: High to Low</option>
+                </select>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
               {categories.map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setCategoryFilter(cat)}
-                  className={`px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                  className={`px-4 py-2 min-h-[36px] rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors ${
                     categoryFilter === cat
-                      ? 'bg-slate-900 dark:bg-accent text-white'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      ? 'bg-slate-900 dark:bg-accent border-slate-900 dark:border-accent text-white shadow-2xs'
+                      : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
                   {cat}
@@ -807,8 +833,8 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
               {canManage && (
                 <button
                   type="button"
-                  onClick={() => setView('inspiration')}
-                  className="mt-2 inline-flex items-center gap-1.5 px-3.5 h-9 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium"
+                  onClick={() => selectView('inspiration')}
+                  className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   Browse Marketplace Templates

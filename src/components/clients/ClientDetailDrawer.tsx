@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
+  ArrowUpRight,
+  Building2,
   CheckCircle2,
   CheckSquare,
   ExternalLink,
@@ -10,8 +14,11 @@ import {
   Pencil,
   Phone,
   Plus,
+  ShieldCheck,
   Square,
+  User,
   UserCheck,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
@@ -22,32 +29,44 @@ import {
   listCollectionPage,
   makeId,
   serverTimestamp,
+  stripUndefined,
   updateDocumentFields,
   where,
   writeAuditLog,
 } from '../../services/firestoreService';
 import { approveRequest, rejectRequest, submitApprovalRequest } from '../../services/approvalService';
+import { openSafeExternalUrl } from '../../utils/androidBridge';
+import { useUrlQueryState } from '../../utils/urlQuery';
+import { buildInitialChannels } from '../crm/ContactChannelEditor';
 import { StatusBadge } from '../ui/StatusBadge';
 import { useToast } from '../ui/Toast';
 import {
   INVOICE_STATUSES,
+  LEAD_COMPANY_SIZES,
   PRIORITIES,
   PROJECT_STATUSES,
   TASK_STATUSES,
+  type ClientAccountTier,
+  type ClientHealthStatus,
   type ClientStatus,
   type CrmApprovalRequest,
   type CrmAuditLog,
   type CrmClient,
+  type CrmCompany,
+  type CrmContact,
   type CrmFile,
   type CrmInvoice,
+  type CrmLead,
   type CrmOnboarding,
   type CrmOrder,
   type CrmPayment,
   type CrmProject,
+  type CrmStaffPublic,
   type CrmTask,
   type CrmTimeLog,
   type CrmUser,
   type InvoiceStatus,
+  type LeadCompanySize,
   type PreferredContact,
   type Priority,
   type ProjectStatus,
@@ -57,6 +76,11 @@ import {
 interface ClientDetailDrawerProps {
   open: boolean;
   client: CrmClient | null;
+  company?: CrmCompany | null;
+  contacts?: CrmContact[];
+  sourceLead?: CrmLead | null;
+  staffUsers?: CrmUser[];
+  staffPublicProfiles?: CrmStaffPublic[];
   projects: CrmProject[];
   tasks: CrmTask[];
   orders?: CrmOrder[];
@@ -70,22 +94,42 @@ interface ClientDetailDrawerProps {
   isOwnerOrAdmin: boolean;
   isStaff: boolean;
   currentUser: CrmUser;
+  inlineMode?: boolean;
+  profileEditorNode?: React.ReactNode;
   onClose: () => void;
   onEditClientModal: (client: CrmClient) => void;
   onStatusChange: (client: CrmClient, nextStatus: ClientStatus) => Promise<void>;
   onOpenChat: (client: CrmClient) => Promise<void>;
   onRefreshAll: () => Promise<void>;
   onOpenUser?: (uid: string) => void;
+  onOpenLead?: (leadId: string) => void;
 }
 
-type DrawerTab = 'overview' | 'projects' | 'orders' | 'finance' | 'files' | 'onboarding' | 'activity';
+type DrawerTab =
+  | 'overview'
+  | 'profile'
+  | 'contacts'
+  | 'projects'
+  | 'orders'
+  | 'finance'
+  | 'files'
+  | 'onboarding'
+  | 'admin'
+  | 'activity';
 
 const CLIENT_STATUSES: ClientStatus[] = ['Onboarding', 'Active', 'Paused', 'Churned'];
 const CONTACT_PREFS: PreferredContact[] = ['Email', 'iChat', 'WhatsApp', 'Phone'];
+const ACCOUNT_TIERS: ClientAccountTier[] = ['Standard', 'Growth', 'VIP', 'Enterprise'];
+const HEALTH_STATUSES: ClientHealthStatus[] = ['Healthy', 'Watch', 'At Risk'];
 
 export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
   open,
   client,
+  company = null,
+  contacts = [],
+  sourceLead = null,
+  staffUsers = [],
+  staffPublicProfiles = [],
   projects,
   tasks,
   orders = [],
@@ -99,17 +143,23 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
   isOwnerOrAdmin,
   isStaff,
   currentUser,
+  inlineMode = false,
+  profileEditorNode,
   onClose,
   onEditClientModal,
   onStatusChange,
   onOpenChat,
   onRefreshAll,
   onOpenUser,
+  onOpenLead,
 }) => {
   const { formatMoney, formatDate } = useTheme();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<DrawerTab>('overview');
+  const [rawActiveTab, setRawActiveTab] = useUrlQueryState('ptab', 'overview');
+  const activeTab = (rawActiveTab as DrawerTab) || 'overview';
+  const setActiveTab = (next: DrawerTab) => setRawActiveTab(next);
+
   const [checklist, setChecklist] = useState<CrmOnboarding[]>([]);
   const [files, setFiles] = useState<CrmFile[]>([]);
   const [timeLogs, setTimeLogs] = useState<CrmTimeLog[]>([]);
@@ -131,6 +181,32 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
   });
   const [savingTask, setSavingTask] = useState(false);
 
+  // Quick add person under client
+  const [addingPerson, setAddingPerson] = useState(false);
+  const [newPersonForm, setNewPersonForm] = useState({
+    name: '',
+    jobTitle: '',
+    email: '',
+    phone: '',
+  });
+  const [savingNewPerson, setSavingNewPerson] = useState(false);
+
+  // Admin Governance state
+  const [adminForm, setAdminForm] = useState({
+    accountTier: 'Standard' as ClientAccountTier,
+    healthStatus: 'Healthy' as ClientHealthStatus,
+    accountManagerUid: '',
+    renewalDate: '',
+    websiteUrl: '',
+    industry: '',
+    companySize: '' as LeadCompanySize | '',
+    city: '',
+    billingAddress: '',
+    tags: '',
+    internalAdminNotes: '',
+  });
+  const [savingAdmin, setSavingAdmin] = useState(false);
+
   // Inline portal user editor (Owner / Admin)
   const [editingPortalUser, setEditingPortalUser] = useState<CrmUser | null>(null);
   const [portalForm, setPortalForm] = useState({
@@ -146,13 +222,13 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
   const [savingPortal, setSavingPortal] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || inlineMode) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, inlineMode, onClose]);
 
   const loadClientDetails = useCallback(async () => {
     if (!open || !client) return;
@@ -160,24 +236,24 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
     try {
       const jobs: Promise<unknown>[] = [
         listCollectionPage<CrmOnboarding>('crm_onboarding', [where('clientId', '==', client.id)], 50).then(
-          (r) => setChecklist(r.items)
+          (r) => setChecklist(r.items),
         ),
         listCollectionPage<CrmFile>('crm_files', [where('clientId', '==', client.id)], 50).then(
-          (r) => setFiles(r.items)
+          (r) => setFiles(r.items),
         ),
       ];
       if (isStaff) {
         jobs.push(
           listCollectionPage<CrmTimeLog>('crm_time_logs', [where('clientId', '==', client.id)], 100).then(
-            (r) => setTimeLogs(r.items)
-          )
+            (r) => setTimeLogs(r.items),
+          ),
         );
       } else {
         setTimeLogs([]);
       }
       await Promise.all(jobs);
     } catch {
-      // keep existing items quietly if an optional query fails
+      // ignore optional load failures
     } finally {
       setSubLoading(false);
     }
@@ -185,12 +261,25 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
 
   useEffect(() => {
     if (open && client) {
-      setActiveTab('overview');
       setEditingPortalUser(null);
+      setAddingPerson(false);
       setTaskForm((prev) => ({
         ...prev,
         projectId: projects[0]?.id || '',
       }));
+      setAdminForm({
+        accountTier: client.accountTier || 'Standard',
+        healthStatus: client.healthStatus || 'Healthy',
+        accountManagerUid: client.accountManagerUid || '',
+        renewalDate: client.renewalDate || '',
+        websiteUrl: client.websiteUrl || company?.website || '',
+        industry: client.industry || company?.industry || '',
+        companySize: client.companySize || company?.companySize || '',
+        city: client.city || company?.city || '',
+        billingAddress: client.billingAddress || company?.address || '',
+        tags: (client.tags || []).join(', '),
+        internalAdminNotes: client.internalAdminNotes || '',
+      });
       void loadClientDetails();
     }
   }, [open, client?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -219,9 +308,146 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
     };
   }, [payments, invoices, tasks, timeLogs]);
 
+  const accountManager = useMemo(() => {
+    const uid = client?.accountManagerUid;
+    if (!uid) return undefined;
+    const full = staffUsers.find((u) => u.uid === uid);
+    if (full) {
+      return {
+        uid: full.uid,
+        displayName: full.displayName,
+        role: full.role,
+        department: full.department || 'Agency',
+        avatarUrl: full.photoURL || '',
+      };
+    }
+    const pub = staffPublicProfiles.find((u) => u.uid === uid);
+    if (pub) {
+      return {
+        uid: pub.uid,
+        displayName: pub.displayName,
+        role: pub.role,
+        department: pub.department || 'Agency',
+        avatarUrl: pub.avatarUrl || '',
+      };
+    }
+    return undefined;
+  }, [client?.accountManagerUid, staffUsers, staffPublicProfiles]);
+
   if (!open || !client) return null;
 
   const pendingApprovals = approvals.filter((a) => a.status === 'Pending');
+  const clientEmails = buildInitialChannels(client.emails, client.primaryEmail, 'Work').filter(
+    (e) => e.value,
+  );
+  const clientPhones = buildInitialChannels(client.phones, client.primaryPhone, 'Mobile').filter(
+    (p) => p.value,
+  );
+
+  const tierTone =
+    client.accountTier === 'Enterprise' || client.accountTier === 'VIP'
+      ? 'text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800'
+      : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700';
+
+  const healthTone =
+    client.healthStatus === 'At Risk'
+      ? 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800'
+      : client.healthStatus === 'Watch'
+        ? 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800'
+        : 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800';
+
+  const handleSaveAdminControls = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEditClient) return;
+    setSavingAdmin(true);
+    try {
+      const tags = adminForm.tags
+        .split(',')
+        .map((t) => clampStr(t.trim(), 40))
+        .filter(Boolean)
+        .slice(0, 15);
+      await updateDocumentFields(
+        'crm_clients',
+        client.id,
+        stripUndefined({
+          accountTier: adminForm.accountTier,
+          healthStatus: adminForm.healthStatus,
+          accountManagerUid: adminForm.accountManagerUid || '',
+          renewalDate: adminForm.renewalDate.trim() ? clampStr(adminForm.renewalDate, 32) : '',
+          websiteUrl: adminForm.websiteUrl.trim() ? clampStr(adminForm.websiteUrl, 300) : '',
+          industry: adminForm.industry.trim() ? clampStr(adminForm.industry, 100) : '',
+          companySize: adminForm.companySize || undefined,
+          city: adminForm.city.trim() ? clampStr(adminForm.city, 80) : '',
+          billingAddress: adminForm.billingAddress.trim()
+            ? clampStr(adminForm.billingAddress, 300)
+            : '',
+          tags,
+          internalAdminNotes: adminForm.internalAdminNotes.trim()
+            ? clampStr(adminForm.internalAdminNotes, 3000)
+            : '',
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      await writeAuditLog({
+        action: 'UPDATE_CLIENT_ADMIN_CONTROLS',
+        entityType: 'crm_clients',
+        entityId: client.id,
+        summary: `Updated admin tier (${adminForm.accountTier}), health (${adminForm.healthStatus}), and governance notes for "${client.name}".`,
+      });
+      showToast('Admin profile controls saved', 'success');
+      await onRefreshAll();
+    } catch (err) {
+      showToast('Failed to save admin controls', 'error', err instanceof Error ? err.message : undefined);
+    } finally {
+      setSavingAdmin(false);
+    }
+  };
+
+  const handleQuickAddPerson = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEditClient || !newPersonForm.name.trim() || !newPersonForm.email.trim()) return;
+    setSavingNewPerson(true);
+    try {
+      const id = makeId('con');
+      const emails = [{ label: 'Work', value: clampStr(newPersonForm.email.trim(), 200), primary: true }];
+      const phones = newPersonForm.phone.trim()
+        ? [{ label: 'Mobile', value: clampStr(newPersonForm.phone.trim(), 40), primary: true }]
+        : [];
+      await createDocumentWithId(
+        'crm_contacts',
+        id,
+        stripUndefined({
+          id,
+          companyId: client.companyId || '',
+          companyName: company?.name || client.name,
+          profileType: client.companyId ? 'business_contact' : 'person',
+          name: clampStr(newPersonForm.name.trim(), 120),
+          jobTitle: newPersonForm.jobTitle.trim()
+            ? clampStr(newPersonForm.jobTitle.trim(), 100)
+            : undefined,
+          role: newPersonForm.jobTitle.trim() ? clampStr(newPersonForm.jobTitle.trim(), 80) : undefined,
+          email: clampStr(newPersonForm.email.trim(), 200),
+          phone: phones[0]?.value,
+          emails,
+          phones,
+          city: client.city,
+          country: client.country,
+          clientId: client.id,
+          ownerUid: currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      setNewPersonForm({ name: '', jobTitle: '', email: '', phone: '' });
+      setAddingPerson(false);
+      showToast('Stakeholder added to Client Profile', 'success');
+      await onRefreshAll();
+    } catch (err) {
+      showToast('Could not add person', 'error', err instanceof Error ? err.message : undefined);
+    } finally {
+      setSavingNewPerson(false);
+    }
+  };
 
   const handleToggleOnboarding = async (step: CrmOnboarding) => {
     try {
@@ -230,7 +456,7 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
         updatedAt: serverTimestamp(),
       });
       setChecklist((prev) =>
-        prev.map((s) => (s.id === step.id ? { ...s, completed: !s.completed } : s))
+        prev.map((s) => (s.id === step.id ? { ...s, completed: !s.completed } : s)),
       );
     } catch (err) {
       showToast('Update failed', 'error', err instanceof Error ? err.message : undefined);
@@ -465,26 +691,57 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
 
   const onboardingDone = checklist.filter((c) => c.completed).length;
 
+  const allowedTabIds = new Set<DrawerTab>([
+    'overview',
+    ...(!isStaff && profileEditorNode ? (['profile'] as DrawerTab[]) : []),
+    ...(isStaff ? (['contacts'] as DrawerTab[]) : []),
+    'projects',
+    'orders',
+    ...(canViewFinance ? (['finance'] as DrawerTab[]) : []),
+    'files',
+    'onboarding',
+    ...(isStaff ? (['admin'] as DrawerTab[]) : []),
+    ...(isOwnerOrAdmin ? (['activity'] as DrawerTab[]) : []),
+  ]);
+  const safeTab: DrawerTab = allowedTabIds.has(activeTab) ? activeTab : 'overview';
+
+  const wrapperClass = inlineMode
+    ? 'w-full'
+    : 'fixed inset-0 z-[80] flex justify-end bg-slate-950/50 backdrop-blur-[2px]';
+  const panelClass = inlineMode
+    ? 'w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm flex flex-col overflow-hidden'
+    : 'w-full max-w-4xl h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden safe-bottom';
+
   return (
     <div
-      className="fixed inset-0 z-[80] flex justify-end bg-slate-950/50 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Client 360: ${client.name}`}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className={wrapperClass}
+      role={inlineMode ? undefined : 'dialog'}
+      aria-modal={inlineMode ? undefined : 'true'}
+      aria-label={inlineMode ? undefined : `Client 360: ${client.name}`}
+      onMouseDown={
+        inlineMode
+          ? undefined
+          : (e) => {
+              if (e.target === e.currentTarget) onClose();
+            }
+      }
     >
-      <aside className="w-full max-w-4xl h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden safe-bottom">
+      <aside className={panelClass}>
         {/* Top Executive Header */}
-        <div className="px-5 md:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3">
+        <div className="px-5 md:px-6 py-4 md:py-5 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3.5 bg-gradient-to-b from-slate-50/80 to-white dark:from-slate-800/40 dark:to-slate-900">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="font-display text-lg md:text-xl font-bold text-slate-900 dark:text-slate-100 truncate">
                   {client.name}
                 </h2>
                 <StatusBadge status={client.status} />
+                <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${tierTone}`}>
+                  {client.accountTier || 'Standard'}
+                </span>
+                <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${healthTone}`}>
+                  {client.healthStatus || 'Healthy'}
+                </span>
                 {pendingApprovals.length > 0 && (
                   <span className="text-xs font-medium text-amber-700 dark:text-amber-400 whitespace-nowrap">
                     · {pendingApprovals.length} pending approval
@@ -493,11 +750,22 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
               </div>
               <div className="flex items-center flex-wrap gap-x-3 gap-y-1.5 text-xs mt-1.5">
                 <span className="inline-flex items-center gap-1 font-mono text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 px-2.5 py-0.5 rounded-md border border-blue-200 dark:border-blue-800 font-medium">
-                  ✉️ {client.primaryEmail || 'No email specified'}
+                  <Mail className="w-3 h-3" />
+                  {client.primaryEmail || 'No email specified'}
+                  {clientEmails.length > 1 ? ` (+${clientEmails.length - 1})` : ''}
                 </span>
-                <span className="text-slate-500 dark:text-slate-400">{client.country}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">{client.currency}</span>
+                {clientPhones[0]?.value && (
+                  <span className="inline-flex items-center gap-1 font-mono text-slate-600 dark:text-slate-300">
+                    <Phone className="w-3 h-3" />
+                    {clientPhones[0].value}
+                    {clientPhones.length > 1 ? ` (+${clientPhones.length - 1})` : ''}
+                  </span>
+                )}
+                {(client.city || client.country) && (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {[client.city, client.country].filter(Boolean).join(', ')}
+                  </span>
+                )}
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-slate-300">
                   {formatMoney(client.totalRetainerUsd, client.currency)} / mo
@@ -505,27 +773,32 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-w-[40px] min-h-[40px] -mr-2 -mt-1 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
-              aria-label="Close client workspace"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            {!inlineMode && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-w-[40px] min-h-[40px] -mr-2 -mt-1 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                aria-label="Close client workspace"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
           </div>
 
-          {/* Action Bar + Segmented Navigation */}
+          {/* Action Bar + 999px Segmented Navigation */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg overflow-x-auto max-w-full">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-full overflow-x-auto max-w-full no-scrollbar">
               {(
                 [
                   { id: 'overview', label: 'Overview' },
+                  ...(!isStaff && profileEditorNode ? [{ id: 'profile', label: 'My Profile' }] : []),
+                  ...(isStaff ? [{ id: 'contacts', label: `People & Co (${contacts.length})` }] : []),
                   { id: 'projects', label: `Projects (${projects.length})` },
                   { id: 'orders', label: `Orders (${orders.length})` },
                   ...(canViewFinance ? [{ id: 'finance', label: `Billing (${invoices.length})` }] : []),
                   { id: 'files', label: `Files (${files.length})` },
                   { id: 'onboarding', label: `Onboarding (${onboardingDone}/${checklist.length})` },
+                  ...(isStaff ? [{ id: 'admin', label: 'Admin Controls' }] : []),
                   ...(isOwnerOrAdmin ? [{ id: 'activity', label: `Activity (${activityLogs.length})` }] : []),
                 ] as { id: DrawerTab; label: string }[]
               ).map((tab) => (
@@ -533,8 +806,8 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
-                    activeTab === tab.id
+                  className={`px-3.5 py-1.5 min-h-[34px] text-xs font-semibold rounded-full whitespace-nowrap transition-colors ${
+                    safeTab === tab.id
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
@@ -550,7 +823,7 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                   value={client.status}
                   aria-label="Quick edit client status"
                   onChange={(e) => void onStatusChange(client, e.target.value as ClientStatus)}
-                  className="h-9 px-2.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
+                  className="h-9 px-3 text-xs font-medium rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
                 >
                   {CLIENT_STATUSES.map((s) => (
                     <option key={s} value={s}>
@@ -563,17 +836,27 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => onEditClientModal(client)}
-                  className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   Edit Account
+                </button>
+              )}
+              {!isStaff && profileEditorNode && safeTab !== 'profile' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('profile')}
+                  className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Edit My Profile
                 </button>
               )}
               {isStaff && (
                 <button
                   type="button"
                   onClick={() => void onOpenChat(client)}
-                  className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold whitespace-nowrap"
                 >
                   <MessageSquarePlus className="w-3.5 h-3.5" />
                   iChat Room
@@ -584,7 +867,7 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
         </div>
 
         {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto px-5 md:px-6 py-5 space-y-6">
+        <div className={`${inlineMode ? 'p-5 md:p-6' : 'flex-1 overflow-y-auto px-5 md:px-6 py-5'} space-y-6`}>
           {/* 4-Metric Financial & Delivery Strip */}
           <div className="grid grid-cols-2 md:grid-cols-4 border border-slate-200 dark:border-slate-800 rounded-xl divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800">
             <div className="p-3.5">
@@ -611,20 +894,26 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
               )}
             </div>
             <div className="p-3.5">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Delivery &amp; Hours</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {isStaff ? 'Delivery & Hours' : 'Delivery & Tasks'}
+              </p>
               <p className="text-base font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
                 {metrics.doneTasks}/{tasks.length} tasks
               </p>
-              {isStaff && (
+              {isStaff ? (
                 <p className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
                   {metrics.loggedHours.toFixed(1)}h logged
                 </p>
-              )}
+              ) : metrics.pendingClientReview > 0 ? (
+                <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium mt-0.5">
+                  {metrics.pendingClientReview} ready for review
+                </p>
+              ) : null}
             </div>
           </div>
 
           {/* TAB 1: OVERVIEW */}
-          {activeTab === 'overview' && (
+          {safeTab === 'overview' && (
             <div className="space-y-6">
               {/* Pending Owner Approvals for this Client */}
               {isOwnerOrAdmin && pendingApprovals.length > 0 && (
@@ -670,11 +959,42 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                 </section>
               )}
 
+              {/* Lead Attribution Origin Banner */}
+              {(sourceLead || client.sourceLeadId) && (
+                <section className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/50 dark:bg-blue-950/20 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                      Originating Lead &amp; Attribution
+                    </p>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                      {sourceLead
+                        ? `${sourceLead.name} · ${sourceLead.source}${sourceLead.utmCampaign ? ` (${sourceLead.utmCampaign})` : ''}`
+                        : `Converted from Lead ${client.sourceLeadId}`}
+                    </p>
+                    {sourceLead?.painPoints && (
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 line-clamp-2">
+                        {sourceLead.painPoints}
+                      </p>
+                    )}
+                  </div>
+                  {onOpenLead && (sourceLead?.id || client.sourceLeadId) && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenLead(sourceLead?.id || client.sourceLeadId!)}
+                      className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800 text-xs font-semibold text-blue-600 dark:text-blue-400 shrink-0"
+                    >
+                      <span>Open Lead</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </section>
+              )}
+
               {/* Account Summary */}
               <section className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Account Information
+                    Executive Account Profile
                   </h3>
                   {canEditClient && (
                     <button
@@ -686,37 +1006,189 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                     </button>
                   )}
                 </div>
-                <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4 py-3 border-y border-slate-100 dark:border-slate-800 text-xs">
+                <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-3 border-y border-slate-100 dark:border-slate-800 text-xs">
                   <div>
-                    <dt className="text-slate-500">Client ID</dt>
-                    <dd className="font-mono text-slate-900 dark:text-slate-100 mt-0.5 truncate">
-                      {client.id}
+                    <dt className="text-slate-500">Account Manager</dt>
+                    <dd className="text-slate-900 dark:text-slate-100 font-medium mt-0.5 flex items-center gap-1.5 truncate">
+                      {accountManager ? (
+                        <>
+                          {accountManager.avatarUrl ? (
+                            <img
+                              src={accountManager.avatarUrl}
+                              alt={accountManager.displayName}
+                              referrerPolicy="no-referrer"
+                              className="w-5 h-5 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                            />
+                          ) : (
+                            <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                              {accountManager.displayName.slice(0, 1).toUpperCase()}
+                            </span>
+                          )}
+                          <span className="truncate">{accountManager.displayName}</span>
+                        </>
+                      ) : (
+                        'Unassigned'
+                      )}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-slate-500">Primary Email</dt>
+                    <dt className="text-slate-500">Industry &amp; Size</dt>
                     <dd className="text-slate-900 dark:text-slate-100 mt-0.5 truncate">
-                      {client.primaryEmail}
+                      {[client.industry || company?.industry, client.companySize || company?.companySize]
+                        .filter(Boolean)
+                        .join(' · ') || '—'}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-slate-500">Country / Billing Currency</dt>
-                    <dd className="text-slate-900 dark:text-slate-100 mt-0.5">
-                      {client.country} · <span className="font-mono">{client.currency}</span>
+                    <dt className="text-slate-500">Website</dt>
+                    <dd className="text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+                      {client.websiteUrl || company?.website ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const raw = client.websiteUrl || company?.website || '';
+                            openSafeExternalUrl(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+                          }}
+                          className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline truncate"
+                        >
+                          <span className="truncate">
+                            {(client.websiteUrl || company?.website || '').replace(/^https?:\/\//i, '')}
+                          </span>
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </button>
+                      ) : (
+                        '—'
+                      )}
                     </dd>
                   </div>
+                  <div>
+                    <dt className="text-slate-500">Renewal Date</dt>
+                    <dd className="font-mono text-slate-900 dark:text-slate-100 mt-0.5">
+                      {client.renewalDate ? formatDate(client.renewalDate) : '—'}
+                    </dd>
+                  </div>
+                  {client.billingAddress && (
+                    <div className="col-span-2 sm:col-span-2">
+                      <dt className="text-slate-500">Billing Address</dt>
+                      <dd className="text-slate-900 dark:text-slate-100 mt-0.5">
+                        {client.billingAddress}
+                      </dd>
+                    </div>
+                  )}
+                  {client.tags && client.tags.length > 0 && (
+                    <div className="col-span-2 sm:col-span-2">
+                      <dt className="text-slate-500">Account Tags</dt>
+                      <dd className="flex flex-wrap gap-1.5 mt-1">
+                        {client.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </dd>
+                    </div>
+                  )}
                 </dl>
+
+                {/* Dedicated Account Manager Card for Client Portal */}
+                {!isStaff && accountManager && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {accountManager.avatarUrl ? (
+                        <img
+                          src={accountManager.avatarUrl}
+                          alt={accountManager.displayName}
+                          referrerPolicy="no-referrer"
+                          className="w-10 h-10 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-blue-600 text-white text-sm font-bold flex items-center justify-center shrink-0">
+                          {accountManager.displayName.slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Dedicated Account Manager
+                        </p>
+                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {accountManager.displayName}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {accountManager.role}
+                          {accountManager.department ? ` · ${accountManager.department}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </section>
+
+              {/* Multi-Channel Emails & Mobiles */}
+              <section className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 text-slate-400" />
+                    Client Emails ({clientEmails.length})
+                  </p>
+                  {clientEmails.map((em, i) => (
+                    <div key={`ce-${i}`} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-400 shrink-0">{em.label}</span>
+                      <a
+                        href={`mailto:${em.value}`}
+                        className="text-blue-600 dark:text-blue-400 hover:underline truncate"
+                      >
+                        {em.value}
+                      </a>
+                    </div>
+                  ))}
+                </div>
+                <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <Phone className="w-3.5 h-3.5 text-slate-400" />
+                    Mobiles &amp; Direct ({clientPhones.length})
+                  </p>
+                  {clientPhones.length === 0 ? (
+                    <p className="text-xs text-slate-400">No phone numbers on file.</p>
+                  ) : (
+                    clientPhones.map((ph, i) => (
+                      <div key={`cp-${i}`} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-400 shrink-0">{ph.label}</span>
+                        <a
+                          href={`tel:${ph.value}`}
+                          className="font-mono text-slate-800 dark:text-slate-200 hover:underline truncate"
+                        >
+                          {ph.value}
+                        </a>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+
+              {/* Internal Admin Notes Snapshot */}
+              {isStaff && client.internalAdminNotes && (
+                <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-1.5">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                    Internal Admin Notes
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 whitespace-pre-wrap leading-relaxed">
+                    {client.internalAdminNotes}
+                  </p>
+                </section>
+              )}
 
               {/* Linked Portal Users & Extended Profile Info */}
               <section className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Client Portal Users &amp; Company Profile
+                      Client Portal Users ({linkedUsers.length})
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Registered portal logins, company profile details, and contact preferences.
+                      Registered logins granted portal access for this account.
                     </p>
                   </div>
                 </div>
@@ -724,7 +1196,7 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                 {linkedUsers.length === 0 ? (
                   <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-xs text-slate-500">
                     No client user account linked to <strong>{client.name}</strong> yet. When{' '}
-                    <span className="font-mono">{client.primaryEmail}</span> signs in or is linked under Team &amp; Audit, their profile details appear here.
+                    <span className="font-mono">{client.primaryEmail}</span> signs in or is linked under Team &amp; Audit, their portal login appears here.
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
@@ -774,7 +1246,7 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                                 className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                               >
                                 <Pencil className="w-3 h-3" />
-                                Edit Profile Info
+                                Edit Portal User
                               </button>
                             </div>
                           )}
@@ -792,7 +1264,9 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                               <input
                                 required
                                 value={portalForm.displayName}
-                                onChange={(e) => setPortalForm({ ...portalForm, displayName: e.target.value })}
+                                onChange={(e) =>
+                                  setPortalForm({ ...portalForm, displayName: e.target.value })
+                                }
                                 className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                               />
                             </div>
@@ -802,7 +1276,9 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                               </label>
                               <input
                                 value={portalForm.companyName}
-                                onChange={(e) => setPortalForm({ ...portalForm, companyName: e.target.value })}
+                                onChange={(e) =>
+                                  setPortalForm({ ...portalForm, companyName: e.target.value })
+                                }
                                 className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                               />
                             </div>
@@ -818,50 +1294,24 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                             </div>
                             <div>
                               <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                                Industry
-                              </label>
-                              <input
-                                value={portalForm.industry}
-                                onChange={(e) => setPortalForm({ ...portalForm, industry: e.target.value })}
-                                className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                                Website URL
-                              </label>
-                              <input
-                                value={portalForm.websiteUrl}
-                                onChange={(e) => setPortalForm({ ...portalForm, websiteUrl: e.target.value })}
-                                placeholder="https://..."
-                                className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                                 Preferred Contact
                               </label>
                               <select
                                 value={portalForm.preferredContact}
                                 onChange={(e) =>
-                                  setPortalForm({ ...portalForm, preferredContact: e.target.value as PreferredContact })
+                                  setPortalForm({
+                                    ...portalForm,
+                                    preferredContact: e.target.value as PreferredContact,
+                                  })
                                 }
                                 className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                               >
                                 {CONTACT_PREFS.map((p) => (
-                                  <option key={p} value={p}>{p}</option>
+                                  <option key={p} value={p}>
+                                    {p}
+                                  </option>
                                 ))}
                               </select>
-                            </div>
-                            <div className="sm:col-span-2">
-                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                                Billing Address
-                              </label>
-                              <input
-                                value={portalForm.billingAddress}
-                                onChange={(e) => setPortalForm({ ...portalForm, billingAddress: e.target.value })}
-                                className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                              />
                             </div>
                             <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
                               <input
@@ -925,8 +1375,207 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
             </div>
           )}
 
+          {/* TAB 1A: CLIENT SELF-SERVICE PROFILE EDITOR */}
+          {safeTab === 'profile' && !isStaff && profileEditorNode && (
+            <div className="space-y-4">{profileEditorNode}</div>
+          )}
+
+          {/* TAB 1B: PEOPLE & COMPANY HIERARCHY (STAFF) */}
+          {safeTab === 'contacts' && isStaff && (
+            <div className="space-y-6">
+              {/* Company Profile Record */}
+              <section className="space-y-2.5">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  Linked Company Profile
+                </h3>
+                {company ? (
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          {company.name}
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400">
+                          {[
+                            company.industry,
+                            company.companySize ? `${company.companySize} employees` : '',
+                            [company.city, company.country].filter(Boolean).join(', '),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ') || 'Registered Organization'}
+                        </p>
+                      </div>
+                      {company.website && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openSafeExternalUrl(
+                              /^https?:\/\//i.test(company.website!)
+                                ? company.website!
+                                : `https://${company.website!}`,
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-blue-600 dark:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <span>Website</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-xs text-slate-500">
+                    No separate organization profile linked yet (individual account or unlinked).
+                  </div>
+                )}
+              </section>
+
+              {/* Stakeholders / Person Profiles */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    Person Profiles &amp; Stakeholders ({contacts.length})
+                  </h3>
+                  {canEditClient && (
+                    <button
+                      type="button"
+                      onClick={() => setAddingPerson((v) => !v)}
+                      className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add Person
+                    </button>
+                  )}
+                </div>
+
+                {addingPerson && canEditClient && (
+                  <form
+                    onSubmit={(e) => void handleQuickAddPerson(e)}
+                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                  >
+                    <input
+                      required
+                      placeholder="Full Name *"
+                      value={newPersonForm.name}
+                      onChange={(e) => setNewPersonForm({ ...newPersonForm, name: e.target.value })}
+                      className="h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                    <input
+                      placeholder="Role / Title (e.g. CFO, Brand Lead)"
+                      value={newPersonForm.jobTitle}
+                      onChange={(e) => setNewPersonForm({ ...newPersonForm, jobTitle: e.target.value })}
+                      className="h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                    <input
+                      type="email"
+                      required
+                      placeholder="Email *"
+                      value={newPersonForm.email}
+                      onChange={(e) => setNewPersonForm({ ...newPersonForm, email: e.target.value })}
+                      className="h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                    <input
+                      type="tel"
+                      placeholder="Mobile / Phone"
+                      value={newPersonForm.phone}
+                      onChange={(e) => setNewPersonForm({ ...newPersonForm, phone: e.target.value })}
+                      className="h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                    <div className="sm:col-span-2 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAddingPerson(false)}
+                        className="px-3 h-8 rounded-lg border border-slate-300 dark:border-slate-700 text-xs"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingNewPerson}
+                        className="px-3.5 h-8 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-60"
+                      >
+                        {savingNewPerson ? 'Saving...' : 'Save Person Profile'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {contacts.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-500 border border-slate-200 dark:border-slate-800 rounded-xl">
+                    No person profiles linked to {client.name} yet.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
+                    {contacts.map((person) => {
+                      const pEmails = buildInitialChannels(person.emails, person.email, 'Work').filter(
+                        (e) => e.value,
+                      );
+                      const pPhones = buildInitialChannels(
+                        person.phones,
+                        person.phone || person.whatsapp,
+                        'Mobile',
+                      ).filter((p) => p.value);
+                      return (
+                        <div key={person.id} className="p-4 space-y-2 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <User className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                              <span className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
+                                {person.name}
+                              </span>
+                              {(person.jobTitle || person.role) && (
+                                <span className="text-slate-500 truncate">
+                                  · {person.jobTitle || person.role}
+                                </span>
+                              )}
+                            </div>
+                            {person.id === client.primaryContactId && (
+                              <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                Primary Contact
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                            <div className="space-y-1">
+                              {pEmails.map((em, idx) => (
+                                <div key={idx} className="flex items-center gap-2">
+                                  <span className="text-slate-400">{em.label}:</span>
+                                  <a
+                                    href={`mailto:${em.value}`}
+                                    className="text-blue-600 dark:text-blue-400 hover:underline truncate"
+                                  >
+                                    {em.value}
+                                  </a>
+                                </div>
+                              ))}
+                            </div>
+                            <div className="space-y-1">
+                              {pPhones.map((ph, idx) => (
+                                <div key={idx} className="flex items-center gap-2">
+                                  <span className="text-slate-400">{ph.label}:</span>
+                                  <a
+                                    href={`tel:${ph.value}`}
+                                    className="font-mono text-slate-800 dark:text-slate-200 hover:underline"
+                                  >
+                                    {ph.value}
+                                  </a>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
           {/* TAB 2: PROJECTS & TASKS */}
-          {activeTab === 'projects' && (
+          {safeTab === 'projects' && (
             <div className="space-y-5">
               {projects.length > 0 && (
                 <form
@@ -959,7 +1608,9 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                     className="sm:col-span-2 h-9 px-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                   >
                     {PRIORITIES.map((p) => (
-                      <option key={p} value={p}>{p}</option>
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
                     ))}
                   </select>
                   <input
@@ -1006,8 +1657,8 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                               )}
                             </div>
                             <p className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
-                              {formatMoney(p.budgetUsd, 'USD')} · {formatDate(p.startDate)} → {formatDate(p.dueDate)} ·{' '}
-                              {pDone}/{pTasks.length} tasks done
+                              {formatMoney(p.budgetUsd, 'USD')} · {formatDate(p.startDate)} →{' '}
+                              {formatDate(p.dueDate)} · {pDone}/{pTasks.length} tasks done
                             </p>
                           </div>
 
@@ -1015,11 +1666,15 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                             <select
                               value={p.status}
                               aria-label={`Edit status for ${p.name}`}
-                              onChange={(e) => void handleProjectStatusUpdate(p, e.target.value as ProjectStatus)}
+                              onChange={(e) =>
+                                void handleProjectStatusUpdate(p, e.target.value as ProjectStatus)
+                              }
                               className="h-8 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shrink-0 self-start sm:self-auto"
                             >
                               {PROJECT_STATUSES.map((s) => (
-                                <option key={s} value={s}>{s}</option>
+                                <option key={s} value={s}>
+                                  {s}
+                                </option>
                               ))}
                             </select>
                           )}
@@ -1039,8 +1694,8 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                                     {t.title}
                                   </p>
                                   <p className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
-                                    {t.priority} · Due {formatDate(t.dueDate)} · {t.actualHours}/{t.estimatedHours}h · Client Review:{' '}
-                                    {t.clientApprovalStatus}
+                                    {t.priority} · Due {formatDate(t.dueDate)} · {t.actualHours}/
+                                    {t.estimatedHours}h · Client Review: {t.clientApprovalStatus}
                                   </p>
                                 </div>
 
@@ -1049,11 +1704,15 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                                     <select
                                       value={t.status}
                                       aria-label={`Status for task ${t.title}`}
-                                      onChange={(e) => void handleTaskStatusUpdate(t, e.target.value as TaskStatus)}
+                                      onChange={(e) =>
+                                        void handleTaskStatusUpdate(t, e.target.value as TaskStatus)
+                                      }
                                       className="h-8 px-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                                     >
                                       {TASK_STATUSES.map((s) => (
-                                        <option key={s} value={s}>{s}</option>
+                                        <option key={s} value={s}>
+                                          {s}
+                                        </option>
                                       ))}
                                     </select>
                                   ) : (
@@ -1073,7 +1732,7 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
           )}
 
           {/* TAB 2B: CLIENT SERVICE ORDERS */}
-          {activeTab === 'orders' && (
+          {safeTab === 'orders' && (
             <div className="space-y-3">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Service Marketplace Orders ({orders.length})
@@ -1119,7 +1778,7 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
           )}
 
           {/* TAB 3: BILLING & PAYMENTS */}
-          {activeTab === 'finance' && canViewFinance && (
+          {safeTab === 'finance' && canViewFinance && (
             <div className="space-y-5">
               <section className="space-y-2.5">
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -1152,11 +1811,15 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                             <select
                               value={inv.status}
                               aria-label={`Status for invoice ${inv.invoiceNumber}`}
-                              onChange={(e) => void handleInvoiceStatusUpdate(inv, e.target.value as InvoiceStatus)}
+                              onChange={(e) =>
+                                void handleInvoiceStatusUpdate(inv, e.target.value as InvoiceStatus)
+                              }
                               className="h-8 px-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                             >
                               {INVOICE_STATUSES.map((s) => (
-                                <option key={s} value={s}>{s}</option>
+                                <option key={s} value={s}>
+                                  {s}
+                                </option>
                               ))}
                             </select>
                           ) : (
@@ -1184,7 +1847,8 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                         <div>
                           <p className="font-medium text-slate-900 dark:text-slate-100">{pay.method}</p>
                           <p className="text-[11px] text-slate-500 font-mono">
-                            Paid {formatDate(pay.paidAt)}{pay.reference ? ` · Ref: ${pay.reference}` : ''}
+                            Paid {formatDate(pay.paidAt)}
+                            {pay.reference ? ` · Ref: ${pay.reference}` : ''}
                           </p>
                         </div>
                         <span className="font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
@@ -1199,13 +1863,12 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
           )}
 
           {/* TAB 4: FILES */}
-          {activeTab === 'files' && (
+          {safeTab === 'files' && (
             <div className="space-y-4">
-              {isStaff && (
-                <form
-                  onSubmit={(e) => void handleAddFile(e)}
-                  className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center"
-                >
+              <form
+                onSubmit={(e) => void handleAddFile(e)}
+                className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center"
+              >
                   <input
                     required
                     value={fileForm.name}
@@ -1230,7 +1893,6 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
                     Share
                   </button>
                 </form>
-              )}
 
               {subLoading ? (
                 <p className="py-8 text-center text-xs text-slate-500">Loading shared files...</p>
@@ -1263,14 +1925,15 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
           )}
 
           {/* TAB 5: ONBOARDING */}
-          {activeTab === 'onboarding' && (
+          {safeTab === 'onboarding' && (
             <div className="space-y-4">
               {checklist.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-600 dark:text-slate-400">Onboarding Progress</span>
                     <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                      {onboardingDone} / {checklist.length} ({Math.round((onboardingDone / checklist.length) * 100)}%)
+                      {onboardingDone} / {checklist.length} (
+                      {Math.round((onboardingDone / checklist.length) * 100)}%)
                     </span>
                   </div>
                   <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
@@ -1330,8 +1993,246 @@ export const ClientDetailDrawer: React.FC<ClientDetailDrawerProps> = ({
             </div>
           )}
 
-          {/* TAB 6: CLIENT ACTIVITY & AUDIT TRAIL */}
-          {activeTab === 'activity' && isOwnerOrAdmin && (
+          {/* TAB 6: ADMIN EXECUTIVE CONTROLS */}
+          {safeTab === 'admin' && isStaff && (
+            <div className="space-y-6">
+              <form
+                onSubmit={(e) => void handleSaveAdminControls(e)}
+                className="border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                      <Activity className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                      Admin Account Governance &amp; Health
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Configure executive tier, account health signal, owner assignment, and internal admin notes.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Account Tier
+                    </label>
+                    <select
+                      disabled={!canEditClient}
+                      value={adminForm.accountTier}
+                      onChange={(e) =>
+                        setAdminForm((f) => ({
+                          ...f,
+                          accountTier: e.target.value as ClientAccountTier,
+                        }))
+                      }
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                    >
+                      {ACCOUNT_TIERS.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Account Health Status
+                    </label>
+                    <select
+                      disabled={!canEditClient}
+                      value={adminForm.healthStatus}
+                      onChange={(e) =>
+                        setAdminForm((f) => ({
+                          ...f,
+                          healthStatus: e.target.value as ClientHealthStatus,
+                        }))
+                      }
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                    >
+                      {HEALTH_STATUSES.map((h) => (
+                        <option key={h} value={h}>
+                          {h}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Assigned Account Manager
+                    </label>
+                    <select
+                      disabled={!canEditClient}
+                      value={adminForm.accountManagerUid}
+                      onChange={(e) =>
+                        setAdminForm((f) => ({ ...f, accountManagerUid: e.target.value }))
+                      }
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                    >
+                      <option value="">Unassigned</option>
+                      {staffUsers.map((u) => (
+                        <option key={u.uid} value={u.uid}>
+                          {u.displayName} ({u.role})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Contract Renewal Date
+                    </label>
+                    <input
+                      type="date"
+                      disabled={!canEditClient}
+                      value={adminForm.renewalDate}
+                      onChange={(e) => setAdminForm((f) => ({ ...f, renewalDate: e.target.value }))}
+                      className="w-full h-9 px-3 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Website URL
+                    </label>
+                    <input
+                      disabled={!canEditClient}
+                      value={adminForm.websiteUrl}
+                      onChange={(e) => setAdminForm((f) => ({ ...f, websiteUrl: e.target.value }))}
+                      placeholder="https://clientdomain.com"
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Industry &amp; Size
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        disabled={!canEditClient}
+                        value={adminForm.industry}
+                        onChange={(e) => setAdminForm((f) => ({ ...f, industry: e.target.value }))}
+                        placeholder="Industry"
+                        className="flex-1 h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                      />
+                      <select
+                        disabled={!canEditClient}
+                        value={adminForm.companySize}
+                        onChange={(e) =>
+                          setAdminForm((f) => ({
+                            ...f,
+                            companySize: e.target.value as LeadCompanySize | '',
+                          }))
+                        }
+                        className="w-24 h-9 px-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                      >
+                        <option value="">Size</option>
+                        {LEAD_COMPANY_SIZES.map((sz) => (
+                          <option key={sz} value={sz}>
+                            {sz}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      City
+                    </label>
+                    <input
+                      disabled={!canEditClient}
+                      value={adminForm.city}
+                      onChange={(e) => setAdminForm((f) => ({ ...f, city: e.target.value }))}
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Account Tags
+                    </label>
+                    <input
+                      disabled={!canEditClient}
+                      value={adminForm.tags}
+                      onChange={(e) => setAdminForm((f) => ({ ...f, tags: e.target.value }))}
+                      placeholder="retainer, seo, vip"
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Billing Address
+                    </label>
+                    <input
+                      disabled={!canEditClient}
+                      value={adminForm.billingAddress}
+                      onChange={(e) => setAdminForm((f) => ({ ...f, billingAddress: e.target.value }))}
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Internal Admin Notes (Staff-Only)
+                    </label>
+                    <textarea
+                      rows={3}
+                      disabled={!canEditClient}
+                      value={adminForm.internalAdminNotes}
+                      onChange={(e) =>
+                        setAdminForm((f) => ({ ...f, internalAdminNotes: e.target.value }))
+                      }
+                      placeholder="Confidential SLA agreements, escalation points, billing expectations..."
+                      className="w-full p-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                    />
+                  </div>
+                </div>
+
+                {canEditClient && (
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="submit"
+                      disabled={savingAdmin}
+                      className="px-4 h-9 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-60"
+                    >
+                      {savingAdmin ? 'Saving Controls...' : 'Save Admin Controls'}
+                    </button>
+                  </div>
+                )}
+              </form>
+
+              {/* Status Governance */}
+              {canEditClient && (
+                <div className="border border-rose-200 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-rose-800 dark:text-rose-300 flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      Lifecycle Controls
+                    </p>
+                    <p className="text-[11px] text-rose-700/80 dark:text-rose-300/80 mt-0.5">
+                      Switch operational account status cleanly (Owner/Admin sign-off enforced automatically for non-admins).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {CLIENT_STATUSES.map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        disabled={client.status === st}
+                        onClick={() => void onStatusChange(client, st)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                          client.status === st
+                            ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
+                            : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 7: CLIENT ACTIVITY & AUDIT TRAIL */}
+          {safeTab === 'activity' && isOwnerOrAdmin && (
             <div className="space-y-3">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Client Actions &amp; Activity History ({activityLogs.length})

@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { FileText, Plus, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Building2, FileText, Plus, Trash2, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import {
@@ -9,11 +9,13 @@ import {
   listCollectionPage,
   makeId,
   serverTimestamp,
+  stripUndefined,
   updateDocumentFields,
   writeAuditLog,
 } from '../services/firestoreService';
 import { submitApprovalRequest } from '../services/approvalService';
 import { notifyActivity } from '../services/notificationService';
+import { useUrlQueryState } from '../utils/urlQuery';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -23,6 +25,8 @@ import {
   DEAL_STAGES,
   isOwnerOrAdminRole,
   isSalesOrManagerRole,
+  type CrmCompany,
+  type CrmContact,
   type CrmDeal,
   type CrmProposal,
   type Currency,
@@ -31,25 +35,47 @@ import {
   type ProposalStatus,
 } from '../types/crm';
 
+export type DealsTab = 'deals' | 'proposals';
+
 interface DealsPageProps {
   searchQuery: string;
+  initialTab?: DealsTab;
+  onTabChange?: (tab: DealsTab) => void;
 }
 
-export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
+export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery, initialTab, onTabChange }) => {
   const { profile } = useAuth();
   const { formatMoney, formatDate } = useTheme();
   const { showToast } = useToast();
 
-  const [tab, setTab] = useState<'deals' | 'proposals'>('deals');
-  const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
+  const [tab, setTab] = useState<DealsTab>(initialTab || 'deals');
+  const [viewMode, setViewMode] = useUrlQueryState('dview', 'board');
+  const [stageFilter, setStageFilter] = useUrlQueryState('dstage', 'All');
+  const [urlDealId, setUrlDealId] = useUrlQueryState('deal', '');
+
+  useEffect(() => {
+    if (initialTab && initialTab !== tab) {
+      setTab(initialTab);
+    }
+  }, [initialTab]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const selectTab = (next: DealsTab) => {
+    setTab(next);
+    onTabChange?.(next);
+  };
+
   const [deals, setDeals] = useState<CrmDeal[]>([]);
   const [proposals, setProposals] = useState<CrmProposal[]>([]);
+  const [companies, setCompanies] = useState<CrmCompany[]>([]);
+  const [contacts, setContacts] = useState<CrmContact[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [dealModal, setDealModal] = useState(false);
   const [editingDeal, setEditingDeal] = useState<CrmDeal | null>(null);
   const [dealForm, setDealForm] = useState({
     title: '',
+    companyId: '',
+    contactId: '',
     valueUsd: '3500',
     currency: 'USD' as Currency,
     stage: 'New' as DealStage,
@@ -74,12 +100,16 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [dRes, pRes] = await Promise.all([
-        listCollectionPage<CrmDeal>('crm_deals', [], 50),
-        listCollectionPage<CrmProposal>('crm_proposals', [], 25),
+      const [dRes, pRes, coRes, cnRes] = await Promise.all([
+        listCollectionPage<CrmDeal>('crm_deals', [], 80),
+        listCollectionPage<CrmProposal>('crm_proposals', [], 50),
+        listCollectionPage<CrmCompany>('crm_companies', [], 120).catch(() => ({ items: [] as CrmCompany[] })),
+        listCollectionPage<CrmContact>('crm_contacts', [], 120).catch(() => ({ items: [] as CrmContact[] })),
       ]);
       setDeals(dRes.items);
       setProposals(pRes.items);
+      setCompanies(coRes.items);
+      setContacts(cnRes.items);
     } catch (err) {
       showToast('Failed to load deals', 'error', err instanceof Error ? err.message : undefined);
     } finally {
@@ -91,10 +121,25 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
     void loadData();
   }, [loadData]);
 
+  const companyMap = useMemo(() => {
+    const m = new Map<string, CrmCompany>();
+    companies.forEach((c) => m.set(c.id, c));
+    return m;
+  }, [companies]);
+
+  const contactMap = useMemo(() => {
+    const m = new Map<string, CrmContact>();
+    contacts.forEach((c) => m.set(c.id, c));
+    return m;
+  }, [contacts]);
+
   const openCreateDeal = () => {
     setEditingDeal(null);
+    setUrlDealId('');
     setDealForm({
       title: '',
+      companyId: '',
+      contactId: '',
       valueUsd: '3500',
       currency: 'USD',
       stage: 'New',
@@ -104,37 +149,61 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
     setDealModal(true);
   };
 
-  const openEditDeal = (d: CrmDeal) => {
-    setEditingDeal(d);
-    setDealForm({
-      title: d.title,
-      valueUsd: String(d.valueUsd),
-      currency: d.currency,
-      stage: d.stage,
-      probability: String(d.probability),
-      expectedCloseDate: d.expectedCloseDate,
-    });
-    setDealModal(true);
+  const openEditDeal = useCallback(
+    (d: CrmDeal) => {
+      setEditingDeal(d);
+      setUrlDealId(d.id, { push: true });
+      setDealForm({
+        title: d.title,
+        companyId: d.companyId || '',
+        contactId: d.contactId || '',
+        valueUsd: String(d.valueUsd),
+        currency: d.currency,
+        stage: d.stage,
+        probability: String(d.probability),
+        expectedCloseDate: d.expectedCloseDate,
+      });
+      setDealModal(true);
+    },
+    [setUrlDealId],
+  );
+
+  // Open deal from ?deal=<id> deep-link if loaded
+  useEffect(() => {
+    if (!urlDealId || loading || dealModal || deals.length === 0) return;
+    const match = deals.find((d) => d.id === urlDealId);
+    if (match && canWrite) {
+      openEditDeal(match);
+    }
+  }, [urlDealId, loading, dealModal, deals, canWrite, openEditDeal]);
+
+  const closeDealModal = () => {
+    setDealModal(false);
+    if (urlDealId) setUrlDealId('');
   };
 
   const saveDeal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile || !canWrite) return;
     try {
-      const payload = {
-        title: clampStr(dealForm.title, 160),
-        valueUsd: Math.max(0, Number(dealForm.valueUsd) || 0),
+      const numericValueUsd = Math.max(0, Number(dealForm.valueUsd) || 0);
+      const cleanTitle = clampStr(dealForm.title, 160);
+      const payload = stripUndefined({
+        title: cleanTitle,
+        companyId: dealForm.companyId || undefined,
+        contactId: dealForm.contactId || undefined,
+        valueUsd: numericValueUsd,
         currency: dealForm.currency,
         stage: dealForm.stage,
         probability: Math.min(100, Math.max(0, Number(dealForm.probability) || 0)),
         expectedCloseDate: dealForm.expectedCloseDate,
-      };
+      });
       if (editingDeal) {
-        const valueDiff = Math.abs(payload.valueUsd - editingDeal.valueUsd);
+        const valueDiff = Math.abs(numericValueUsd - editingDeal.valueUsd);
         const pctDiff = editingDeal.valueUsd > 0 ? valueDiff / editingDeal.valueUsd : 0;
         const isMajorChange =
           !isOwnerOrAdmin &&
-          ((payload.stage !== editingDeal.stage && (payload.stage === 'Won' || payload.stage === 'Lost')) ||
+          ((dealForm.stage !== editingDeal.stage && (dealForm.stage === 'Won' || dealForm.stage === 'Lost')) ||
             valueDiff >= 1000 ||
             pctDiff >= 0.2);
 
@@ -144,8 +213,8 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
             action: 'update',
             entityType: 'crm_deals',
             entityId: editingDeal.id,
-            title: `Deal update: ${payload.title}`,
-            summary: `${profile.displayName} proposed major changes on deal "${editingDeal.title}" (stage ${editingDeal.stage} → ${payload.stage}, value $${editingDeal.valueUsd.toLocaleString()} → $${payload.valueUsd.toLocaleString()}).`,
+            title: `Deal update: ${cleanTitle}`,
+            summary: `${profile.displayName} proposed major changes on deal "${editingDeal.title}" (stage ${editingDeal.stage} → ${dealForm.stage}, value $${editingDeal.valueUsd.toLocaleString()} → $${numericValueUsd.toLocaleString()}).`,
             previousValues: {
               title: editingDeal.title,
               stage: editingDeal.stage,
@@ -158,7 +227,7 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
           showToast(
             'Submitted for Owner/Admin approval',
             'info',
-            'Closing a deal (Won/Lost) or major value changes require Owner/Admin sign-off.'
+            'Closing a deal (Won/Lost) or major value changes require Owner/Admin sign-off.',
           );
         } else {
           await updateDocumentFields('crm_deals', editingDeal.id, payload);
@@ -166,7 +235,7 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
             action: 'UPDATE_DEAL',
             entityType: 'crm_deals',
             entityId: editingDeal.id,
-            summary: `Updated deal "${payload.title}" to ${payload.stage}`,
+            summary: `Updated deal "${cleanTitle}" to ${dealForm.stage}`,
           });
           showToast('Deal updated', 'success');
         }
@@ -182,22 +251,22 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
           action: 'CREATE_DEAL',
           entityType: 'crm_deals',
           entityId: id,
-          summary: `Created deal "${payload.title}"`,
+          summary: `Created deal "${cleanTitle}"`,
         });
         void notifyActivity({
           eventType: 'project_created',
           category: 'finance',
-          title: `New deal: ${clampStr(payload.title, 90)}`,
-          body: `${profile.displayName} opened deal "${payload.title}" (${payload.currency} ${payload.valueUsd.toLocaleString()} · ${payload.stage}).`,
+          title: `New deal: ${clampStr(cleanTitle, 90)}`,
+          body: `${profile.displayName} opened deal "${cleanTitle}" (${dealForm.currency} ${numericValueUsd.toLocaleString()} · ${dealForm.stage}).`,
           linkTab: 'deals',
           actorUid: profile.uid,
           actorName: profile.displayName,
           notifyAgencyLeadership: true,
-          amountLabel: `${payload.currency} ${payload.valueUsd.toLocaleString()}`,
+          amountLabel: `${dealForm.currency} ${numericValueUsd.toLocaleString()}`,
         });
         showToast('Deal created', 'success');
       }
-      setDealModal(false);
+      closeDealModal();
       await loadData();
     } catch (err) {
       showToast('Save failed', 'error', err instanceof Error ? err.message : undefined);
@@ -205,7 +274,7 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
   };
 
   const moveStage = async (deal: CrmDeal, stage: DealStage) => {
-    if (!canWrite || !profile) return;
+    if (!canWrite || !profile || deal.stage === stage) return;
     const probMap: Record<DealStage, number> = {
       New: 15,
       Contacted: 30,
@@ -227,7 +296,11 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
         proposedValues: { stage, probability: probMap[stage] },
         requester: profile,
       });
-      showToast('Submitted for Owner/Admin approval', 'info', `Marking a deal ${stage} requires Owner/Admin approval.`);
+      showToast(
+        'Submitted for Owner/Admin approval',
+        'info',
+        `Marking a deal ${stage} requires Owner/Admin approval.`,
+      );
       return;
     }
     await updateDocumentFields('crm_deals', deal.id, { stage, probability: probMap[stage] });
@@ -303,21 +376,47 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
     }
   };
 
-  const filteredDeals = deals.filter((d) =>
-    searchQuery.trim() ? d.title.toLowerCase().includes(searchQuery.toLowerCase()) : true
-  );
+  const filteredDeals = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return deals.filter((d) => {
+      if (stageFilter !== 'All' && d.stage !== stageFilter) return false;
+      if (!q) return true;
+      const compName = (d.companyId ? companyMap.get(d.companyId)?.name : '') || '';
+      const personName = (d.contactId ? contactMap.get(d.contactId)?.name : '') || '';
+      return (
+        d.title.toLowerCase().includes(q) ||
+        compName.toLowerCase().includes(q) ||
+        personName.toLowerCase().includes(q)
+      );
+    });
+  }, [deals, stageFilter, searchQuery, companyMap, contactMap]);
 
   const dealColumns: ColumnDef<CrmDeal>[] = [
     {
       key: 'title',
-      header: 'Deal Title',
-      render: (r) => <span className="font-medium text-slate-900 dark:text-slate-100">{r.title}</span>,
+      header: 'Deal & Account',
+      render: (r) => {
+        const comp = r.companyId ? companyMap.get(r.companyId) : undefined;
+        const person = r.contactId ? contactMap.get(r.contactId) : undefined;
+        return (
+          <div className="min-w-0">
+            <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{r.title}</p>
+            {(comp || person) && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {[comp?.name, person?.name].filter(Boolean).join(' · ')}
+              </p>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'value',
       header: 'Value',
       align: 'right',
-      render: (r) => <span className="font-mono tabular-nums text-xs">{formatMoney(r.valueUsd, r.currency)}</span>,
+      render: (r) => (
+        <span className="font-mono tabular-nums text-xs">{formatMoney(r.valueUsd, r.currency)}</span>
+      ),
     },
     { key: 'stage', header: 'Stage', render: (r) => <StatusBadge status={r.stage} /> },
     {
@@ -329,7 +428,9 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
     {
       key: 'close',
       header: 'Expected Close',
-      render: (r) => <span className="font-mono text-xs text-slate-500">{formatDate(r.expectedCloseDate)}</span>,
+      render: (r) => (
+        <span className="font-mono text-xs text-slate-500">{formatDate(r.expectedCloseDate)}</span>
+      ),
     },
     {
       key: 'actions',
@@ -381,7 +482,9 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
       key: 'total',
       header: 'Total (USD)',
       align: 'right',
-      render: (r) => <span className="font-mono tabular-nums text-xs">{formatMoney(r.totalUsd, 'USD')}</span>,
+      render: (r) => (
+        <span className="font-mono tabular-nums text-xs">{formatMoney(r.totalUsd, 'USD')}</span>
+      ),
     },
     { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
     {
@@ -391,29 +494,31 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
     },
   ];
 
+  const visibleStages = stageFilter === 'All' ? DEAL_STAGES : DEAL_STAGES.filter((s) => s === stageFilter);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-lg">
+          <div className="flex items-center gap-1.5 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-full">
             <button
               type="button"
-              onClick={() => setTab('deals')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+              onClick={() => selectTab('deals')}
+              className={`px-4 py-2 min-h-[36px] text-xs font-semibold rounded-full whitespace-nowrap transition-colors ${
                 tab === 'deals'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               Pipeline ({deals.length})
             </button>
             <button
               type="button"
-              onClick={() => setTab('proposals')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+              onClick={() => selectTab('proposals')}
+              className={`px-4 py-2 min-h-[36px] text-xs font-semibold rounded-full whitespace-nowrap transition-colors ${
                 tab === 'proposals'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               Proposals ({proposals.length})
@@ -421,11 +526,11 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
           </div>
 
           {tab === 'deals' && (
-            <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-lg">
+            <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-full">
               <button
                 type="button"
                 onClick={() => setViewMode('board')}
-                className={`px-2.5 py-1.5 text-xs font-medium rounded-md ${
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-full transition-colors ${
                   viewMode === 'board'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
@@ -436,7 +541,7 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`px-2.5 py-1.5 text-xs font-medium rounded-md ${
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-full transition-colors ${
                   viewMode === 'table'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
@@ -475,17 +580,42 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
         )}
       </div>
 
+      {/* Stage Filter Chips (999px Pill Strip) */}
+      {tab === 'deals' && (
+        <div className="flex items-center gap-1.5 p-1.5 bg-slate-100 dark:bg-slate-800/70 rounded-full overflow-x-auto max-w-full w-fit">
+          {(['All', ...DEAL_STAGES] as const).map((st) => (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setStageFilter(st)}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap transition-colors ${
+                stageFilter === st
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              {st}
+            </button>
+          ))}
+        </div>
+      )}
+
       {tab === 'deals' ? (
         viewMode === 'board' ? (
           <div className="overflow-x-auto pb-2">
             <div className="flex gap-3 min-w-max">
-              {DEAL_STAGES.map((stage) => {
+              {visibleStages.map((stage) => {
+                const stageIdx = DEAL_STAGES.indexOf(stage);
+                const nextStage =
+                  stageIdx >= 0 && stageIdx < DEAL_STAGES.length - 2
+                    ? DEAL_STAGES[stageIdx + 1]
+                    : null;
                 const items = filteredDeals.filter((d) => d.stage === stage);
                 const stageTotal = items.reduce((s, d) => s + (Number(d.valueUsd) || 0), 0);
                 return (
                   <div
                     key={stage}
-                    className="w-[260px] bg-slate-100/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex flex-col gap-2.5"
+                    className="w-[270px] bg-slate-100/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex flex-col gap-2.5"
                   >
                     <div className="flex items-center justify-between px-1">
                       <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -496,38 +626,75 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
                       </span>
                     </div>
                     <div className="space-y-2 min-h-[80px]">
-                      {items.map((deal) => (
-                        <div
-                          key={deal.id}
-                          onClick={() => canWrite && openEditDeal(deal)}
-                          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 space-y-2 cursor-pointer hover:border-blue-400 dark:hover:border-blue-600 transition-colors"
-                        >
-                          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug">
-                            {deal.title}
-                          </p>
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
-                              {formatMoney(deal.valueUsd, deal.currency)}
-                            </span>
-                            <span className="font-mono tabular-nums text-slate-500">
-                              {deal.probability}%
-                            </span>
+                      {items.map((deal) => {
+                        const comp = deal.companyId ? companyMap.get(deal.companyId) : undefined;
+                        const person = deal.contactId ? contactMap.get(deal.contactId) : undefined;
+                        return (
+                          <div
+                            key={deal.id}
+                            onClick={() => canWrite && openEditDeal(deal)}
+                            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 space-y-2 cursor-pointer hover:border-blue-400 dark:hover:border-blue-600 transition-colors"
+                          >
+                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                              {deal.title}
+                            </p>
+                            {(comp || person) && (
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 truncate">
+                                {comp && (
+                                  <span className="inline-flex items-center gap-1 truncate">
+                                    <Building2 className="w-3 h-3 shrink-0" />
+                                    {comp.name}
+                                  </span>
+                                )}
+                                {comp && person && <span>·</span>}
+                                {person && (
+                                  <span className="inline-flex items-center gap-1 truncate">
+                                    <User className="w-3 h-3 shrink-0" />
+                                    {person.name}
+                                  </span>
+                                )}
+                              </p>
+                            )}
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
+                                {formatMoney(deal.valueUsd, deal.currency)}
+                              </span>
+                              <span className="font-mono tabular-nums text-slate-500">
+                                {deal.probability}%
+                              </span>
+                            </div>
+                            {canWrite && (
+                              <div
+                                className="flex items-center gap-1.5 pt-1"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <select
+                                  value={deal.stage}
+                                  onChange={(e) => void moveStage(deal, e.target.value as DealStage)}
+                                  aria-label="Move stage"
+                                  className="flex-1 h-7 px-2 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                                >
+                                  {DEAL_STAGES.map((st) => (
+                                    <option key={st} value={st}>
+                                      {st}
+                                    </option>
+                                  ))}
+                                </select>
+                                {nextStage && (
+                                  <button
+                                    type="button"
+                                    title={`Advance to ${nextStage}`}
+                                    onClick={() => void moveStage(deal, nextStage)}
+                                    className="h-7 w-7 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-blue-600 hover:border-blue-400"
+                                  >
+                                    <ArrowRight className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </div>
-                          {canWrite && (
-                            <select
-                              value={deal.stage}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) => void moveStage(deal, e.target.value as DealStage)}
-                              aria-label="Move stage"
-                              className="w-full h-7 px-2 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                            >
-                              {DEAL_STAGES.map((st) => (
-                                <option key={st} value={st}>{st}</option>
-                              ))}
-                            </select>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                       {items.length === 0 && (
                         <p className="text-[11px] text-slate-400 text-center py-6">No deals</p>
                       )}
@@ -561,14 +728,22 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
 
       <Modal
         open={dealModal}
-        onClose={() => setDealModal(false)}
+        onClose={closeDealModal}
         title={editingDeal ? 'Edit Deal' : 'New Deal'}
         footer={
           <>
-            <button type="button" onClick={() => setDealModal(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={closeDealModal}
+              className="px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700"
+            >
               Cancel
             </button>
-            <button type="submit" form="deal-form" className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white">
+            <button
+              type="submit"
+              form="deal-form"
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white"
+            >
               Save Deal
             </button>
           </>
@@ -576,7 +751,9 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
       >
         <form id="deal-form" onSubmit={(e) => void saveDeal(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Deal Title</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Deal Title
+            </label>
             <input
               required
               value={dealForm.title}
@@ -585,7 +762,43 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Value</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Company Profile
+            </label>
+            <select
+              value={dealForm.companyId}
+              onChange={(e) => setDealForm({ ...dealForm, companyId: e.target.value })}
+              className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+            >
+              <option value="">None linked</option>
+              {companies.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Person Contact
+            </label>
+            <select
+              value={dealForm.contactId}
+              onChange={(e) => setDealForm({ ...dealForm, contactId: e.target.value })}
+              className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+            >
+              <option value="">None linked</option>
+              {contacts.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Value
+            </label>
             <input
               type="number"
               min="0"
@@ -596,27 +809,41 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Currency</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Currency
+            </label>
             <select
               value={dealForm.currency}
               onChange={(e) => setDealForm({ ...dealForm, currency: e.target.value as Currency })}
               className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
-              {ALL_CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              {ALL_CURRENCIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Stage</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Stage
+            </label>
             <select
               value={dealForm.stage}
               onChange={(e) => setDealForm({ ...dealForm, stage: e.target.value as DealStage })}
               className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
-              {DEAL_STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
+              {DEAL_STAGES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Probability (%)</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Probability (%)
+            </label>
             <input
               type="number"
               min="0"
@@ -627,7 +854,9 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
             />
           </div>
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Expected Close Date</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Expected Close Date
+            </label>
             <input
               type="date"
               required
@@ -645,10 +874,18 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
         title="New Proposal"
         footer={
           <>
-            <button type="button" onClick={() => setProposalModal(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={() => setProposalModal(false)}
+              className="px-4 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700"
+            >
               Cancel
             </button>
-            <button type="submit" form="prop-form" className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white">
+            <button
+              type="submit"
+              form="prop-form"
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white"
+            >
               Create Proposal
             </button>
           </>
@@ -656,17 +893,25 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
       >
         <form id="prop-form" onSubmit={(e) => void saveProposal(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Linked Deal</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Linked Deal
+            </label>
             <select
               value={propForm.dealId}
               onChange={(e) => setPropForm({ ...propForm, dealId: e.target.value })}
               className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
-              {deals.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+              {deals.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.title}
+                </option>
+              ))}
             </select>
           </div>
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Proposal Title</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Proposal Title
+            </label>
             <input
               required
               value={propForm.title}
@@ -676,7 +921,9 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
             />
           </div>
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Primary Line Item</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Primary Line Item
+            </label>
             <input
               required
               value={propForm.lineDesc}
@@ -685,7 +932,9 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Qty</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Qty
+            </label>
             <input
               type="number"
               min="1"
@@ -695,7 +944,9 @@ export const DealsPage: React.FC<DealsPageProps> = ({ searchQuery }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Unit Price (USD)</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Unit Price (USD)
+            </label>
             <input
               type="number"
               min="0"

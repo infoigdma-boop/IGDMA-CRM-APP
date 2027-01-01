@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bell,
   Briefcase,
@@ -15,9 +16,11 @@ import {
   Receipt,
   Search,
   ShoppingBag,
+  Smartphone,
   Sun,
   Trash2,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../../config/firebase';
@@ -40,15 +43,17 @@ import {
   notifyAndroidAppAlert,
   requestAndroidNotificationPermission,
 } from '../../utils/androidBridge';
-import { IS_CLIENT_APK } from '../../config/appMode';
+import { requestOpenMobileApkPreview, useIsClientApk } from '../../config/appMode';
 import { DEFAULT_LOGO_URL, isOwnerOrAdminRole, type AppTab, type CrmNotification, type NotificationCategory } from '../../types/crm';
 
 interface TopBarProps {
   pageTitle: string;
+  subPageTitle?: string;
   sectionLabel: string;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  onNavigate: (tab: AppTab) => void;
+  onNavigate: (tab: AppTab, subPage?: string) => void;
+  onBackToParent?: () => void;
   onOpenMobileMenu: () => void;
 }
 
@@ -89,13 +94,16 @@ function categoryMeta(category?: NotificationCategory) {
 
 export const TopBar: React.FC<TopBarProps> = ({
   pageTitle,
+  subPageTitle,
   sectionLabel,
   searchQuery,
   onSearchChange,
   onNavigate,
+  onBackToParent,
   onOpenMobileMenu,
 }) => {
   const { profile, authReady, signOut } = useAuth();
+  const { isClientApk } = useIsClientApk();
   const { config } = useSiteConfig();
   const { theme, toggleTheme, formatDate } = useTheme();
   const { showToast } = useToast();
@@ -114,6 +122,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   );
 
   const notifRef = useRef<HTMLDivElement>(null);
+  const notifPanelRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
   const initializedIdsRef = useRef<boolean>(false);
   const knownIdsRef = useRef<Set<string>>(new Set());
@@ -207,11 +216,28 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) setNotifOpen(false);
-      if (userRef.current && !userRef.current.contains(e.target as Node)) setUserOpen(false);
+      const target = e.target as Node;
+      if (
+        notifRef.current &&
+        !notifRef.current.contains(target) &&
+        (!notifPanelRef.current || !notifPanelRef.current.contains(target))
+      ) {
+        setNotifOpen(false);
+      }
+      if (userRef.current && !userRef.current.contains(target)) setUserOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNotifOpen(false);
+        setUserOpen(false);
+      }
     };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   const unreadCount = useMemo(
@@ -262,20 +288,21 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   const openProfileSettings = () => {
-    try {
-      sessionStorage.setItem('igdma_settings_tab', 'profile');
-    } catch {
-      // Ignore storage errors
-    }
     setUserOpen(false);
-    onNavigate('settings');
+    onNavigate('settings', 'profile');
   };
 
   return (
     <>
-    <header className="no-print sticky top-0 z-30 h-[52px] md:h-14 safe-top bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 md:px-6 flex items-center justify-between gap-2">
+    <header
+      className={`no-print sticky top-0 z-30 h-[52px] md:h-14 safe-top bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 md:px-6 flex items-center justify-between gap-2 ${
+        pageTitle === 'Feed' && !subPageTitle
+          ? 'border-b border-slate-100 dark:border-slate-800/70'
+          : 'border-b border-slate-200 dark:border-slate-800'
+      }`}
+    >
       <div className="flex items-center gap-2 min-w-0">
-        {!IS_CLIENT_APK && (
+        {!isClientApk && (
           <button
             type="button"
             onClick={onOpenMobileMenu}
@@ -308,12 +335,29 @@ export const TopBar: React.FC<TopBarProps> = ({
           </span>
         </button>
         <span className="text-slate-300 dark:text-slate-700 shrink-0">/</span>
-        <h1
-          title={`${sectionLabel} / ${pageTitle}`}
-          className="font-display font-semibold text-sm text-slate-600 dark:text-slate-300 truncate min-w-0"
-        >
-          {pageTitle}
-        </h1>
+        {subPageTitle && onBackToParent ? (
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={onBackToParent}
+              title={`${sectionLabel} / ${pageTitle}`}
+              className="font-display font-medium text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 truncate shrink-0 transition-colors"
+            >
+              {pageTitle}
+            </button>
+            <span className="text-slate-300 dark:text-slate-700 shrink-0">/</span>
+            <h1 className="font-display font-semibold text-sm text-slate-800 dark:text-slate-100 truncate min-w-0">
+              {subPageTitle}
+            </h1>
+          </div>
+        ) : (
+          <h1
+            title={`${sectionLabel} / ${pageTitle}`}
+            className="font-display font-semibold text-sm text-slate-600 dark:text-slate-300 truncate min-w-0"
+          >
+            {pageTitle}
+          </h1>
+        )}
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2 shrink-0">
@@ -327,6 +371,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent"
           />
         </div>
+
+        {!isClientApk && profile && isOwnerOrAdminRole(profile.role) && (
+          <button
+            type="button"
+            onClick={() => requestOpenMobileApkPreview()}
+            title="Preview iClient Mobile APK"
+            className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors shrink-0 whitespace-nowrap"
+          >
+            <Smartphone className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+            <span>Mobile APK</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -351,166 +407,189 @@ export const TopBar: React.FC<TopBarProps> = ({
               </span>
             )}
           </button>
-          {notifOpen && (
-            <div className="absolute right-0 mt-2 w-[360px] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden z-50">
-              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Notifications
-                  </span>
-                  {unreadCount > 0 && (
+          {notifOpen && typeof document !== 'undefined' && createPortal(
+            <div className="no-print">
+              <div
+                aria-hidden="true"
+                onClick={() => setNotifOpen(false)}
+                className="sm:hidden fixed inset-0 bg-slate-950/35 backdrop-blur-[1px] z-[90]"
+              />
+              <div
+                ref={notifPanelRef}
+                role="dialog"
+                aria-label="Notifications"
+                className="fixed inset-x-3 top-[calc(58px+env(safe-area-inset-top,0px))] max-h-[calc(100dvh-134px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:inset-x-auto sm:right-6 sm:top-[62px] sm:w-[376px] sm:max-h-[560px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden z-[100] flex flex-col"
+              >
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Notifications
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void markAllRead()}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          Mark all read
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        aria-label="Close notifications"
+                        className="sm:hidden w-7 h-7 -mr-1 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setNotifFilter('all')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium ${
+                          notifFilter === 'all'
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        All ({notifications.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNotifFilter('unread')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium ${
+                          notifFilter === 'unread'
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        Unread ({unreadCount})
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => void markAllRead()}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
+                      onClick={() => {
+                        setNotifOpen(false);
+                        onNavigate('settings', 'notifications');
+                      }}
+                      className="text-[11px] text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
                     >
-                      <CheckCheck className="w-3.5 h-3.5" />
-                      Mark all read
-                    </button>
-                  )}
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex items-center rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setNotifFilter('all')}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium ${
-                        notifFilter === 'all'
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      All ({notifications.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setNotifFilter('unread')}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium ${
-                        notifFilter === 'unread'
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      Unread ({unreadCount})
+                      Preferences
                     </button>
                   </div>
+                </div>
+
+                {androidNotifEnabled === false && (
+                  <div className="px-4 py-2.5 bg-accent-soft border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                    <span className="text-[11px] text-slate-700 dark:text-slate-200">
+                      Show alerts in your mobile notification bar?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => requestAndroidNotificationPermission()}
+                      className="px-2.5 py-1 rounded-md bg-accent text-white text-[11px] font-medium shrink-0"
+                    >
+                      Enable
+                    </button>
+                  </div>
+                )}
+
+                {androidNotifEnabled === null && browserPerm === 'default' && (
+                  <div className="px-4 py-2.5 bg-accent-soft border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                    <span className="text-[11px] text-slate-700 dark:text-slate-200">
+                      Enable instant browser alerts?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void enableBrowserAlerts()}
+                      className="px-2.5 py-1 rounded-md bg-accent text-white text-[11px] font-medium shrink-0"
+                    >
+                      Enable
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                  {visibleNotifications.length === 0 ? (
+                    <p className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                      {notifFilter === 'unread' ? 'You are all caught up!' : 'No notifications yet.'}
+                    </p>
+                  ) : (
+                    visibleNotifications.map((n) => {
+                      const { Icon, cls } = categoryMeta(n.category);
+                      return (
+                        <div
+                          key={n.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => void markRead(n)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') void markRead(n);
+                          }}
+                          className={`group w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer flex items-start gap-3 ${
+                            !n.read ? 'bg-accent-soft/45' : ''
+                          }`}
+                        >
+                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${cls}`}>
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                                {n.priority === 'urgent' && (
+                                  <span className="text-rose-600 dark:text-rose-400 mr-1">[Urgent]</span>
+                                )}
+                                {n.priority === 'important' && (
+                                  <span className="text-amber-600 dark:text-amber-400 mr-1">[Important]</span>
+                                )}
+                                {n.title}
+                              </p>
+                              {!n.read && (
+                                <span className="w-2 h-2 rounded-full bg-accent shrink-0 mt-1" aria-label="Unread" />
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2 leading-relaxed">
+                              {n.body}
+                            </p>
+                            <div className="flex items-center justify-between gap-2 mt-1.5">
+                              <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                                {formatRelativeTime(n.createdAt, formatDate)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => void dismissNotif(e, n.id)}
+                                className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-600 rounded transition-opacity"
+                                aria-label="Remove notification"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+                <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between shrink-0">
                   <button
                     type="button"
                     onClick={() => {
                       setNotifOpen(false);
-                      onNavigate('settings');
+                      onNavigate('notifications');
                     }}
-                    className="text-[11px] text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                    className="w-full py-1 text-center text-xs font-semibold text-accent hover:underline"
                   >
-                    Preferences
+                    View All Notifications &amp; Activity
                   </button>
                 </div>
               </div>
-
-              {androidNotifEnabled === false && (
-                <div className="px-4 py-2.5 bg-accent-soft border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-slate-700 dark:text-slate-200">
-                    Show alerts in your mobile notification bar?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => requestAndroidNotificationPermission()}
-                    className="px-2.5 py-1 rounded-md bg-accent text-white text-[11px] font-medium shrink-0"
-                  >
-                    Enable
-                  </button>
-                </div>
-              )}
-
-              {androidNotifEnabled === null && browserPerm === 'default' && (
-                <div className="px-4 py-2.5 bg-accent-soft border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-slate-700 dark:text-slate-200">
-                    Enable instant browser alerts?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void enableBrowserAlerts()}
-                    className="px-2.5 py-1 rounded-md bg-accent text-white text-[11px] font-medium shrink-0"
-                  >
-                    Enable
-                  </button>
-                </div>
-              )}
-
-              <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                {visibleNotifications.length === 0 ? (
-                  <p className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                    {notifFilter === 'unread' ? 'You are all caught up!' : 'No notifications yet.'}
-                  </p>
-                ) : (
-                  visibleNotifications.map((n) => {
-                    const { Icon, cls } = categoryMeta(n.category);
-                    return (
-                      <div
-                        key={n.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => void markRead(n)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') void markRead(n);
-                        }}
-                        className={`group w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer flex items-start gap-3 ${
-                          !n.read ? 'bg-accent-soft/45' : ''
-                        }`}
-                      >
-                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${cls}`}>
-                          <Icon className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug">
-                              {n.priority === 'urgent' && (
-                                <span className="text-rose-600 dark:text-rose-400 mr-1">[Urgent]</span>
-                              )}
-                              {n.priority === 'important' && (
-                                <span className="text-amber-600 dark:text-amber-400 mr-1">[Important]</span>
-                              )}
-                              {n.title}
-                            </p>
-                            {!n.read && (
-                              <span className="w-2 h-2 rounded-full bg-accent shrink-0 mt-1" aria-label="Unread" />
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2 leading-relaxed">
-                            {n.body}
-                          </p>
-                          <div className="flex items-center justify-between gap-2 mt-1.5">
-                            <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                              {formatRelativeTime(n.createdAt, formatDate)}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={(e) => void dismissNotif(e, n.id)}
-                              className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-600 rounded transition-opacity"
-                              aria-label="Remove notification"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-              <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNotifOpen(false);
-                    onNavigate('notifications');
-                  }}
-                  className="w-full py-1 text-center text-xs font-semibold text-accent hover:underline"
-                >
-                  View All Notifications &amp; Activity
-                </button>
-              </div>
-            </div>
+            </div>,
+            document.body,
           )}
         </div>
 
@@ -578,7 +657,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     {profile?.email}
                   </p>
                   <p className="text-[11px] text-accent font-medium mt-0.5">
-                    {IS_CLIENT_APK ? 'iClient Account' : `Role: ${profile?.role}`}
+                    {isClientApk ? 'iClient Account' : `Role: ${profile?.role}`}
                   </p>
                 </div>
               </div>
@@ -600,17 +679,30 @@ export const TopBar: React.FC<TopBarProps> = ({
               >
                 My Profile &amp; Preferences
               </button>
-              {!IS_CLIENT_APK && profile && isOwnerOrAdminRole(profile.role) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUserOpen(false);
-                    onNavigate('settings');
-                  }}
-                  className="w-full text-left px-3.5 min-h-[44px] text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  Workspace Settings
-                </button>
+              {!isClientApk && profile && isOwnerOrAdminRole(profile.role) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserOpen(false);
+                      requestOpenMobileApkPreview();
+                    }}
+                    className="w-full text-left px-3.5 min-h-[44px] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                  >
+                    <Smartphone className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>Open Mobile APK Preview</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserOpen(false);
+                      onNavigate('settings', 'workspace');
+                    }}
+                    className="w-full text-left px-3.5 min-h-[44px] text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    Workspace Settings
+                  </button>
+                </>
               )}
               <button
                 type="button"

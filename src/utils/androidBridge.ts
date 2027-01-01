@@ -1,4 +1,4 @@
-import { IS_CLIENT_APK } from '../config/appMode';
+import { IS_CLIENT_APK, isClientApkActive } from '../config/appMode';
 
 interface NativeIClientBridge {
   setSystemBarsTheme?: (isDark: boolean) => void;
@@ -64,7 +64,7 @@ export function isAndroidNativeShell(): boolean {
 }
 
 export function isClientApkRuntime(): boolean {
-  return IS_CLIENT_APK || isAndroidNativeShell();
+  return isClientApkActive() || Boolean(IS_CLIENT_APK) || isAndroidNativeShell();
 }
 
 export function getNativeAppVersion(): NativeAppVersionInfo | null {

@@ -84,7 +84,8 @@ import {
 
 interface AdminControlPageProps {
   initialSection?: AdminCmsTab;
-  onNavigate: (tab: AppTab) => void;
+  onSectionChange?: (section: AdminCmsTab) => void;
+  onNavigate: (tab: AppTab, subPage?: string) => void;
 }
 
 const SECTION_NAV: {
@@ -133,6 +134,7 @@ function cloneConfig(c: AdminCmsConfig): AdminCmsConfig {
 
 export const AdminControlPage: React.FC<AdminControlPageProps> = ({
   initialSection = 'branding',
+  onSectionChange,
   onNavigate,
 }) => {
   const { profile } = useAuth();
@@ -140,6 +142,11 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
   const { showToast } = useToast();
 
   const [section, setSection] = useState<AdminCmsTab>(initialSection);
+
+  const selectSection = (next: AdminCmsTab) => {
+    setSection(next);
+    onSectionChange?.(next);
+  };
   const [draft, setDraft] = useState<AdminCmsConfig>(() => cloneConfig(config));
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -769,16 +776,21 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
   const hasUnsaved = dirty || wsDirty;
   const isConfigTab = section === 'branding' || section === 'announcement' || section === 'menus' || section === 'feed_groups' || section === 'dashboard' || section === 'permissions';
 
+  const activeMeta = SECTION_NAV.find((item) => item.id === section) ?? SECTION_NAV[0];
+
   return (
     <div className="space-y-5">
-      {/* Studio Header */}
+      {/* Dedicated Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
-            Admin Control Studio
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-accent">
+            Admin Control
+          </p>
+          <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+            {activeMeta.label}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {isLiveFromCloud ? 'Synced to cloud database' : 'Using default layout until first publish'} · Changes apply live for all users
+            {activeMeta.description} · {isLiveFromCloud ? 'Synced to cloud' : 'Default layout'}
           </p>
         </div>
 
@@ -787,7 +799,7 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
             <button
               type="button"
               onClick={handleDiscard}
-              className="px-3.5 py-2 min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="px-4 py-2 min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               Discard
             </button>
@@ -796,7 +808,7 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
             type="button"
             disabled={!hasUnsaved || saving}
             onClick={() => void handleSaveCms()}
-            className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium transition-colors disabled:opacity-45"
+            className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium transition-colors disabled:opacity-45 whitespace-nowrap"
           >
             <Save className="w-3.5 h-3.5" />
             {saving ? 'Publishing...' : 'Save & Publish'}
@@ -805,7 +817,7 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
       </div>
 
       {/* Mobile Section Strip */}
-      <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+      <div className="lg:hidden flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
         {SECTION_NAV.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
@@ -813,11 +825,11 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
             <button
               key={item.id}
               type="button"
-              onClick={() => setSection(item.id)}
-              className={`shrink-0 inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-lg text-xs font-medium border transition-colors ${
+              onClick={() => selectSection(item.id)}
+              className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-full text-xs font-semibold border transition-colors ${
                 active
-                  ? 'bg-accent-soft border-accent text-accent'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                  ? 'bg-slate-900 dark:bg-accent border-slate-900 dark:border-accent text-white shadow-2xs'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -839,7 +851,7 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setSection(item.id)}
+                  onClick={() => selectSection(item.id)}
                   className={`w-full text-left flex items-start gap-2.5 px-3 py-2.5 rounded-lg transition-colors ${
                     active
                       ? 'bg-accent-soft text-accent'
@@ -1839,7 +1851,7 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onNavigate('team')}
+                    onClick={() => onNavigate('team', 'roles')}
                     className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                   >
                     Assign User Roles
@@ -1850,11 +1862,11 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
 
               {/* Sub-view Switcher */}
               <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-950/40">
-                <div className="inline-flex p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 self-start">
+                <div className="inline-flex p-1 rounded-full bg-slate-200/70 dark:bg-slate-800 self-start">
                   <button
                     type="button"
                     onClick={() => setPermView('pages')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                    className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
                       permView === 'pages'
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -1865,7 +1877,7 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setPermView('capabilities')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                    className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
                       permView === 'capabilities'
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2175,7 +2187,7 @@ export const AdminControlPage: React.FC<AdminControlPageProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onNavigate('team')}
+                    onClick={() => onNavigate('team', 'audit')}
                     className="inline-flex items-center gap-2 px-3.5 min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                   >
                     <FileText className="w-3.5 h-3.5" />

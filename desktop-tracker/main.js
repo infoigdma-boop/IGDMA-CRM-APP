@@ -506,10 +506,18 @@ function showScreenshotToast(data) {
       notificationWindow.setBounds({ x, y, width: notifWidth, height: notifHeight });
     }
 
-    const safeTime = String(data?.timeStr || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })).replace(/</g, '&lt;');
-    const safeProject = String(data?.projectName || 'Project').replace(/</g, '&lt;');
-    const safeClient = String(data?.clientName || '').replace(/</g, '&lt;');
-    const safeApp = String(data?.activeApp || 'Desktop').replace(/</g, '&lt;');
+    const escapeHtml = (val) =>
+      String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const safeTime = escapeHtml(data?.timeStr || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    const safeProject = escapeHtml(data?.projectName || 'Project');
+    const safeClient = escapeHtml(data?.clientName || '');
+    const safeApp = escapeHtml(data?.activeApp || 'Desktop');
     const safeActivity = Math.max(0, Math.min(100, Number(data?.activityPercent) || 0));
     const safeImg = data?.previewDataUrl || '';
 

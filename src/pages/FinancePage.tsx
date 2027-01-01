@@ -41,6 +41,7 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
 import { triggerNativePrint } from '../utils/androidBridge';
 import { getEffectiveClientIds } from '../utils/clientScope';
+import { useUrlQueryState } from '../utils/urlQuery';
 import {
   ALL_CURRENCIES,
   DEFAULT_PAYMENT_CONFIG,
@@ -59,14 +60,35 @@ import {
   type PaymentMethod,
 } from '../types/crm';
 
-export const FinancePage: React.FC = () => {
+export type FinanceTab = 'invoices' | 'payments' | 'methods' | 'expenses';
+
+interface FinancePageProps {
+  initialTab?: FinanceTab;
+  onTabChange?: (tab: FinanceTab) => void;
+}
+
+export const FinancePage: React.FC<FinancePageProps> = ({ initialTab, onTabChange }) => {
   const { profile } = useAuth();
   const { formatMoney, formatDate } = useTheme();
   const { hasCapability } = useSiteConfig();
   const { showToast } = useToast();
 
-  const [tab, setTab] = useState<'invoices' | 'payments' | 'methods' | 'expenses'>('invoices');
+  const [tab, setTab] = useState<FinanceTab>(initialTab || 'invoices');
+  const [invoiceStatusFilter, setInvoiceStatusFilter] = useUrlQueryState<'All' | InvoiceStatus>('fstatus', 'All');
   const [editingRules, setEditingRules] = useState(false);
+
+  useEffect(() => {
+    if (initialTab && initialTab !== tab) {
+      setTab(initialTab);
+      setEditingRules(false);
+    }
+  }, [initialTab]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const selectTab = (next: FinanceTab) => {
+    setTab(next);
+    setEditingRules(false);
+    onTabChange?.(next);
+  };
 
   const [invoices, setInvoices] = useState<CrmInvoice[]>([]);
   const [payments, setPayments] = useState<CrmPayment[]>([]);
@@ -221,6 +243,11 @@ export const FinancePage: React.FC = () => {
   const unpaidInvoices = useMemo(
     () => invoices.filter((i) => i.status === 'Sent' || i.status === 'Overdue'),
     [invoices],
+  );
+
+  const filteredInvoices = useMemo(
+    () => (invoiceStatusFilter === 'All' ? invoices : invoices.filter((i) => i.status === invoiceStatusFilter)),
+    [invoices, invoiceStatusFilter],
   );
 
   const pendingVerificationPayments = useMemo(
@@ -511,7 +538,7 @@ export const FinancePage: React.FC = () => {
       });
 
       setClientPayModal(false);
-      setTab('payments');
+      selectTab('payments');
       showToast(
         'Payment proof submitted',
         'success',
@@ -698,6 +725,12 @@ export const FinancePage: React.FC = () => {
   };
 
   const clientName = (id: string) => clients.find((c) => c.id === id)?.name || id;
+  const clientEmail = (id: string) => clients.find((c) => c.id === id)?.primaryEmail || '';
+  const clientLabel = (id: string) => {
+    const c = clients.find((x) => x.id === id);
+    if (!c) return id;
+    return c.primaryEmail ? `${c.name} (${c.primaryEmail})` : c.name;
+  };
   const invoiceNumberFor = (id: string) => invoices.find((i) => i.id === id)?.invoiceNumber || id;
 
   const totalPaid = payments
@@ -715,7 +748,7 @@ export const FinancePage: React.FC = () => {
       render: (r) => (
         <div>
           <p className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">{r.invoiceNumber}</p>
-          <p className="text-xs text-slate-500">{clientName(r.clientId)}</p>
+          <p className="text-xs text-slate-500">{clientLabel(r.clientId)}</p>
         </div>
       ),
     },
@@ -820,7 +853,7 @@ export const FinancePage: React.FC = () => {
       header: 'Client & Invoice',
       render: (r) => (
         <div>
-          <p className="font-medium text-xs text-slate-900 dark:text-slate-100">{clientName(r.clientId)}</p>
+          <p className="font-medium text-xs text-slate-900 dark:text-slate-100">{clientLabel(r.clientId)}</p>
           <p className="font-mono text-[11px] text-slate-500">{invoiceNumberFor(r.invoiceId)}</p>
         </div>
       ),
@@ -1104,8 +1137,8 @@ export const FinancePage: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => setTab('payments')}
-            className="px-3 h-8 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium self-start sm:self-auto"
+            onClick={() => selectTab('payments')}
+            className="px-4 py-2 min-h-[36px] rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold self-start sm:self-auto whitespace-nowrap"
           >
             Review Proofs
           </button>
@@ -1113,50 +1146,38 @@ export const FinancePage: React.FC = () => {
       )}
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-lg overflow-x-auto">
+        <div className="flex items-center gap-1.5 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-full overflow-x-auto no-scrollbar">
           <button
             type="button"
-            onClick={() => {
-              setTab('invoices');
-              setEditingRules(false);
-            }}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${tab === 'invoices' ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-400'}`}
+            onClick={() => selectTab('invoices')}
+            className={`px-4 py-2 min-h-[38px] text-xs font-semibold rounded-full whitespace-nowrap transition-colors ${tab === 'invoices' ? 'bg-white dark:bg-slate-900 shadow-2xs text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
           >
             Invoices ({invoices.length})
           </button>
           <button
             type="button"
-            onClick={() => {
-              setTab('payments');
-              setEditingRules(false);
-            }}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${tab === 'payments' ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-400'}`}
+            onClick={() => selectTab('payments')}
+            className={`px-4 py-2 min-h-[38px] text-xs font-semibold rounded-full whitespace-nowrap transition-colors inline-flex items-center ${tab === 'payments' ? 'bg-white dark:bg-slate-900 shadow-2xs text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
           >
             Payments ({payments.length})
             {pendingVerificationPayments.length > 0 && (
-              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+              <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
                 {pendingVerificationPayments.length}
               </span>
             )}
           </button>
           <button
             type="button"
-            onClick={() => {
-              setTab('methods');
-              setEditingRules(false);
-            }}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${tab === 'methods' ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-400'}`}
+            onClick={() => selectTab('methods')}
+            className={`px-4 py-2 min-h-[38px] text-xs font-semibold rounded-full whitespace-nowrap transition-colors ${tab === 'methods' ? 'bg-white dark:bg-slate-900 shadow-2xs text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
           >
             Payment Methods &amp; Rules
           </button>
           {canExpenses && (
             <button
               type="button"
-              onClick={() => {
-                setTab('expenses');
-                setEditingRules(false);
-              }}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${tab === 'expenses' ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-400'}`}
+              onClick={() => selectTab('expenses')}
+              className={`px-4 py-2 min-h-[38px] text-xs font-semibold rounded-full whitespace-nowrap transition-colors ${tab === 'expenses' ? 'bg-white dark:bg-slate-900 shadow-2xs text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
             >
               Expenses ({expenses.length})
             </button>
@@ -1227,13 +1248,33 @@ export const FinancePage: React.FC = () => {
             compact
             isOwnerOrAdmin={isOwnerOrAdmin}
             onEditSettings={() => {
-              setTab('methods');
+              selectTab('methods');
               setEditingRules(true);
             }}
           />
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+            {(['All', ...INVOICE_STATUSES] as const).map((st) => {
+              const count = st === 'All' ? invoices.length : invoices.filter((i) => i.status === st).length;
+              const active = invoiceStatusFilter === st;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setInvoiceStatusFilter(st)}
+                  className={`px-4 py-2 min-h-[36px] rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'bg-slate-900 dark:bg-accent border-slate-900 dark:border-accent text-white shadow-2xs'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {st} ({count})
+                </button>
+              );
+            })}
+          </div>
           <DataTable
             columns={invColumns}
-            data={invoices}
+            data={filteredInvoices}
             loading={loading}
             emptyTitle="No invoices yet"
             emptyDescription="Generate multi-currency invoices with dynamic line items and print-ready PDF views."
@@ -1306,7 +1347,11 @@ export const FinancePage: React.FC = () => {
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Client</label>
               <select required value={invForm.clientId} onChange={(e) => setInvForm({ ...invForm, clientId: e.target.value })} className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
                 <option value="">Select client...</option>
-                {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.primaryEmail ? `${c.name} (${c.primaryEmail})` : c.name}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
@@ -1752,6 +1797,9 @@ export const FinancePage: React.FC = () => {
               <div>
                 <p className="text-slate-500">Billed To</p>
                 <p className="font-semibold text-sm mt-0.5">{clientName(printInvoice.clientId)}</p>
+                {clientEmail(printInvoice.clientId) && (
+                  <p className="text-xs text-slate-500 mt-0.5">{clientEmail(printInvoice.clientId)}</p>
+                )}
               </div>
               <div className="text-right font-mono space-y-0.5">
                 <p>Issue: {formatDate(printInvoice.issueDate)}</p>

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import nodemailer from 'nodemailer';
@@ -1078,6 +1079,173 @@ async function bootstrap() {
     return true;
   }
 
+  // ── Rate-Limited 6-Digit Email OTP Challenge Store (Signup & Email OTP Login) ──
+  const OTP_HMAC_SECRET = process.env.OTP_HMAC_SECRET || crypto.randomBytes(32).toString('hex');
+  interface OtpChallengeRecord {
+    email: string;
+    purpose: 'signup' | 'login';
+    salt: string;
+    hashHex: string;
+    expiresAt: number;
+    attempts: number;
+  }
+  const otpChallenges = new Map<string, OtpChallengeRecord>();
+  const otpSendBuckets = new Map<string, { count: number; resetAt: number }>();
+
+  function checkOtpRateLimit(bucketKey: string, maxRequests: number): boolean {
+    const now = Date.now();
+    const windowMs = 10 * 60 * 1000;
+    const current = otpSendBuckets.get(bucketKey);
+    if (!current || current.resetAt <= now) {
+      otpSendBuckets.set(bucketKey, { count: 1, resetAt: now + windowMs });
+      return true;
+    }
+    if (current.count >= maxRequests) return false;
+    current.count += 1;
+    return true;
+  }
+
+  function hashOtpCode(salt: string, purpose: 'signup' | 'login', email: string, code: string): string {
+    return crypto
+      .createHmac('sha256', OTP_HMAC_SECRET)
+      .update(`${salt}:${purpose}:${email}:${code}`)
+      .digest('hex');
+  }
+
+  app.post('/api/auth/otp/send', async (req, res) => {
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim() || 'unknown';
+    const body = (req.body ?? {}) as { email?: unknown; purpose?: unknown; name?: unknown };
+    const email = sanitizeHeaderText(body.email, 200).toLowerCase();
+    const purpose: 'signup' | 'login' = body.purpose === 'signup' ? 'signup' : 'login';
+    const recipientName = sanitizeHeaderText(body.name || '', 100);
+
+    if (!isValidEmail(email)) {
+      res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    if (!checkOtpRateLimit(`ip:${ip}`, 15) || !checkOtpRateLimit(`email:${email}`, 5)) {
+      res.status(429).json({
+        ok: false,
+        error: 'Too many OTP requests. Please wait a few minutes and try again.',
+      });
+      return;
+    }
+
+    const { settings, configured, missingFields } = readSmtpSettings();
+    if (!configured) {
+      res.status(503).json({
+        ok: false,
+        smtpConfigured: false,
+        error: `Email OTP requires SMTP configuration (${missingFields.join(', ')}) in Settings → Secrets.`,
+      });
+      return;
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hashHex = hashOtpCode(salt, purpose, email, code);
+    const key = `${purpose}:${email}`;
+    otpChallenges.set(key, {
+      email,
+      purpose,
+      salt,
+      hashHex,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      attempts: 0,
+    });
+
+    const greeting = recipientName ? `Hi ${recipientName},` : 'Hello,';
+    const purposeLabel = purpose === 'signup' ? 'Create Your Client Account' : 'Email Sign-In Code';
+    const subject = sanitizeHeaderText(`${code} is your ${settings.fromName} verification code`, 160);
+    const html = buildNotificationEmailHtml({
+      agencyName: settings.fromName,
+      badge: '6-Digit Security Code',
+      accentHex: '#2563eb',
+      title: purposeLabel,
+      summary: `${greeting}\nUse the 6-digit verification code below to ${
+        purpose === 'signup' ? 'confirm your email and complete registration' : 'verify your email login'
+      }. This code expires in 10 minutes.\n\nVerification Code: ${code}`,
+      actorName: settings.fromName,
+      details: [
+        { label: 'Verification Code', value: code },
+        { label: 'Email', value: email },
+        { label: 'Valid For', value: '10 minutes' },
+      ],
+      ctaUrl: buildWorkspaceCtaUrl('feed'),
+      ctaLabel: 'Return to iClient →',
+      footerNote: `If you did not request this verification code, you can safely ignore this email.`,
+    });
+    const text = `${purposeLabel}\n\n${greeting}\nYour 6-digit verification code is: ${code}\n\nThis code expires in 10 minutes. Never share this code with anyone.`;
+
+    try {
+      const transporter = createTransporter(settings);
+      await transporter.sendMail({
+        from: `"${settings.fromName.replace(/"/g, '')}" <${settings.fromEmail}>`,
+        to: email,
+        replyTo: settings.fromEmail,
+        subject,
+        text,
+        html,
+      });
+      res.json({ ok: true, expiresInSeconds: 600 });
+    } catch (err) {
+      otpChallenges.delete(key);
+      res.status(502).json({ ok: false, error: formatSmtpError(err, settings.host) });
+    }
+  });
+
+  app.post('/api/auth/otp/verify', (req, res) => {
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim() || 'unknown';
+    if (!checkOtpRateLimit(`verify-ip:${ip}`, 25)) {
+      res.status(429).json({ ok: false, error: 'Too many verification attempts. Try again shortly.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as { email?: unknown; code?: unknown; purpose?: unknown };
+    const email = sanitizeHeaderText(body.email, 200).toLowerCase();
+    const purpose: 'signup' | 'login' = body.purpose === 'signup' ? 'signup' : 'login';
+    const rawCode = String(body.code ?? '').replace(/\D+/g, '').slice(0, 6);
+
+    if (!isValidEmail(email) || rawCode.length !== 6) {
+      res.status(400).json({ ok: false, error: 'Enter a valid email and 6-digit verification code.' });
+      return;
+    }
+
+    const key = `${purpose}:${email}`;
+    const record = otpChallenges.get(key);
+    if (!record) {
+      res.status(400).json({ ok: false, error: 'Verification code not found or already used. Request a new code.' });
+      return;
+    }
+    if (record.expiresAt <= Date.now()) {
+      otpChallenges.delete(key);
+      res.status(400).json({ ok: false, error: 'This verification code has expired. Please request a new one.' });
+      return;
+    }
+
+    record.attempts += 1;
+    if (record.attempts > 5) {
+      otpChallenges.delete(key);
+      res.status(429).json({ ok: false, error: 'Too many incorrect attempts. Request a new 6-digit code.' });
+      return;
+    }
+
+    const candidateHex = hashOtpCode(record.salt, purpose, email, rawCode);
+    const a = Buffer.from(candidateHex, 'hex');
+    const b = Buffer.from(record.hashHex, 'hex');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(400).json({
+        ok: false,
+        error: `Incorrect verification code. ${Math.max(0, 5 - record.attempts)} attempts remaining.`,
+      });
+      return;
+    }
+
+    otpChallenges.delete(key);
+    res.json({ ok: true, email, purpose, verified: true });
+  });
+
   app.post('/api/public/website-audit-email', async (req, res) => {
     const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
     if (!checkPublicAuditRateLimit(ip)) {
@@ -2113,6 +2281,81 @@ async function bootstrap() {
         error: err instanceof Error ? err.message.slice(0, 240) : 'Client AI Assistant error.',
       });
     }
+  });
+
+  // Smart shareable Feed post URL: opens iClient APK on Android if installed, otherwise opens browser
+  app.get('/post/:postId', (req: Request, res: Response) => {
+    const rawId = String(req.params.postId || '').trim();
+    if (!/^[A-Za-z0-9_-]{3,120}$/.test(rawId)) {
+      res.redirect(302, '/#/feed');
+      return;
+    }
+
+    const encodedId = encodeURIComponent(rawId);
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+    const safeOrigin = `${proto === 'http' ? 'http' : 'https'}://${host}`;
+    const browserUrl = `${safeOrigin}/#/feed?post=${encodedId}`;
+    const apkSchemeUrl = `iclient://feed?post=${encodedId}`;
+    const intentUrl = `intent://feed?post=${encodedId}#Intent;scheme=iclient;package=com.igdma.client;S.browser_fallback_url=${encodeURIComponent(browserUrl)};end`;
+
+    const escapeHtml = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    const safeBrowserAttr = escapeHtml(browserUrl);
+    const safeApkAttr = escapeHtml(apkSchemeUrl);
+    const safeIntentJson = JSON.stringify(intentUrl);
+    const safeBrowserJson = JSON.stringify(browserUrl);
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>IGDMA Feed Post · iClient</title>
+  <meta name="description" content="View this shared insight in the iClient app or in your browser." />
+  <meta property="og:title" content="IGDMA Feed Post" />
+  <meta property="og:description" content="Tap to open this post in the iClient app or continue in your browser." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="${escapeHtml(`${safeOrigin}/post/${encodedId}`)}" />
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:20px;box-sizing:border-box}
+    .card{width:100%;max-width:380px;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:28px 24px;text-align:center;box-shadow:0 8px 24px rgba(15,23,42,.06)}
+    .badge{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:14px;background:#2563eb;color:#fff;font-weight:800;font-size:16px;margin-bottom:16px}
+    h1{font-size:18px;margin:0 0 8px}
+    p{font-size:13px;color:#64748b;margin:0 0 22px;line-height:1.5}
+    .btn{display:flex;align-items:center;justify-content:center;height:44px;border-radius:999px;text-decoration:none;font-size:13px;font-weight:600;margin-bottom:10px}
+    .btn-primary{background:#2563eb;color:#fff}
+    .btn-secondary{background:#f1f5f9;color:#0f172a;border:1px solid #e2e8f0}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">IG</div>
+    <h1>Opening Shared Post</h1>
+    <p>If you have the iClient app installed on Android, it will open automatically. Otherwise, continue in your browser.</p>
+    <a class="btn btn-primary" href="${safeApkAttr}">Open in iClient App</a>
+    <a class="btn btn-secondary" href="${safeBrowserAttr}">Continue in Browser</a>
+  </div>
+  <script>
+    (function () {
+      var ua = navigator.userAgent || '';
+      var isAndroid = /Android/i.test(ua);
+      var browserUrl = ${safeBrowserJson};
+      if (isAndroid) {
+        window.location.replace(${safeIntentJson});
+        setTimeout(function () {
+          if (!document.hidden) window.location.replace(browserUrl);
+        }, 1200);
+      } else {
+        window.location.replace(browserUrl);
+      }
+    })();
+  </script>
+</body>
+</html>`);
   });
 
   if (!IS_PROD) {

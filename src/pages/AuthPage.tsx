@@ -27,6 +27,7 @@ import { collection, doc, getDocs, limit, query, serverTimestamp, setDoc, where 
 import { db } from '../config/firebase';
 import { useAuth } from '../context/AuthContext';
 import { clampStr, makeId } from '../services/firestoreService';
+import { sendEmailOtp, verifyEmailOtp } from '../services/otpAuthService';
 import { getCategoryVisual } from '../config/serviceMarketplace';
 import { IS_CLIENT_APK } from '../config/appMode';
 import { DEFAULT_LOGO_URL, type CrmService } from '../types/crm';
@@ -81,6 +82,11 @@ export const AuthPage: React.FC = () => {
   const [showEmailForm, setShowEmailForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
+  const [localAuthError, setLocalAuthError] = useState<string | null>(null);
+  const [signupOtpStage, setSignupOtpStage] = useState(false);
+  const [signupOtpCode, setSignupOtpCode] = useState('');
+  const [loginOtpSentTo, setLoginOtpSentTo] = useState<string | null>(null);
+  const [loginOtpCode, setLoginOtpCode] = useState('');
 
   // Free Website Audit hero form
   const [auditUrl, setAuditUrl] = useState('');
@@ -188,35 +194,125 @@ export const AuthPage: React.FC = () => {
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    clearError();
+    setLocalAuthError(null);
+    setResetSentMsg(null);
+
+    if (mode === 'signin') {
+      setSubmitting(true);
+      try {
+        await signInWithEmail(email, password);
+      } catch {
+        // error shown via context
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanName) {
+      setLocalAuthError('Please enter your full name.');
+      return;
+    }
+    if (!EMAIL_RE.test(cleanEmail)) {
+      setLocalAuthError('Please enter a valid email address.');
+      return;
+    }
+    if (password.length < 6) {
+      setLocalAuthError('Password must be at least 6 characters.');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      if (mode === 'signin') {
-        await signInWithEmail(email, password);
+      if (!signupOtpStage) {
+        await sendEmailOtp({ email: cleanEmail, purpose: 'signup', name: cleanName });
+        setSignupOtpStage(true);
+        setSignupOtpCode('');
+        setResetSentMsg(`We sent a 6-digit verification code to ${cleanEmail}. Enter it below to finish registering.`);
       } else {
-        await signUpWithEmail(name, email, password, whatsapp);
+        const cleanCode = signupOtpCode.replace(/\D+/g, '').slice(0, 6);
+        if (cleanCode.length !== 6) {
+          setLocalAuthError('Enter the 6-digit confirmation code sent to your email.');
+          setSubmitting(false);
+          return;
+        }
+        await verifyEmailOtp({ email: cleanEmail, code: cleanCode, purpose: 'signup' });
+        await signUpWithEmail(cleanName, cleanEmail, password, whatsapp);
       }
-    } catch {
-      // error shown via context
+    } catch (err) {
+      setLocalAuthError(err instanceof Error ? err.message : 'Verification failed.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleMagicLinkSubmit = async (e?: React.FormEvent) => {
+  const handleResendSignupOtp = async () => {
+    clearError();
+    setLocalAuthError(null);
+    setResetSentMsg(null);
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_RE.test(cleanEmail)) return;
+    setSubmitting(true);
+    try {
+      await sendEmailOtp({ email: cleanEmail, purpose: 'signup', name: name.trim() });
+      setResetSentMsg(`New 6-digit confirmation code sent to ${cleanEmail}.`);
+    } catch (err) {
+      setLocalAuthError(err instanceof Error ? err.message : 'Could not resend code.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSendLoginOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     clearError();
+    setLocalAuthError(null);
     setResetSentMsg(null);
     const cleanEmail = email.trim().toLowerCase();
     if (!EMAIL_RE.test(cleanEmail)) {
-      setResetSentMsg('Please enter a valid client email address.');
+      setLocalAuthError('Please enter a valid client email address.');
       return;
     }
     setSubmitting(true);
     try {
-      await sendMagicSignInLink(cleanEmail);
-      setMagicLinkSentTo(cleanEmail);
-    } catch {
-      // error shown via context
+      await sendEmailOtp({ email: cleanEmail, purpose: 'login' });
+      setLoginOtpSentTo(cleanEmail);
+      setLoginOtpCode('');
+      setResetSentMsg(`6-digit login code sent to ${cleanEmail}.`);
+    } catch (err) {
+      setLocalAuthError(err instanceof Error ? err.message : 'Could not send login OTP.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyLoginOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearError();
+    setLocalAuthError(null);
+    setResetSentMsg(null);
+    const targetEmail = (loginOtpSentTo || email).trim().toLowerCase();
+    const cleanCode = loginOtpCode.replace(/\D+/g, '').slice(0, 6);
+    if (!EMAIL_RE.test(targetEmail) || cleanCode.length !== 6) {
+      setLocalAuthError('Enter the 6-digit verification code sent to your email.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const verifyRes = await verifyEmailOtp({ email: targetEmail, code: cleanCode, purpose: 'login' });
+      if (verifyRes.customToken) {
+        const { signInWithCustomToken } = await import('firebase/auth');
+        const { auth } = await import('../config/firebase');
+        await signInWithCustomToken(auth, verifyRes.customToken);
+        return;
+      }
+      await sendMagicSignInLink(targetEmail);
+      setMagicLinkSentTo(targetEmail);
+    } catch (err) {
+      setLocalAuthError(err instanceof Error ? err.message : 'OTP verification failed.');
     } finally {
       setSubmitting(false);
     }
@@ -390,8 +486,11 @@ export const AuthPage: React.FC = () => {
                 type="button"
                 onClick={() => {
                   clearError();
+                  setLocalAuthError(null);
                   setResetSentMsg(null);
                   setMagicLinkSentTo(null);
+                  setLoginOtpSentTo(null);
+                  setLoginOtpCode('');
                   setClientAuthMethod('magic');
                   setMode('signin');
                 }}
@@ -401,16 +500,16 @@ export const AuthPage: React.FC = () => {
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Email Link
+                Email OTP
               </button>
             </div>
 
-            {error && (
+            {(localAuthError || error) && (
               <div
                 role="alert"
                 className="p-3.5 rounded-2xl border border-rose-200 bg-rose-50 text-xs text-rose-700 leading-relaxed"
               >
-                {error}
+                {localAuthError || error}
               </div>
             )}
 
@@ -431,31 +530,23 @@ export const AuthPage: React.FC = () => {
                   </div>
                   <div className="space-y-1.5">
                     <h3 className="font-display text-lg font-bold text-slate-900">
-                      Check your email
+                      OTP Verified — Check Email
                     </h3>
                     <p className="text-xs text-slate-600 leading-relaxed">
-                      We sent a secure login link to{' '}
+                      We verified your 6-digit code and sent a confirmation sign-in link to{' '}
                       <strong className="text-slate-900 break-all">{magicLinkSentTo}</strong>.
-                      Tap the link in that email on this phone to open <strong>iClient</strong> logged in.
+                      Tap that link on this phone to open <strong>iClient</strong> logged in.
                     </p>
-                  </div>
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-500 leading-relaxed text-left">
-                    Don&apos;t see it? Check Spam or Promotions, then tap the newest link.
                   </div>
                   <div className="flex flex-col gap-2 pt-1">
                     <button
                       type="button"
-                      disabled={submitting}
-                      onClick={() => void handleMagicLinkSubmit()}
-                      className="w-full min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors disabled:opacity-60"
-                    >
-                      {submitting ? 'Sending link...' : 'Resend Sign-In Link'}
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => {
                         clearError();
+                        setLocalAuthError(null);
                         setMagicLinkSentTo(null);
+                        setLoginOtpSentTo(null);
+                        setLoginOtpCode('');
                       }}
                       className="w-full min-h-[44px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
                     >
@@ -463,14 +554,75 @@ export const AuthPage: React.FC = () => {
                     </button>
                   </div>
                 </div>
-              ) : (
-                <form onSubmit={(e) => void handleMagicLinkSubmit(e)} className="space-y-3.5">
+              ) : loginOtpSentTo ? (
+                <form onSubmit={(e) => void handleVerifyLoginOtp(e)} className="space-y-3.5">
                   <div className="space-y-1">
                     <h3 className="font-display text-base font-bold text-slate-900">
-                      Passwordless Email Login
+                      Enter 6-Digit Login OTP
                     </h3>
                     <p className="text-xs text-slate-500 leading-relaxed">
-                      Enter your email to get a one-tap sign-in link that opens iClient automatically.
+                      Code sent to <strong className="text-slate-900">{loginOtpSentTo}</strong>.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="iclient-login-otp"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      6-Digit Verification Code
+                    </label>
+                    <input
+                      id="iclient-login-otp"
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      maxLength={6}
+                      value={loginOtpCode}
+                      onChange={(e) => setLoginOtpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+                      placeholder="••••••"
+                      className="w-full h-12 px-4 text-center font-mono text-lg tracking-[0.45em] rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting || loginOtpCode.length !== 6}
+                    className="w-full h-12 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-all disabled:opacity-60"
+                  >
+                    <span>{submitting ? 'Verifying OTP...' : 'Verify OTP & Continue'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+
+                  <div className="flex items-center justify-between text-xs pt-0.5">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleSendLoginOtp()}
+                      className="font-semibold text-blue-600 hover:underline"
+                    >
+                      Resend code
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginOtpSentTo(null);
+                        setLoginOtpCode('');
+                      }}
+                      className="text-slate-500 hover:text-slate-800"
+                    >
+                      Change email
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={(e) => void handleSendLoginOtp(e)} className="space-y-3.5">
+                  <div className="space-y-1">
+                    <h3 className="font-display text-base font-bold text-slate-900">
+                      Email OTP Login
+                    </h3>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      Enter your email to get a 6-digit OTP verification code to sign in to iClient.
                     </p>
                   </div>
 
@@ -501,7 +653,7 @@ export const AuthPage: React.FC = () => {
                     disabled={submitting}
                     className="w-full h-12 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-all disabled:opacity-60"
                   >
-                    <span>{submitting ? 'Sending link...' : 'Send Sign-In Link'}</span>
+                    <span>{submitting ? 'Sending OTP...' : 'Send 6-Digit Login OTP'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </form>
@@ -513,7 +665,9 @@ export const AuthPage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       clearError();
+                      setLocalAuthError(null);
                       setResetSentMsg(null);
+                      setSignupOtpStage(false);
                       setMode('signin');
                     }}
                     className={`font-semibold pb-1 border-b-2 transition-colors ${
@@ -528,7 +682,9 @@ export const AuthPage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       clearError();
+                      setLocalAuthError(null);
                       setResetSentMsg(null);
+                      setSignupOtpStage(false);
                       setMode('signup');
                     }}
                     className={`font-semibold pb-1 border-b-2 transition-colors ${
@@ -542,123 +698,181 @@ export const AuthPage: React.FC = () => {
                 </div>
 
                 <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3.5">
-                  {mode === 'signup' && (
+                  {mode === 'signup' && signupOtpStage ? (
+                    <div className="space-y-3.5">
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 space-y-0.5">
+                        <p className="font-semibold text-slate-900">{name}</p>
+                        <p className="truncate">{email}</p>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="iclient-signup-otp"
+                          className="block text-xs font-semibold text-slate-700 mb-1.5"
+                        >
+                          6-Digit Email Verification Code
+                        </label>
+                        <input
+                          id="iclient-signup-otp"
+                          type="text"
+                          inputMode="numeric"
+                          required
+                          maxLength={6}
+                          value={signupOtpCode}
+                          onChange={(e) => setSignupOtpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+                          placeholder="••••••"
+                          className="w-full h-12 px-4 text-center font-mono text-lg tracking-[0.45em] rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={submitting || signupOtpCode.length !== 6}
+                        className="w-full h-12 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-all disabled:opacity-60"
+                      >
+                        <span>{submitting ? 'Confirming OTP...' : 'Confirm OTP & Create Account'}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                      <div className="flex items-center justify-between text-xs pt-0.5">
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void handleResendSignupOtp()}
+                          className="font-semibold text-blue-600 hover:underline"
+                        >
+                          Resend code
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSignupOtpStage(false);
+                            setSignupOtpCode('');
+                          }}
+                          className="text-slate-500 hover:text-slate-800"
+                        >
+                          Edit name / email
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <>
+                      {mode === 'signup' && (
+                        <>
+                          <div>
+                            <label
+                              htmlFor="iclient-name"
+                              className="block text-xs font-semibold text-slate-700 mb-1.5"
+                            >
+                              Full Name or Company
+                            </label>
+                            <div className="relative">
+                              <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                id="iclient-name"
+                                type="text"
+                                required
+                                autoComplete="name"
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                placeholder="Alex Rivera · Acme Studio"
+                                className="w-full h-12 pl-10 pr-4 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label
+                              htmlFor="iclient-whatsapp"
+                              className="block text-xs font-semibold text-slate-700 mb-1.5"
+                            >
+                              WhatsApp Number
+                            </label>
+                            <div className="relative">
+                              <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                id="iclient-whatsapp"
+                                type="tel"
+                                autoComplete="tel"
+                                maxLength={40}
+                                value={whatsapp}
+                                onChange={(e) => setWhatsapp(e.target.value)}
+                                placeholder="+880 17XX XXX XXX"
+                                className="w-full h-12 pl-10 pr-4 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                              />
+                            </div>
+                            <p className="text-[11px] text-slate-500 mt-1">
+                              Private contact only — never shown on the public Feed.
+                            </p>
+                          </div>
+                        </>
+                      )}
+
                       <div>
                         <label
-                          htmlFor="iclient-name"
+                          htmlFor="iclient-email"
                           className="block text-xs font-semibold text-slate-700 mb-1.5"
                         >
-                          Full Name or Company
+                          Client Email
                         </label>
                         <div className="relative">
-                          <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                           <input
-                            id="iclient-name"
-                            type="text"
+                            id="iclient-email"
+                            type="email"
                             required
-                            autoComplete="name"
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            placeholder="Alex Rivera · Acme Studio"
+                            autoComplete="email"
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            placeholder="client@company.com"
                             className="w-full h-12 pl-10 pr-4 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                           />
                         </div>
                       </div>
+
                       <div>
                         <label
-                          htmlFor="iclient-whatsapp"
+                          htmlFor="iclient-password"
                           className="block text-xs font-semibold text-slate-700 mb-1.5"
                         >
-                          WhatsApp Number
+                          Password
                         </label>
                         <div className="relative">
-                          <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                           <input
-                            id="iclient-whatsapp"
-                            type="tel"
-                            autoComplete="tel"
-                            maxLength={40}
-                            value={whatsapp}
-                            onChange={(e) => setWhatsapp(e.target.value)}
-                            placeholder="+880 17XX XXX XXX"
-                            className="w-full h-12 pl-10 pr-4 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                            id="iclient-password"
+                            type={showPassword ? 'text' : 'password'}
+                            required
+                            minLength={6}
+                            autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder="Minimum 6 characters"
+                            className="w-full h-12 pl-10 pr-12 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                           />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((prev) => !prev)}
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
+                            className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900"
+                          >
+                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-1">
-                          Private contact only — never shown on the public Feed.
-                        </p>
                       </div>
+
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="w-full h-12 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-all disabled:opacity-60"
+                      >
+                        <span>
+                          {submitting
+                            ? 'Connecting...'
+                            : mode === 'signin'
+                              ? 'Sign In to iClient'
+                              : 'Send 6-Digit Email OTP'}
+                        </span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
                     </>
                   )}
-
-                  <div>
-                    <label
-                      htmlFor="iclient-email"
-                      className="block text-xs font-semibold text-slate-700 mb-1.5"
-                    >
-                      Client Email
-                    </label>
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id="iclient-email"
-                        type="email"
-                        required
-                        autoComplete="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="client@company.com"
-                        className="w-full h-12 pl-10 pr-4 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="iclient-password"
-                      className="block text-xs font-semibold text-slate-700 mb-1.5"
-                    >
-                      Password
-                    </label>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id="iclient-password"
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        minLength={6}
-                        autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Minimum 6 characters"
-                        className="w-full h-12 pl-10 pr-12 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900"
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="w-full h-12 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-all disabled:opacity-60"
-                  >
-                    <span>
-                      {submitting
-                        ? 'Connecting...'
-                        : mode === 'signin'
-                          ? 'Sign In to iClient'
-                          : 'Create Client Account'}
-                    </span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
                 </form>
 
                 {mode === 'signin' && (
@@ -1328,38 +1542,246 @@ export const AuthPage: React.FC = () => {
             </button>
 
             <div className="flex items-center gap-3 mb-2">
-              <img
-                src={DEFAULT_LOGO_URL}
-                alt="IGDMA"
-                className="h-9 w-auto max-w-[54px] object-contain shrink-0"
-              />
-              <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
-                Sign in to IGDMA Workspace
-              </h2>
+              <div className="w-10 h-10 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-1.5 flex items-center justify-center shrink-0">
+                <img
+                  src={DEFAULT_LOGO_URL}
+                  alt="IGDMA"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                  IGDMA Workspace
+                </p>
+                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100 leading-tight">
+                  {mode === 'signin' ? 'Sign in with Email' : 'Create Client Account'}
+                </h2>
+              </div>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               {authContextService
-                ? `Continue with Google to view details and kick off "${authContextService}".`
-                : 'New users sign in automatically as Client accounts with access to audits, proposals, services, and iChat.'}
+                ? `Sign in or create your account to kick off "${authContextService}".`
+                : 'New users sign in as Client accounts with access to audits, proposals, services, and iChat.'}
             </p>
 
-            {error && (
-              <div className="mt-4 p-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
-                {error}
+            {(localAuthError || error) && (
+              <div className="mt-4 p-3 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
+                {localAuthError || error}
               </div>
             )}
 
             {resetSentMsg && (
-              <div className="mt-4 p-3 rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 text-xs text-blue-800 dark:text-blue-200 leading-relaxed">
+              <div className="mt-4 p-3 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 text-xs text-blue-800 dark:text-blue-200 leading-relaxed">
                 {resetSentMsg}
               </div>
             )}
+
+            <form onSubmit={(e) => void handleEmailSubmit(e)} className="mt-4 space-y-3.5">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-full">
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearError();
+                    setLocalAuthError(null);
+                    setResetSentMsg(null);
+                    setSignupOtpStage(false);
+                    setMode('signin');
+                  }}
+                  className={`flex-1 py-2 text-xs font-semibold rounded-full transition-colors ${
+                    mode === 'signin'
+                      ? 'bg-slate-900 dark:bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearError();
+                    setLocalAuthError(null);
+                    setResetSentMsg(null);
+                    setSignupOtpStage(false);
+                    setMode('signup');
+                  }}
+                  className={`flex-1 py-2 text-xs font-semibold rounded-full transition-colors ${
+                    mode === 'signup'
+                      ? 'bg-slate-900 dark:bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Create Account
+                </button>
+              </div>
+
+              {mode === 'signup' && signupOtpStage ? (
+                <div className="space-y-3.5">
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3 text-xs text-slate-600 dark:text-slate-300">
+                    <p className="font-semibold text-slate-900 dark:text-slate-100">{name}</p>
+                    <p className="truncate">{email}</p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      6-Digit Email Verification Code
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      maxLength={6}
+                      value={signupOtpCode}
+                      onChange={(e) => setSignupOtpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+                      placeholder="••••••"
+                      className="w-full h-11 px-4 text-center font-mono text-base tracking-[0.45em] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={submitting || signupOtpCode.length !== 6}
+                    className="w-full h-11 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                  >
+                    {submitting ? 'Confirming OTP...' : 'Confirm OTP & Create Account'}
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <div className="flex items-center justify-between text-xs pt-0.5">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleResendSignupOtp()}
+                      className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      Resend code
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSignupOtpStage(false);
+                        setSignupOtpCode('');
+                      }}
+                      className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    >
+                      Edit details
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {mode === 'signup' && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          Full Name
+                        </label>
+                        <div className="relative">
+                          <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            required
+                            value={name}
+                            onChange={(e) => setName(e.target.value)}
+                            placeholder="Alex Rahman"
+                            className="w-full h-10 pl-9 pr-3 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          WhatsApp Number
+                        </label>
+                        <div className="relative">
+                          <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="tel"
+                            autoComplete="tel"
+                            maxLength={40}
+                            value={whatsapp}
+                            onChange={(e) => setWhatsapp(e.target.value)}
+                            placeholder="+880 17XX XXX XXX"
+                            className="w-full h-10 pl-9 pr-3 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Work Email
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="name@company.com"
+                        className="w-full h-10 pl-9 pr-3 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Password
+                      </label>
+                      {mode === 'signin' && (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void handlePasswordReset()}
+                          className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Minimum 6 characters"
+                        className="w-full h-10 pl-9 pr-10 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full h-11 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                  >
+                    {mode === 'signin' ? 'Sign In with Email' : 'Send 6-Digit Email OTP'}
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </>
+              )}
+            </form>
+
+            <div className="my-4 flex items-center gap-3 text-xs text-slate-400">
+              <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+              <span>or</span>
+              <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+            </div>
 
             <button
               type="button"
               disabled={submitting}
               onClick={() => void handleGoogle()}
-              className="mt-5 w-full h-11 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-sm font-medium flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
+              className="w-full h-11 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
             >
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -1369,151 +1791,6 @@ export const AuthPage: React.FC = () => {
               </svg>
               Continue with Google
             </button>
-
-            <div className="my-5 flex items-center gap-3 text-xs text-slate-400">
-              <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-              <button
-                type="button"
-                onClick={() => {
-                  clearError();
-                  setShowEmailForm((v) => !v);
-                }}
-                className="hover:text-slate-700 dark:hover:text-slate-200 transition-colors whitespace-nowrap"
-              >
-                {showEmailForm ? 'Hide email form' : 'Use email & password'}
-              </button>
-              <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-            </div>
-
-            {showEmailForm && (
-              <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3.5">
-                <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearError();
-                      setMode('signin');
-                    }}
-                    className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                      mode === 'signin'
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Sign In
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearError();
-                      setMode('signup');
-                    }}
-                    className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                      mode === 'signup'
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Create Account
-                  </button>
-                </div>
-
-                {mode === 'signup' && (
-                  <>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                        Full Name
-                      </label>
-                      <div className="relative">
-                        <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          required
-                          value={name}
-                          onChange={(e) => setName(e.target.value)}
-                          placeholder="Alex Rahman"
-                          className="w-full h-10 pl-9 pr-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                        WhatsApp Number
-                      </label>
-                      <div className="relative">
-                        <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="tel"
-                          autoComplete="tel"
-                          maxLength={40}
-                          value={whatsapp}
-                          onChange={(e) => setWhatsapp(e.target.value)}
-                          placeholder="+880 17XX XXX XXX"
-                          className="w-full h-10 pl-9 pr-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
-                        />
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Work Email
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@company.com"
-                      className="w-full h-10 pl-9 pr-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Minimum 6 characters"
-                      className="w-full h-10 pl-9 pr-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full h-10 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
-                >
-                  {mode === 'signin' ? 'Sign In with Email' : 'Create Account & Verify'}
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-
-                {mode === 'signin' && (
-                  <div className="flex items-center justify-between pt-1">
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handlePasswordReset()}
-                      className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                    >
-                      Forgot password?
-                    </button>
-                  </div>
-                )}
-              </form>
-            )}
           </div>
         </div>
       )}

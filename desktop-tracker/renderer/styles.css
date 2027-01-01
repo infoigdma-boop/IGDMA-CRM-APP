@@ -1010,6 +1010,7 @@ body.compact-mode .topbar {
 body.compact-mode .user-bar,
 body.compact-mode .drive-bar,
 body.compact-mode .timer-panel,
+body.compact-mode .cascade-panel,
 body.compact-mode .panel.stack-sm,
 body.compact-mode .capture-card,
 body.compact-mode #recent-captures-panel,

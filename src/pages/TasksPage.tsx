@@ -21,6 +21,7 @@ import { Modal } from '../components/ui/Modal';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useToast } from '../components/ui/Toast';
 import { getEffectiveClientIds } from '../utils/clientScope';
+import { useUrlQueryState } from '../utils/urlQuery';
 import {
   isOwnerOrAdminRole,
   isSalesOrManagerRole,
@@ -31,6 +32,7 @@ import {
   type CrmProject,
   type CrmStaffPublic,
   type CrmTask,
+  type CrmUser,
   type Priority,
   type TaskStatus,
 } from '../types/crm';
@@ -55,9 +57,10 @@ export const TasksPage: React.FC<TasksPageProps> = ({
   const [projects, setProjects] = useState<CrmProject[]>([]);
   const [clients, setClients] = useState<CrmClient[]>([]);
   const [staff, setStaff] = useState<CrmStaffPublic[]>([]);
+  const [staffEmailMap, setStaffEmailMap] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<'All' | TaskStatus>('All');
-  const [projectFilter, setProjectFilter] = useState<string>('All');
+  const [statusFilter, setStatusFilter] = useUrlQueryState<'All' | TaskStatus>('tstatus', 'All');
+  const [projectFilter, setProjectFilter] = useUrlQueryState<string>('project', 'All');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CrmTask | null>(null);
@@ -98,14 +101,20 @@ export const TasksPage: React.FC<TasksPageProps> = ({
       setStaff(staffRes.items);
 
       if (isStaffRole(profile.role)) {
-        const [tRes, pRes, cRes] = await Promise.all([
+        const [tRes, pRes, cRes, uRes] = await Promise.all([
           listCollectionPage<CrmTask>('crm_tasks', [], 50),
           listCollectionPage<CrmProject>('crm_projects', [], 50),
           listCollectionPage<CrmClient>('crm_clients', [], 50),
+          listCollectionPage<CrmUser>('crm_users', [], 150).catch(() => ({ items: [] as CrmUser[] })),
         ]);
         setTasks(tRes.items);
         setProjects(pRes.items);
         setClients(cRes.items);
+        const emailMap = new Map<string, string>();
+        for (const u of uRes.items) {
+          if (u.uid && u.email) emailMap.set(u.uid, u.email);
+        }
+        setStaffEmailMap(emailMap);
       } else {
         const ids = getEffectiveClientIds(profile);
         if (ids.length > 0) {
@@ -329,15 +338,32 @@ export const TasksPage: React.FC<TasksPageProps> = ({
   };
 
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name || id;
-  const staffName = (uid?: string) =>
-    uid ? staff.find((s) => s.uid === uid)?.displayName || 'Staff' : 'Unassigned';
+  const projectWithClient = (id: string) => {
+    const p = projects.find((x) => x.id === id);
+    if (!p) return id;
+    if (!isStaff) return p.name;
+    const c = clients.find((x) => x.id === p.clientId);
+    if (!c) return p.name;
+    return `${p.name} — ${c.name}${c.primaryEmail ? ` (${c.primaryEmail})` : ''}`;
+  };
+  const staffLabel = (uid?: string) => {
+    if (!uid) return 'Unassigned';
+    const name = staff.find((s) => s.uid === uid)?.displayName || 'Staff';
+    if (!isStaff) return name;
+    const email = staffEmailMap.get(uid);
+    return email ? `${name} (${email})` : name;
+  };
 
   const filtered = tasks.filter((t) => {
     if (statusFilter !== 'All' && t.status !== statusFilter) return false;
     if (projectFilter !== 'All' && t.projectId !== projectFilter) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      return t.title.toLowerCase().includes(q) || projectName(t.projectId).toLowerCase().includes(q);
+      return (
+        t.title.toLowerCase().includes(q) ||
+        projectWithClient(t.projectId).toLowerCase().includes(q) ||
+        staffLabel(t.assigneeUid).toLowerCase().includes(q)
+      );
     }
     return true;
   });
@@ -350,7 +376,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({
         <div className="min-w-0">
           <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{r.title}</p>
           <p className="text-xs text-slate-500 truncate">
-            {projectName(r.projectId)} · {staffName(r.assigneeUid)}
+            {projectWithClient(r.projectId)} · {staffLabel(r.assigneeUid)}
             {profile && r.createdBy === profile.uid && !isStaff ? ' · Added by you' : ''}
           </p>
         </div>
@@ -431,16 +457,16 @@ export const TasksPage: React.FC<TasksPageProps> = ({
     <div className="space-y-4">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-lg overflow-x-auto max-w-full">
+          <div className="flex items-center gap-1.5 p-1 bg-slate-200/60 dark:bg-slate-800/70 rounded-full overflow-x-auto max-w-full no-scrollbar">
             {(['All', ...TASK_STATUSES] as const).map((s) => (
               <button
                 key={s}
                 type="button"
                 onClick={() => setStatusFilter(s)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                className={`px-4 py-2 min-h-[38px] text-xs font-semibold rounded-full whitespace-nowrap transition-colors ${
                   statusFilter === s
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 {s}
@@ -453,12 +479,12 @@ export const TasksPage: React.FC<TasksPageProps> = ({
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
               aria-label="Filter by project"
-              className="h-9 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
+              className="h-9 px-3.5 text-xs rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 w-full sm:w-auto min-w-0 max-w-full sm:max-w-[260px] truncate"
             >
               <option value="All">All Projects</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {projectWithClient(p.id)}
                 </option>
               ))}
             </select>
@@ -555,7 +581,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({
                 className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
               >
                 <option value="">Select project...</option>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                {projects.map((p) => <option key={p.id} value={p.id}>{projectWithClient(p.id)}</option>)}
               </select>
             </div>
           )}
@@ -579,7 +605,11 @@ export const TasksPage: React.FC<TasksPageProps> = ({
                 className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
               >
                 <option value="">Unassigned</option>
-                {staff.map((s) => <option key={s.uid} value={s.uid}>{s.displayName}</option>)}
+                {staff.map((s) => (
+                  <option key={s.uid} value={s.uid}>
+                    {staffEmailMap.get(s.uid) ? `${s.displayName} (${staffEmailMap.get(s.uid)})` : s.displayName}
+                  </option>
+                ))}
               </select>
             </div>
           )}

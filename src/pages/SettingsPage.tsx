@@ -22,18 +22,44 @@ import {
   type LocalAlertPrefs,
 } from '../services/notificationService';
 import { useToast } from '../components/ui/Toast';
-import { IS_CLIENT_APK } from '../config/appMode';
+import {
+  ICLIENT_CUSTOMIZABLE_TABS,
+  useCustomApkBottomTabs,
+  useIsClientApk,
+} from '../config/appMode';
+import { useSiteConfig } from '../context/SiteConfigContext';
 import { isClientApkRuntime } from '../utils/androidBridge';
 import {
   ALL_CURRENCIES,
   DEFAULT_NOTIFICATION_SETTINGS,
   isOwnerOrAdminRole,
+  type AppTab,
   type CrmService,
   type CrmSettings,
   type Currency,
   type NotificationEventKey,
   type NotificationSettings,
 } from '../types/crm';
+
+const APK_CUSTOMIZABLE_LABELS: Partial<Record<AppTab, string>> = {
+  dashboard: 'Dashboard',
+  client_ai: 'AI Assistant',
+  services: 'Services',
+  audits: 'Website Audits',
+  proposals: 'Proposals',
+  orders: 'Service Orders',
+  clients: 'Account Profile',
+  projects: 'Projects',
+  tasks: 'Tasks',
+  reports: 'Work Reports',
+  workdiary: 'Work Diary',
+  files: 'Files',
+  finance: 'Billing & Finance',
+  approvals: 'Approvals',
+  ichat: 'iChat',
+  notifications: 'Notifications',
+  settings: 'Settings',
+};
 
 const EMAIL_EVENT_OPTIONS: { key: NotificationEventKey; label: string; description: string }[] = [
   { key: 'user_invited', label: 'User Invited & Joined', description: 'Email invites and verified account activations' },
@@ -50,12 +76,28 @@ const EMAIL_EVENT_OPTIONS: { key: NotificationEventKey; label: string; descripti
   { key: 'admin_broadcast', label: 'Admin Role Broadcasts', description: 'Role-targeted workspace updates & announcements' },
 ];
 
-export const SettingsPage: React.FC = () => {
+export type SettingsTab = 'profile' | 'notifications' | 'workspace';
+
+interface SettingsPageProps {
+  initialTab?: SettingsTab;
+  onTabChange?: (tab: SettingsTab) => void;
+  onOpenClientAccount?: () => void;
+}
+
+export const SettingsPage: React.FC<SettingsPageProps> = ({
+  initialTab,
+  onTabChange,
+  onOpenClientAccount,
+}) => {
+  const { isClientApk } = useIsClientApk();
   const { profile } = useAuth();
+  const { getMenuItemsForRole } = useSiteConfig();
   const { theme, toggleTheme, defaultCurrency, setDefaultCurrency, formatMoney } = useTheme();
   const { showToast } = useToast();
+  const [customBottomTabs, saveCustomBottomTabs, resetCustomBottomTabs] = useCustomApkBottomTabs(profile?.uid);
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'notifications' | 'workspace'>(() => {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    if (initialTab) return initialTab;
     try {
       const requested = sessionStorage.getItem('igdma_settings_tab');
       if (requested === 'profile' || requested === 'notifications' || requested === 'workspace') {
@@ -67,6 +109,17 @@ export const SettingsPage: React.FC = () => {
     }
     return 'profile';
   });
+
+  useEffect(() => {
+    if (initialTab && initialTab !== activeTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const selectTab = (next: SettingsTab) => {
+    setActiveTab(next);
+    onTabChange?.(next);
+  };
   const canEdit = profile ? isOwnerOrAdminRole(profile.role) : false;
 
   const [form, setForm] = useState<CrmSettings>({
@@ -158,14 +211,14 @@ export const SettingsPage: React.FC = () => {
   return (
     <div className="space-y-5 max-w-4xl">
       {/* Sub-navigation tabs */}
-      <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80 gap-1">
+      <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80 gap-1.5">
         <button
           type="button"
-          onClick={() => setActiveTab('profile')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+          onClick={() => selectTab('profile')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
             activeTab === 'profile'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <User className="w-3.5 h-3.5" />
@@ -173,24 +226,24 @@ export const SettingsPage: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab('notifications')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+          onClick={() => selectTab('notifications')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
             activeTab === 'notifications'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <Bell className="w-3.5 h-3.5" />
           Alerts &amp; Theme
         </button>
-        {!IS_CLIENT_APK && (
+        {!isClientApk && (
           <button
             type="button"
-            onClick={() => setActiveTab('workspace')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+            onClick={() => selectTab('workspace')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
               activeTab === 'workspace'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -199,7 +252,9 @@ export const SettingsPage: React.FC = () => {
         )}
       </div>
 
-      {activeTab === 'profile' && <ProfileEditorPanel />}
+      {activeTab === 'profile' && (
+        <ProfileEditorPanel onOpenClientAccount={onOpenClientAccount} />
+      )}
 
       {activeTab === 'notifications' && (
       <div className="space-y-5">
@@ -219,6 +274,73 @@ export const SettingsPage: React.FC = () => {
           {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
         </button>
       </div>
+
+      {isClientApk && profile && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                <Smartphone className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Mobile Bottom Navigation (Slots 2–4)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Feed (Slot 1) and More (Slot 5) stay fixed. Customize the middle 3 quick shortcuts for your workflow.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                resetCustomBottomTabs();
+                showToast('Bottom navigation restored to default', 'success');
+              }}
+              className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline shrink-0"
+            >
+              Reset Default
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {([0, 1, 2] as const).map((slotIdx) => {
+              const allowed = getMenuItemsForRole(profile.role)
+                .map((m) => m.id)
+                .filter((id) => id !== 'feed' && ICLIENT_CUSTOMIZABLE_TABS.includes(id));
+              const options = allowed.length > 0 ? allowed : ICLIENT_CUSTOMIZABLE_TABS;
+              return (
+                <div key={slotIdx}>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Shortcut Slot {slotIdx + 2}
+                  </label>
+                  <select
+                    value={customBottomTabs[slotIdx]}
+                    onChange={(e) => {
+                      const chosen = e.target.value as AppTab;
+                      const next = [...customBottomTabs] as [AppTab, AppTab, AppTab];
+                      const existingIdx = next.findIndex((id, idx) => id === chosen && idx !== slotIdx);
+                      if (existingIdx !== -1) {
+                        next[existingIdx] = next[slotIdx];
+                      }
+                      next[slotIdx] = chosen;
+                      saveCustomBottomTabs(next);
+                      showToast(`Bottom shortcut #${slotIdx + 2} updated`, 'success');
+                    }}
+                    className="w-full h-10 px-3 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  >
+                    {options.map((tabId) => (
+                      <option key={tabId} value={tabId}>
+                        {APK_CUSTOMIZABLE_LABELS[tabId] || tabId}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Web App & Browser Notification Preferences */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">

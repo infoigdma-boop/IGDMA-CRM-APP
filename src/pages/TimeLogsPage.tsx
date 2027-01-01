@@ -9,12 +9,22 @@ import {
   listCollectionPage,
   makeId,
   serverTimestamp,
+  where,
 } from '../services/firestoreService';
 import { DataTable, type ColumnDef } from '../components/ui/DataTable';
 import { KpiCard } from '../components/ui/KpiCard';
 import { Modal } from '../components/ui/Modal';
 import { useToast } from '../components/ui/Toast';
-import type { CrmStaffPublic, CrmTask, CrmTimeLog } from '../types/crm';
+import { getEffectiveClientIds } from '../utils/clientScope';
+import {
+  isStaffRole,
+  type CrmClient,
+  type CrmProject,
+  type CrmStaffPublic,
+  type CrmTask,
+  type CrmTimeLog,
+  type CrmUser,
+} from '../types/crm';
 
 export const TimeLogsPage: React.FC = () => {
   const { profile } = useAuth();
@@ -23,7 +33,10 @@ export const TimeLogsPage: React.FC = () => {
 
   const [logs, setLogs] = useState<CrmTimeLog[]>([]);
   const [tasks, setTasks] = useState<CrmTask[]>([]);
+  const [projects, setProjects] = useState<CrmProject[]>([]);
+  const [clients, setClients] = useState<CrmClient[]>([]);
   const [staff, setStaff] = useState<CrmStaffPublic[]>([]);
+  const [staffEmailMap, setStaffEmailMap] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -35,23 +48,48 @@ export const TimeLogsPage: React.FC = () => {
     note: '',
   });
 
+  const isStaff = profile ? isStaffRole(profile.role) : false;
+
   const loadData = useCallback(async () => {
+    if (!profile) return;
     setLoading(true);
     try {
-      const [lRes, tRes, sRes] = await Promise.all([
+      const staffView = isStaffRole(profile.role);
+      const clientIds = staffView ? [] : getEffectiveClientIds(profile);
+      const [lRes, tRes, sRes, pRes, cRes, uRes] = await Promise.all([
         listCollectionPage<CrmTimeLog>('crm_time_logs', [], 50),
         listCollectionPage<CrmTask>('crm_tasks', [], 50),
         listCollectionPage<CrmStaffPublic>('crm_staff_public', [], 50),
+        staffView
+          ? listCollectionPage<CrmProject>('crm_projects', [], 50).catch(() => ({ items: [] as CrmProject[] }))
+          : clientIds.length > 0
+            ? listCollectionPage<CrmProject>('crm_projects', [where('clientId', 'in', clientIds)], 25).catch(() => ({ items: [] as CrmProject[] }))
+            : Promise.resolve({ items: [] as CrmProject[] }),
+        staffView
+          ? listCollectionPage<CrmClient>('crm_clients', [], 50).catch(() => ({ items: [] as CrmClient[] }))
+          : clientIds.length > 0
+            ? listCollectionPage<CrmClient>('crm_clients', [where('id', 'in', clientIds)], 25).catch(() => ({ items: [] as CrmClient[] }))
+            : Promise.resolve({ items: [] as CrmClient[] }),
+        staffView
+          ? listCollectionPage<CrmUser>('crm_users', [], 150).catch(() => ({ items: [] as CrmUser[] }))
+          : Promise.resolve({ items: [] as CrmUser[] }),
       ]);
       setLogs(lRes.items);
       setTasks(tRes.items);
       setStaff(sRes.items);
+      setProjects(pRes.items);
+      setClients(cRes.items);
+      const emailMap = new Map<string, string>();
+      for (const u of uRes.items) {
+        if (u.uid && u.email) emailMap.set(u.uid, u.email);
+      }
+      setStaffEmailMap(emailMap);
     } catch (err) {
       showToast('Failed to load time logs', 'error', err instanceof Error ? err.message : undefined);
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [profile, showToast]);
 
   useEffect(() => {
     void loadData();
@@ -89,18 +127,33 @@ export const TimeLogsPage: React.FC = () => {
   const billableHours = logs.filter((l) => l.billable).reduce((s, l) => s + (Number(l.hours) || 0), 0);
 
   const taskTitle = (id: string) => tasks.find((t) => t.id === id)?.title || id;
-  const userName = (uid: string) => staff.find((s) => s.uid === uid)?.displayName || uid.slice(0, 8);
+  const projectAndClientLabel = (projectId: string, clientId: string) => {
+    const p = projects.find((x) => x.id === projectId);
+    const c = clients.find((x) => x.id === clientId);
+    const clientPart = c ? (c.primaryEmail ? `${c.name} (${c.primaryEmail})` : c.name) : '';
+    if (p && clientPart) return `${p.name} · ${clientPart}`;
+    return p?.name || clientPart;
+  };
+  const userName = (uid: string) => {
+    const name = staff.find((s) => s.uid === uid)?.displayName || uid.slice(0, 8);
+    const email = isStaff ? staffEmailMap.get(uid) : undefined;
+    return email ? `${name} (${email})` : name;
+  };
 
   const columns: ColumnDef<CrmTimeLog>[] = [
     {
       key: 'task',
       header: 'Task & Note',
-      render: (r) => (
-        <div>
-          <p className="font-medium text-slate-900 dark:text-slate-100">{taskTitle(r.taskId)}</p>
-          <p className="text-xs text-slate-500">{r.note}</p>
-        </div>
-      ),
+      render: (r) => {
+        const ctx = projectAndClientLabel(r.projectId, r.clientId);
+        return (
+          <div>
+            <p className="font-medium text-slate-900 dark:text-slate-100">{taskTitle(r.taskId)}</p>
+            {ctx && <p className="text-[11px] text-slate-500">{ctx}</p>}
+            <p className="text-xs text-slate-500">{r.note}</p>
+          </div>
+        );
+      },
     },
     { key: 'user', header: 'Member', render: (r) => <span className="text-xs">{userName(r.userUid)}</span> },
     {
@@ -201,7 +254,14 @@ export const TimeLogsPage: React.FC = () => {
               className="w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             >
               <option value="">Select task...</option>
-              {tasks.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+              {tasks.map((t) => {
+                const ctx = projectAndClientLabel(t.projectId, t.clientId);
+                return (
+                  <option key={t.id} value={t.id}>
+                    {ctx ? `${t.title} — ${ctx}` : t.title}
+                  </option>
+                );
+              })}
             </select>
           </div>
           <div className="grid grid-cols-2 gap-3">
