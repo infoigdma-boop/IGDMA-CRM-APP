@@ -10,8 +10,8 @@ import {
 } from 'lucide-react';
 import {
   fetchDataStatus,
-  fetchMysqlSchemaSql,
-  testMysqlConnection,
+  fetchDatabaseSchemaSql,
+  testDatabaseConnection,
   type DataStatusResponse,
 } from '../../services/dataProviderService';
 import { useToast } from '../ui/Toast';
@@ -39,24 +39,25 @@ export const ConnectionsPanel: React.FC = () => {
     void loadStatus();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleTestMysql = async () => {
+  const handleTestDatabase = async () => {
     setTesting(true);
     try {
-      const mysql = await testMysqlConnection();
-      setStatus((prev) => (prev ? { ...prev, mysql } : prev));
-      if (mysql.ok) {
+      const database = await testDatabaseConnection();
+      setStatus((prev) => (prev ? { ...prev, database } : prev));
+      const label = database.provider === 'postgres' ? 'PostgreSQL' : 'MySQL';
+      if (database.ok) {
         showToast(
-          `MySQL ready (${mysql.presentTables.length}/${mysql.totalTables} tables verified)`,
+          `${label} ready (${database.presentTables.length}/${database.totalTables} tables verified)`,
           'success',
         );
-      } else if (mysql.connected) {
+      } else if (database.connected) {
         showToast(
-          `Connected, ${mysql.missingTables.length} table(s) missing`,
+          `Connected, ${database.missingTables.length} table(s) missing`,
           'info',
-          'Import the SQL schema via phpMyAdmin.',
+          'Import the matching SQL schema into your database.',
         );
       } else {
-        showToast('MySQL not connected', 'error', mysql.error || 'Check server env vars.');
+        showToast(`${label} not connected`, 'error', database.error || 'Check server env vars.');
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Connection test failed.', 'error');
@@ -68,9 +69,9 @@ export const ConnectionsPanel: React.FC = () => {
   const handleCopySql = async () => {
     setCopyingSql(true);
     try {
-      const sql = await fetchMysqlSchemaSql();
+      const sql = await fetchDatabaseSchemaSql();
       await navigator.clipboard.writeText(sql);
-      showToast('cPanel MySQL schema copied to clipboard', 'success');
+      showToast('Database schema copied to clipboard', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not copy SQL schema.', 'error');
     } finally {
@@ -78,8 +79,9 @@ export const ConnectionsPanel: React.FC = () => {
     }
   };
 
-  const isMysqlActive = status?.activeProvider === 'mysql';
-  const mysql = status?.mysql;
+  const isSqlActive = status?.activeProvider === 'mysql' || status?.activeProvider === 'postgres';
+  const database = status?.database;
+  const databaseLabel = status?.activeProvider === 'postgres' ? 'PostgreSQL' : 'MySQL';
 
   return (
     <div className="space-y-5">
@@ -95,13 +97,13 @@ export const ConnectionsPanel: React.FC = () => {
               {status && (
                 <span
                   className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                    isMysqlActive
+                    isSqlActive
                       ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
                       : 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800'
                   }`}
                 >
-                  {isMysqlActive ? <Database className="w-3 h-3" /> : <Flame className="w-3 h-3" />}
-                  {isMysqlActive ? 'Live cPanel MySQL' : 'Firebase Fallback'}
+                  {isSqlActive ? <Database className="w-3 h-3" /> : <Flame className="w-3 h-3" />}
+                  {isSqlActive ? `Live cPanel ${databaseLabel}` : 'Firebase Fallback'}
                 </span>
               )}
             </div>
@@ -113,12 +115,12 @@ export const ConnectionsPanel: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => void handleTestMysql()}
+              onClick={() => void handleTestDatabase()}
               disabled={testing || loading}
               className="inline-flex items-center gap-1.5 px-4 h-9 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${testing ? 'animate-spin' : ''}`} />
-              {testing ? 'Checking...' : 'Check MySQL Readiness'}
+              {testing ? 'Checking...' : 'Check Database Readiness'}
             </button>
             <button
               type="button"
@@ -139,7 +141,7 @@ export const ConnectionsPanel: React.FC = () => {
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3.5">
               <p className="text-[11px] font-medium text-slate-500">Active Data Layer</p>
               <p className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5">
-                {isMysqlActive ? 'cPanel MySQL (Primary)' : 'Firebase (Fallback)'}
+                {isSqlActive ? `cPanel ${databaseLabel} (Primary)` : 'Firebase (Fallback)'}
               </p>
               <p className="text-[11px] font-mono text-slate-500 mt-1">
                 DB_PROVIDER={status?.activeProvider || 'firebase'}
@@ -147,15 +149,15 @@ export const ConnectionsPanel: React.FC = () => {
             </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3.5">
-              <p className="text-[11px] font-medium text-slate-500">MySQL Connection</p>
+              <p className="text-[11px] font-medium text-slate-500">{databaseLabel} Connection</p>
               <p
                 className={`text-sm font-bold mt-0.5 flex items-center gap-1.5 ${
-                  mysql?.connected
+                  database?.connected
                     ? 'text-emerald-600 dark:text-emerald-400'
                     : 'text-rose-600 dark:text-rose-400'
                 }`}
               >
-                {mysql?.connected ? (
+                {database?.connected ? (
                   <>
                     <CheckCircle2 className="w-4 h-4" /> Connected
                   </>
@@ -166,18 +168,18 @@ export const ConnectionsPanel: React.FC = () => {
                 )}
               </p>
               <p className="text-[11px] font-mono text-slate-500 mt-1 truncate">
-                {mysql?.connected
-                  ? `${mysql.database} · v${mysql.serverVersion}`
-                  : mysql?.missingEnv?.length
-                    ? `Missing: ${mysql.missingEnv.join(', ')}`
-                    : mysql?.error || 'Set MYSQL_* env vars'}
+                {database?.connected
+                  ? `${database.database} · v${database.serverVersion}`
+                  : database?.missingEnv?.length
+                    ? `Missing: ${database.missingEnv.join(', ')}`
+                    : database?.error || `Set ${status?.activeProvider === 'postgres' ? 'POSTGRES' : 'MYSQL'}_* env vars`}
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3.5">
               <p className="text-[11px] font-medium text-slate-500">AI Config Storage</p>
               <p className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5">
-                {status?.aiConfig.storage === 'mysql' ? 'MySQL settings table' : 'Server env fallback'}
+                {status?.aiConfig.storage === 'database' ? 'SQL settings table' : 'Server env fallback'}
               </p>
               <p className="text-[11px] text-slate-500 mt-1">
                 {status?.aiConfig.encryptionKeyPersistent
@@ -188,9 +190,9 @@ export const ConnectionsPanel: React.FC = () => {
           </div>
         )}
 
-        {mysql?.error && (
+        {database?.error && (
           <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
-            {mysql.error}
+            {database.error}
           </div>
         )}
       </div>
@@ -200,7 +202,7 @@ export const ConnectionsPanel: React.FC = () => {
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Allowlisted cPanel MySQL Tables ({mysql?.presentTables.length || 0}/{mysql?.totalTables || status.allowedTables.length})
+              Allowlisted cPanel Database Tables ({database?.presentTables.length || 0}/{database?.totalTables || status.allowedTables.length})
             </h4>
             <span className="text-[11px] text-slate-500">
               Includes 404 logs alias (<code className="font-mono">not_found_logs</code>)
@@ -208,7 +210,7 @@ export const ConnectionsPanel: React.FC = () => {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
             {status.allowedTables.map((tableName) => {
-              const present = mysql?.presentTables.includes(tableName);
+              const present = database?.presentTables.includes(tableName);
               return (
                 <div
                   key={tableName}

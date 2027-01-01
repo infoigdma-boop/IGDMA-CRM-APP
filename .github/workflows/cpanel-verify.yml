@@ -25,6 +25,9 @@ jobs:
       - name: Type check (npm run lint)
         run: npm run lint
 
+      - name: Run focused database configuration tests
+        run: npm test
+
       - name: Build frontend + cPanel server bundle
         run: npm run build:cpanel
 
@@ -37,7 +40,9 @@ jobs:
             dist-server/
             cpanel-entry.cjs
             package.json
+            package-lock.json
             firebase-applet-config.json
             docs/cpanel-mysql-schema.sql
+            docs/cpanel-postgres-schema.sql
             docs/cpanel.env.example
           retention-days: 14

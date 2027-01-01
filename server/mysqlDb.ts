@@ -2,9 +2,10 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import mysql from 'mysql2/promise';
-import type { Pool, RowDataPacket, ResultSetHeader } from 'mysql2/promise';
+import type { Pool, RowDataPacket } from 'mysql2/promise';
+import { Pool as PostgresPool } from 'pg';
 
-export type DbProviderMode = 'mysql' | 'firebase';
+export type DbProviderMode = 'mysql' | 'postgres' | 'firebase';
 
 export const CANONICAL_TABLES = [
   'posts',
@@ -77,7 +78,7 @@ const MAX_UPLOAD_BYTES = 8 * 1024 * 1024; // 8 MB strict limit
 
 export function getDbProvider(): DbProviderMode {
   const raw = (process.env.DB_PROVIDER || 'firebase').trim().toLowerCase();
-  return raw === 'mysql' ? 'mysql' : 'firebase';
+  return raw === 'mysql' || raw === 'postgres' ? raw : 'firebase';
 }
 
 export function resolveAllowedTable(raw: string): CanonicalTableName | null {
@@ -99,6 +100,50 @@ export interface MysqlConfig {
   connectionLimit: number;
   configured: boolean;
   missingFields: string[];
+}
+
+export interface PostgresConfig {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+  ssl: boolean;
+  connectionLimit: number;
+  configured: boolean;
+  missingFields: string[];
+}
+
+export function readPostgresConfig(): PostgresConfig {
+  const host = (process.env.POSTGRES_HOST || '').trim();
+  const portRaw = Number(process.env.POSTGRES_PORT || 5432);
+  const port = Number.isFinite(portRaw) && portRaw >= 1 && portRaw <= 65535 ? portRaw : 5432;
+  const user = (process.env.POSTGRES_USER || '').trim();
+  const password = process.env.POSTGRES_PASSWORD || '';
+  const database = (process.env.POSTGRES_DATABASE || '').trim();
+  const sslRaw = (process.env.POSTGRES_SSL || '').trim().toLowerCase();
+  const ssl = sslRaw === 'true' || sslRaw === '1';
+  const limitRaw = Number(process.env.POSTGRES_CONNECTION_LIMIT || 5);
+  const connectionLimit =
+    Number.isFinite(limitRaw) && limitRaw >= 1 && limitRaw <= 25 ? Math.round(limitRaw) : 5;
+
+  const missingFields: string[] = [];
+  if (!host) missingFields.push('POSTGRES_HOST');
+  if (!user) missingFields.push('POSTGRES_USER');
+  if (!password) missingFields.push('POSTGRES_PASSWORD');
+  if (!database) missingFields.push('POSTGRES_DATABASE');
+
+  return {
+    host,
+    port,
+    user,
+    password,
+    database,
+    ssl,
+    connectionLimit,
+    configured: missingFields.length === 0,
+    missingFields,
+  };
 }
 
 export function readMysqlConfig(): MysqlConfig {
@@ -135,6 +180,13 @@ export function readMysqlConfig(): MysqlConfig {
 
 let cachedPool: Pool | null = null;
 let cachedPoolFingerprint = '';
+let cachedPostgresPool: PostgresPool | null = null;
+let cachedPostgresPoolFingerprint = '';
+
+export function isDatabaseConfigured(): boolean {
+  if (getDbProvider() === 'postgres') return readPostgresConfig().configured;
+  return getDbProvider() === 'mysql' && readMysqlConfig().configured;
+}
 
 export function getMysqlPool(): Pool {
   const cfg = readMysqlConfig();
@@ -166,6 +218,74 @@ export function getMysqlPool(): Pool {
   });
   cachedPoolFingerprint = fp;
   return cachedPool;
+}
+
+export function getPostgresPool(): PostgresPool {
+  const cfg = readPostgresConfig();
+  if (!cfg.configured) {
+    throw new Error(
+      `PostgreSQL is not fully configured. Missing server env vars: ${cfg.missingFields.join(', ')}.`,
+    );
+  }
+  const fingerprint = crypto
+    .createHash('sha256')
+    .update([cfg.host, cfg.port, cfg.database, cfg.user, cfg.password, cfg.ssl].join(':'))
+    .digest('hex');
+  if (cachedPostgresPool && cachedPostgresPoolFingerprint === fingerprint) {
+    return cachedPostgresPool;
+  }
+  if (cachedPostgresPool) {
+    void cachedPostgresPool.end().catch(() => {});
+  }
+  cachedPostgresPool = new PostgresPool({
+    host: cfg.host,
+    port: cfg.port,
+    user: cfg.user,
+    password: cfg.password,
+    database: cfg.database,
+    ssl: cfg.ssl ? { rejectUnauthorized: true } : undefined,
+    max: cfg.connectionLimit,
+    connectionTimeoutMillis: 8000,
+    idleTimeoutMillis: 30000,
+  });
+  cachedPostgresPoolFingerprint = fingerprint;
+  return cachedPostgresPool;
+}
+
+async function queryRows(
+  mysqlSql: string,
+  postgresSql: string,
+  params: (string | number | null)[] = [],
+): Promise<Record<string, unknown>[]> {
+  if (getDbProvider() === 'postgres') {
+    let placeholder = 0;
+    const sql = postgresSql.replace(/\?/g, () => `$${++placeholder}`);
+    const result = await getPostgresPool().query(sql, params);
+    return result.rows as Record<string, unknown>[];
+  }
+  if (getDbProvider() === 'mysql') {
+    const [rows] = await getMysqlPool().query<RowDataPacket[]>(mysqlSql, params);
+    return rows as Record<string, unknown>[];
+  }
+  throw new Error('A SQL database provider must be selected for this operation.');
+}
+
+async function executeQuery(mysqlSql: string, postgresSql: string, params: unknown[] = []): Promise<void> {
+  if (getDbProvider() === 'postgres') {
+    let placeholder = 0;
+    const sql = postgresSql.replace(/\?/g, () => `$${++placeholder}`);
+    await getPostgresPool().query(sql, params);
+    return;
+  }
+  if (getDbProvider() === 'mysql') {
+    await getMysqlPool().query(mysqlSql, params);
+    return;
+  }
+  throw new Error('A SQL database provider must be selected for this operation.');
+}
+
+function quoteTable(table: CanonicalTableName): string {
+  return getDbProvider() === 'postgres' ? `"${table}"` : `\`${table}\``;
 }
 
 // --- Encryption for API keys stored in MySQL settings table ---
@@ -322,7 +442,7 @@ export interface MysqlReadinessResult {
 
 export async function checkMysqlReadiness(): Promise<MysqlReadinessResult> {
   const provider = getDbProvider();
-  const cfg = readMysqlConfig();
+  const cfg = provider === 'postgres' ? readPostgresConfig() : readMysqlConfig();
   const hostMasked = cfg.host
     ? cfg.host.length > 6
       ? `${cfg.host.slice(0, 3)}•••${cfg.host.slice(-4)}`
@@ -348,13 +468,17 @@ export async function checkMysqlReadiness(): Promise<MysqlReadinessResult> {
   }
 
   try {
-    const pool = getMysqlPool();
-    const [verRows] = await pool.query<RowDataPacket[]>('SELECT VERSION() AS version');
+    const verRows = await queryRows('SELECT VERSION() AS version', 'SELECT version() AS version');
     const serverVersion = String(verRows[0]?.version ?? 'unknown');
-
-    const [tableRows] = await pool.query<RowDataPacket[]>('SHOW TABLES');
+    const tableRows =
+      provider === 'postgres'
+        ? await queryRows(
+            '',
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'",
+          )
+        : await queryRows('SHOW TABLES', '');
     const existingSet = new Set<string>(
-      tableRows.map((r) => String(Object.values(r)[0] ?? '').toLowerCase()),
+      tableRows.map((r) => String(r.table_name ?? Object.values(r)[0] ?? '').toLowerCase()),
     );
 
     const presentTables = CANONICAL_TABLES.filter((t) => existingSet.has(t));
@@ -375,7 +499,7 @@ export async function checkMysqlReadiness(): Promise<MysqlReadinessResult> {
       encryptionKeyPersistent: isEncryptionKeyPersistent(),
       error:
         missingTables.length > 0
-          ? `Connected, but ${missingTables.length} table(s) are missing. Import docs/cpanel-mysql-schema.sql in phpMyAdmin.`
+          ? `Connected, but ${missingTables.length} table(s) are missing. Import the PostgreSQL or MySQL schema for the selected provider.`
           : undefined,
     };
   } catch (err) {
@@ -411,7 +535,6 @@ export async function listMysqlRows(
   table: CanonicalTableName,
   opts: ListRowsOptions = {},
 ): Promise<Record<string, unknown>[]> {
-  const pool = getMysqlPool();
   const limit = Math.max(1, Math.min(200, Math.round(Number(opts.limit) || 50)));
   const offset = Math.max(0, Math.round(Number(opts.offset) || 0));
 
@@ -426,22 +549,26 @@ export async function listMysqlRows(
 
   const whereParts: string[] = [];
   const params: (string | number)[] = [];
+  const quotedTable = quoteTable(table);
+  const quoteColumn = (name: string) => (getDbProvider() === 'postgres' ? `"${name}"` : `\`${name}\``);
 
   if (opts.status && opts.status.trim()) {
-    whereParts.push('`status` = ?');
+    whereParts.push(`${quoteColumn('status')} = ?`);
     params.push(opts.status.trim().slice(0, 40));
   }
   if (opts.search && opts.search.trim()) {
     const q = `%${opts.search.trim().slice(0, 100)}%`;
-    whereParts.push('(`title` LIKE ? OR `slug` LIKE ? OR `id` LIKE ?)');
+    whereParts.push(
+      `(${quoteColumn('title')} LIKE ? OR ${quoteColumn('slug')} LIKE ? OR ${quoteColumn('id')} LIKE ?)`,
+    );
     params.push(q, q, q);
   }
 
   const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
-  const sql = `SELECT * FROM \`${table}\` ${whereSql} ORDER BY \`${orderCol}\` ${orderDir} LIMIT ? OFFSET ?`;
+  const sql = `SELECT * FROM ${quotedTable} ${whereSql} ORDER BY ${quoteColumn(orderCol)} ${orderDir} LIMIT ? OFFSET ?`;
   params.push(limit, offset);
 
-  const [rows] = await pool.query<RowDataPacket[]>(sql, params);
+  const rows = await queryRows(sql, sql, params);
   return rows.map((r) => normalizeDbRow(r as Record<string, unknown>));
 }
 
@@ -449,10 +576,10 @@ export async function getMysqlRowById(
   table: CanonicalTableName,
   id: string,
 ): Promise<Record<string, unknown> | null> {
-  const pool = getMysqlPool();
   const cleanId = sanitizeId(id);
-  const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT * FROM \`${table}\` WHERE \`id\` = ? LIMIT 1`,
+  const rows = await queryRows(
+    `SELECT * FROM ${quoteTable(table)} WHERE \`id\` = ? LIMIT 1`,
+    `SELECT * FROM ${quoteTable(table)} WHERE "id" = ? LIMIT 1`,
     [cleanId],
   );
   if (!rows.length) return null;
@@ -460,8 +587,10 @@ export async function getMysqlRowById(
 }
 
 export async function countMysqlRows(table: CanonicalTableName): Promise<number> {
-  const pool = getMysqlPool();
-  const [rows] = await pool.query<RowDataPacket[]>(`SELECT COUNT(*) AS cnt FROM \`${table}\``);
+  const rows = await queryRows(
+    `SELECT COUNT(*) AS cnt FROM ${quoteTable(table)}`,
+    `SELECT COUNT(*) AS cnt FROM ${quoteTable(table)}`,
+  );
   return Number(rows[0]?.cnt ?? 0);
 }
 
@@ -470,15 +599,16 @@ export async function createMysqlRow(
   payload: Record<string, unknown>,
   explicitId?: string,
 ): Promise<Record<string, unknown>> {
-  const pool = getMysqlPool();
   const id = explicitId ? sanitizeId(explicitId) : payload.id ? sanitizeId(payload.id) : makeRecordId(table.slice(0, 4));
   const cleanPayload: Record<string, unknown> = { ...payload, id };
   const meta = extractIndexedMeta(cleanPayload);
   const jsonStr = JSON.stringify(cleanPayload);
 
-  await pool.query<ResultSetHeader>(
-    `INSERT INTO \`${table}\` (\`id\`, \`slug\`, \`title\`, \`status\`, \`data\`, \`created_at\`, \`updated_at\`)
+  await executeQuery(
+    `INSERT INTO ${quoteTable(table)} (\`id\`, \`slug\`, \`title\`, \`status\`, \`data\`, \`created_at\`, \`updated_at\`)
      VALUES (?, ?, ?, ?, CAST(? AS JSON), NOW(), NOW())`,
+    `INSERT INTO ${quoteTable(table)} ("id", "slug", "title", "status", "data", "created_at", "updated_at")
+     VALUES (?, ?, ?, ?, ?::jsonb, NOW(), NOW())`,
     [id, meta.slug, meta.title, meta.status, jsonStr],
   );
 
@@ -490,14 +620,13 @@ export async function upsertMysqlRow(
   id: string,
   payload: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
-  const pool = getMysqlPool();
   const cleanId = sanitizeId(id);
   const cleanPayload: Record<string, unknown> = { ...payload, id: cleanId };
   const meta = extractIndexedMeta(cleanPayload);
   const jsonStr = JSON.stringify(cleanPayload);
 
-  await pool.query<ResultSetHeader>(
-    `INSERT INTO \`${table}\` (\`id\`, \`slug\`, \`title\`, \`status\`, \`data\`, \`created_at\`, \`updated_at\`)
+  await executeQuery(
+    `INSERT INTO ${quoteTable(table)} (\`id\`, \`slug\`, \`title\`, \`status\`, \`data\`, \`created_at\`, \`updated_at\`)
      VALUES (?, ?, ?, ?, CAST(? AS JSON), NOW(), NOW())
      ON DUPLICATE KEY UPDATE
        \`slug\` = VALUES(\`slug\`),
@@ -505,6 +634,14 @@ export async function upsertMysqlRow(
        \`status\` = VALUES(\`status\`),
        \`data\` = VALUES(\`data\`),
        \`updated_at\` = NOW()`,
+    `INSERT INTO ${quoteTable(table)} ("id", "slug", "title", "status", "data", "created_at", "updated_at")
+     VALUES (?, ?, ?, ?, ?::jsonb, NOW(), NOW())
+     ON CONFLICT ("id") DO UPDATE SET
+       "slug" = EXCLUDED."slug",
+       "title" = EXCLUDED."title",
+       "status" = EXCLUDED."status",
+       "data" = EXCLUDED."data",
+       "updated_at" = NOW()`,
     [cleanId, meta.slug, meta.title, meta.status, jsonStr],
   );
 
@@ -526,11 +663,13 @@ export async function updateMysqlRow(
     id: before.id,
   };
   const meta = extractIndexedMeta(mergedData);
-  const pool = getMysqlPool();
-  await pool.query<ResultSetHeader>(
-    `UPDATE \`${table}\`
+  await executeQuery(
+    `UPDATE ${quoteTable(table)}
        SET \`slug\` = ?, \`title\` = ?, \`status\` = ?, \`data\` = CAST(? AS JSON), \`updated_at\` = NOW()
      WHERE \`id\` = ?`,
+    `UPDATE ${quoteTable(table)}
+       SET "slug" = ?, "title" = ?, "status" = ?, "data" = ?::jsonb, "updated_at" = NOW()
+     WHERE "id" = ?`,
     [meta.slug, meta.title, meta.status, JSON.stringify(mergedData), before.id],
   );
 
@@ -544,8 +683,11 @@ export async function deleteMysqlRow(
 ): Promise<Record<string, unknown> | null> {
   const before = await getMysqlRowById(table, id);
   if (!before) return null;
-  const pool = getMysqlPool();
-  await pool.query<ResultSetHeader>(`DELETE FROM \`${table}\` WHERE \`id\` = ?`, [before.id]);
+  await executeQuery(
+    `DELETE FROM ${quoteTable(table)} WHERE \`id\` = ?`,
+    `DELETE FROM ${quoteTable(table)} WHERE "id" = ?`,
+    [before.id],
+  );
   return before;
 }
 
@@ -558,7 +700,7 @@ export async function logMysqlActivity(entry: {
   summary: string;
   source?: 'admin_dashboard' | 'admin_ai_agent' | 'system';
 }): Promise<void> {
-  if (getDbProvider() !== 'mysql') return;
+  if (getDbProvider() === 'firebase') return;
   try {
     await createMysqlRow('activity_logs', {
       actorUid: entry.actorUid,
@@ -577,7 +719,7 @@ export async function logMysqlActivity(entry: {
   }
 }
 
-// --- AI Agent Config Stored Inside MySQL `settings` Table ---
+// --- AI Agent Config Stored Inside the Active SQL `settings` Table ---
 export interface StoredAiConfig {
   provider: 'gemini' | 'openrouter' | 'groq' | 'huggingface' | 'github_models';
   modelId: string;
@@ -593,14 +735,14 @@ export interface StoredAiConfig {
 export interface SafeAiConfigView {
   provider: StoredAiConfig['provider'];
   modelId: string;
-  storage: 'mysql' | 'env_fallback';
+  storage: 'database' | 'env_fallback';
   encryptionKeyPersistent: boolean;
   keys: {
-    gemini: { configured: boolean; hint: string; source: 'mysql' | 'env' | 'none' };
-    openrouter: { configured: boolean; hint: string; source: 'mysql' | 'env' | 'none' };
-    groq: { configured: boolean; hint: string; source: 'mysql' | 'env' | 'none' };
-    huggingface: { configured: boolean; hint: string; source: 'mysql' | 'env' | 'none' };
-    github_models: { configured: boolean; hint: string; source: 'mysql' | 'env' | 'none' };
+    gemini: { configured: boolean; hint: string; source: 'database' | 'env' | 'none' };
+    openrouter: { configured: boolean; hint: string; source: 'database' | 'env' | 'none' };
+    groq: { configured: boolean; hint: string; source: 'database' | 'env' | 'none' };
+    huggingface: { configured: boolean; hint: string; source: 'database' | 'env' | 'none' };
+    github_models: { configured: boolean; hint: string; source: 'database' | 'env' | 'none' };
   };
   updatedBy: string | null;
   updatedAt: string | null;
@@ -613,8 +755,8 @@ export async function readResolvedAiConfig(): Promise<{
   safeView: SafeAiConfigView;
 }> {
   let stored: Record<string, unknown> = {};
-  const isMysql = getDbProvider() === 'mysql';
-  if (isMysql) {
+  const isSqlDatabase = getDbProvider() !== 'firebase' && isDatabaseConfigured();
+  if (isSqlDatabase) {
     try {
       const row = await getMysqlRowById('settings', AI_CONFIG_SETTING_ID);
       if (row) stored = parseJsonColumn(row.data);
@@ -626,10 +768,10 @@ export async function readResolvedAiConfig(): Promise<{
   const pickKey = (
     storedField: string,
     envName: string,
-  ): { value: string; source: 'mysql' | 'env' | 'none' } => {
+  ): { value: string; source: 'database' | 'env' | 'none' } => {
     const enc = typeof stored[storedField] === 'string' ? (stored[storedField] as string) : '';
     const dec = enc ? decryptSecret(enc) : '';
-    if (dec) return { value: dec, source: 'mysql' };
+    if (dec) return { value: dec, source: 'database' };
     const envVal = (process.env[envName] || '').trim();
     if (envVal && envVal !== 'MY_GEMINI_API_KEY') return { value: envVal, source: 'env' };
     return { value: '', source: 'none' };
@@ -676,7 +818,7 @@ export async function readResolvedAiConfig(): Promise<{
     safeView: {
       provider,
       modelId,
-      storage: isMysql ? 'mysql' : 'env_fallback',
+      storage: isSqlDatabase ? 'database' : 'env_fallback',
       encryptionKeyPersistent: isEncryptionKeyPersistent(),
       keys: {
         gemini: { ...maskSecret(gemini.value), source: gemini.source },
@@ -787,7 +929,7 @@ export async function getPublicSiteDataFromMysql(): Promise<Record<string, unkno
   });
 
   return {
-    provider: 'mysql',
+    provider: getDbProvider(),
     posts,
     services,
     case_studies: caseStudies,

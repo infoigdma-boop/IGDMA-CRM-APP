@@ -7,6 +7,7 @@ import nodemailer from 'nodemailer';
 import { GoogleGenAI } from '@google/genai';
 import type { Request, Response, NextFunction } from 'express';
 import { mountMysqlRoutes } from './server/mysqlRoutes.ts';
+import { getDbProvider } from './server/mysqlDb.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -398,11 +399,10 @@ async function bootstrap() {
 
   // Health check
   app.get('/api/health', (_req, res) => {
-    const provider = (process.env.DB_PROVIDER || 'firebase').trim().toLowerCase() === 'mysql' ? 'mysql' : 'firebase';
     res.json({
       ok: true,
       mode: IS_PROD ? 'production' : 'development',
-      provider,
+      provider: getDbProvider(),
     });
   });
 

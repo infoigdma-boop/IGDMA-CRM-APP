@@ -1,6 +1,6 @@
 import { auth } from '../config/firebase';
 
-export type DbProviderMode = 'mysql' | 'firebase';
+export type DbProviderMode = 'mysql' | 'postgres' | 'firebase';
 
 export interface MysqlReadinessStatus {
   ok: boolean;
@@ -21,13 +21,13 @@ export interface MysqlReadinessStatus {
 export interface SafeAiKeyInfo {
   configured: boolean;
   hint: string;
-  source: 'mysql' | 'env' | 'none';
+  source: 'database' | 'env' | 'none';
 }
 
 export interface SafeAiConfigView {
   provider: 'gemini' | 'openrouter' | 'groq' | 'huggingface' | 'github_models';
   modelId: string;
-  storage: 'mysql' | 'env_fallback';
+  storage: 'database' | 'env_fallback';
   encryptionKeyPersistent: boolean;
   keys: {
     gemini: SafeAiKeyInfo;
@@ -45,7 +45,7 @@ export interface DataStatusResponse {
   activeProvider: DbProviderMode;
   authProvider: 'firebase';
   allowedTables: string[];
-  mysql: MysqlReadinessStatus;
+  database: MysqlReadinessStatus;
   aiConfig: SafeAiConfigView;
   safetyBoundaries: {
     shellAccess: boolean;
@@ -155,14 +155,14 @@ export async function fetchDataStatus(): Promise<DataStatusResponse> {
   return json as DataStatusResponse;
 }
 
-export async function testMysqlConnection(): Promise<MysqlReadinessStatus> {
+export async function testDatabaseConnection(): Promise<MysqlReadinessStatus> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/admin/data/test-connection', { method: 'POST', headers });
   const json = await res.json();
   return json as MysqlReadinessStatus;
 }
 
-export async function fetchMysqlSchemaSql(): Promise<string> {
+export async function fetchDatabaseSchemaSql(): Promise<string> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/admin/data/schema-sql', { headers });
   const json = await res.json();

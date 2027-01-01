@@ -12,10 +12,12 @@ import {
   getDbProvider,
   getMysqlRowById,
   getPublicSiteDataFromMysql,
+  isDatabaseConfigured,
   listMysqlRows,
   logMysqlActivity,
   makeRecordId,
   readMysqlConfig,
+  readPostgresConfig,
   readResolvedAiConfig,
   resolveAllowedTable,
   resolveSafeUploadFile,
@@ -84,21 +86,22 @@ function enforceRateLimit(scope: string, maxRequests: number, windowMs: number) 
   };
 }
 
-function ensureMysqlActive(res: Response): boolean {
-  if (getDbProvider() !== 'mysql') {
+function ensureDatabaseActive(res: Response): boolean {
+  const provider = getDbProvider();
+  if (provider === 'firebase') {
     res.status(409).json({
       ok: false,
-      provider: 'firebase',
-      error: 'DB_PROVIDER is currently set to "firebase". Set DB_PROVIDER=mysql and MySQL credentials in server Secrets to use cPanel MySQL routes.',
+      provider,
+      error: 'DB_PROVIDER is currently set to "firebase". Set it to "mysql" or "postgres" and configure the matching credentials to use SQL database routes.',
     });
     return false;
   }
-  const cfg = readMysqlConfig();
+  const cfg = provider === 'postgres' ? readPostgresConfig() : readMysqlConfig();
   if (!cfg.configured) {
     res.status(503).json({
       ok: false,
-      provider: 'mysql',
-      error: `Missing cPanel MySQL configuration: ${cfg.missingFields.join(', ')}.`,
+      provider,
+      error: `Missing ${provider === 'postgres' ? 'PostgreSQL' : 'MySQL'} configuration: ${cfg.missingFields.join(', ')}.`,
     });
     return false;
   }
@@ -301,11 +304,11 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
   // 1. Public read-only site data endpoint (published CMS/SEO/redirects/settings only)
   app.get('/api/public/site-data', async (_req, res) => {
     const provider = getDbProvider();
-    if (provider !== 'mysql') {
+    if (provider === 'firebase') {
       res.json({
         ok: true,
-        provider: 'firebase',
-        message: 'Public site data is served via Firebase fallback (DB_PROVIDER=firebase).',
+        provider,
+        message: 'Public site data is served via Firebase (DB_PROVIDER=firebase).',
       });
       return;
     }
@@ -315,8 +318,8 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     } catch (err) {
       res.status(502).json({
         ok: false,
-        provider: 'mysql',
-        error: err instanceof Error ? err.message.slice(0, 200) : 'Could not load public MySQL site data.',
+        provider,
+        error: err instanceof Error ? err.message.slice(0, 200) : 'Could not load public site data.',
       });
     }
   });
@@ -334,7 +337,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     res.sendFile(resolved);
   });
 
-  // 3. Database Provider Status & One-Click MySQL Readiness Check
+  // 3. Database Provider Status & Readiness Check
   app.get('/api/admin/data/status', requireAdmin, async (_req, res) => {
     const readiness = await checkMysqlReadiness();
     const { safeView } = await readResolvedAiConfig();
@@ -343,7 +346,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
       activeProvider: getDbProvider(),
       authProvider: 'firebase',
       allowedTables: [...CANONICAL_TABLES],
-      mysql: readiness,
+      database: readiness,
       aiConfig: safeView,
       safetyBoundaries: {
         shellAccess: false,
@@ -369,7 +372,9 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
 
   // 4. Downloadable / Copyable SQL Schema Endpoint (Admin only)
   app.get('/api/admin/data/schema-sql', requireAdmin, (_req, res) => {
-    const sqlPath = path.resolve(process.cwd(), 'docs', 'cpanel-mysql-schema.sql');
+    const schemaFile =
+      getDbProvider() === 'postgres' ? 'cpanel-postgres-schema.sql' : 'cpanel-mysql-schema.sql';
+    const sqlPath = path.resolve(process.cwd(), 'docs', schemaFile);
     if (!fs.existsSync(sqlPath)) {
       res.status(404).json({ ok: false, error: 'Schema SQL file not found.' });
       return;
@@ -377,7 +382,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     res.json({ ok: true, sql: fs.readFileSync(sqlPath, 'utf8') });
   });
 
-  // 5. Encrypted Admin AI Agent Configuration (stored in MySQL `settings` table when DB_PROVIDER=mysql)
+  // 5. Encrypted Admin AI Agent Configuration (stored in the active SQL `settings` table)
   app.get('/api/admin/settings/ai-config', requireAdmin, async (_req, res) => {
     const { safeView } = await readResolvedAiConfig();
     res.json({ ok: true, config: safeView });
@@ -388,7 +393,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     requireAdmin,
     enforceRateLimit('ai_config_save', 20, 60_000),
     async (req, res) => {
-      if (!ensureMysqlActive(res)) return;
+      if (!ensureDatabaseActive(res)) return;
       const caller = res.locals.caller as CallerInfo;
       const body = sanitizeJsonObject(req.body);
       if (!body) {
@@ -456,7 +461,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
         const caption = String(body.caption ?? '').trim().slice(0, 500);
 
         let record: Record<string, unknown> | null = null;
-        if (getDbProvider() === 'mysql' && readMysqlConfig().configured) {
+        if (getDbProvider() !== 'firebase' && isDatabaseConfigured()) {
           record = await createMysqlRow('media', {
             filename: saved.filename,
             url: saved.url,
@@ -494,13 +499,13 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     },
   );
 
-  // 7. Authenticated Generic MySQL CRUD across all Allowlisted Tables
+  // 7. Authenticated SQL CRUD across all allowlisted tables
   app.get(
     '/api/admin/data/:table',
     requireAdmin,
     enforceRateLimit('mysql_read', 120, 60_000),
     async (req, res) => {
-      if (!ensureMysqlActive(res)) return;
+      if (!ensureDatabaseActive(res)) return;
       const table = resolveAllowedTable(req.params.table);
       if (!table) {
         res.status(400).json({ ok: false, error: `Table "${req.params.table}" is not in the allowlist.` });
@@ -522,7 +527,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
         });
         res.json({
           ok: true,
-          provider: 'mysql',
+          provider: getDbProvider(),
           table,
           rows: rows.map((r) => sanitizeRowForClient(table, r)),
         });
@@ -540,7 +545,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     requireAdmin,
     enforceRateLimit('mysql_read', 120, 60_000),
     async (req, res) => {
-      if (!ensureMysqlActive(res)) return;
+      if (!ensureDatabaseActive(res)) return;
       const table = resolveAllowedTable(req.params.table);
       if (!table) {
         res.status(400).json({ ok: false, error: 'Table not allowed.' });
@@ -567,7 +572,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     requireAdmin,
     enforceRateLimit('mysql_write', 60, 60_000),
     async (req, res) => {
-      if (!ensureMysqlActive(res)) return;
+      if (!ensureDatabaseActive(res)) return;
       const caller = res.locals.caller as CallerInfo;
       const table = resolveAllowedTable(req.params.table);
       if (!table) {
@@ -609,7 +614,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     requireAdmin,
     enforceRateLimit('mysql_write', 60, 60_000),
     async (req, res) => {
-      if (!ensureMysqlActive(res)) return;
+      if (!ensureDatabaseActive(res)) return;
       const caller = res.locals.caller as CallerInfo;
       const table = resolveAllowedTable(req.params.table);
       if (!table) {
@@ -655,7 +660,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     requireAdmin,
     enforceRateLimit('mysql_write', 40, 60_000),
     async (req, res) => {
-      if (!ensureMysqlActive(res)) return;
+      if (!ensureDatabaseActive(res)) return;
       const caller = res.locals.caller as CallerInfo;
       const table = resolveAllowedTable(req.params.table);
       if (!table) {
@@ -709,13 +714,13 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
       }
 
       const providerMode = getDbProvider();
-      let contextBlock = 'Active DB provider: firebase (safe fallback mode). No MySQL writes will be applied until DB_PROVIDER=mysql is configured.';
-      if (providerMode === 'mysql' && readMysqlConfig().configured) {
+      let contextBlock = 'Active DB provider: firebase (safe fallback mode). No SQL database writes will be applied until DB_PROVIDER is set to mysql or postgres and the database is configured.';
+      if (providerMode !== 'firebase' && isDatabaseConfigured()) {
         try {
           const ctx = await buildMysqlAgentContext();
           contextBlock = JSON.stringify(ctx, null, 2);
         } catch (err) {
-          contextBlock = `MySQL context temporarily unavailable: ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`;
+          contextBlock = `SQL database context temporarily unavailable: ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`;
         }
       }
 
@@ -782,7 +787,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     requireAdmin,
     enforceRateLimit('admin_agent_apply', 20, 60_000),
     async (req, res) => {
-      if (!ensureMysqlActive(res)) return;
+      if (!ensureDatabaseActive(res)) return;
       const caller = res.locals.caller as CallerInfo;
       const body = (req.body ?? {}) as {
         prompt?: unknown;
@@ -975,7 +980,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
 
   // 10. List AI Agent Runs & Snapshots
   app.get('/api/admin-agent/runs', requireAdmin, async (_req, res) => {
-    if (!ensureMysqlActive(res)) return;
+    if (!ensureDatabaseActive(res)) return;
     try {
       const [runs, versions] = await Promise.all([
         listMysqlRows('ai_agent_runs', { limit: 30, orderBy: 'created_at', orderDir: 'DESC' }),
@@ -1000,7 +1005,7 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     requireAdmin,
     enforceRateLimit('admin_agent_rollback', 15, 60_000),
     async (req, res) => {
-      if (!ensureMysqlActive(res)) return;
+      if (!ensureDatabaseActive(res)) return;
       const caller = res.locals.caller as CallerInfo;
       const runId = sanitizeId(req.params.runId);
 

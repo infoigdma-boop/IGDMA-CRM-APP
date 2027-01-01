@@ -32,7 +32,7 @@ import {
   requestAdminAgentPlan,
   rollbackAdminAgentRun,
   saveAdminAiConfig,
-  testMysqlConnection,
+  testDatabaseConnection,
   uploadMediaWithSeo,
   type AgentPlannedAction,
   type AgentRunRecord,
@@ -85,7 +85,7 @@ export const AdminAiAssistantPanel: React.FC = () => {
   const [planning, setPlanning] = useState(false);
   const [applying, setApplying] = useState(false);
   const [lastReply, setLastReply] = useState(
-    'Describe any CMS/CRM update (posts, services, case studies, pages, popups, redirects, SEO, media alt text, or settings). I will generate a safe preview plan for your explicit approval before modifying cPanel MySQL.',
+    'Describe any CMS/CRM update (posts, services, case studies, pages, popups, redirects, SEO, media alt text, or settings). I will generate a safe preview plan for your explicit approval before modifying the active database.',
   );
   const [lastPrompt, setLastPrompt] = useState('');
   const [plannedActions, setPlannedActions] = useState<AgentPlannedAction[]>([]);
@@ -167,7 +167,7 @@ export const AdminAiAssistantPanel: React.FC = () => {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (tab === 'runs' && dataStatus?.activeProvider === 'mysql') {
+    if (tab === 'runs' && dataStatus?.activeProvider !== 'firebase') {
       void loadRuns();
     }
   }, [tab, dataStatus?.activeProvider]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -175,12 +175,13 @@ export const AdminAiAssistantPanel: React.FC = () => {
   const handleQuickMysqlCheck = async () => {
     setCheckingMysql(true);
     try {
-      const mysql = await testMysqlConnection();
-      setDataStatus((prev) => (prev ? { ...prev, mysql } : prev));
-      if (mysql.ok) {
-        showToast(`MySQL ready (${mysql.presentTables.length}/${mysql.totalTables} tables)`, 'success');
+      const database = await testDatabaseConnection();
+      setDataStatus((prev) => (prev ? { ...prev, database } : prev));
+      const label = database.provider === 'postgres' ? 'PostgreSQL' : 'MySQL';
+      if (database.ok) {
+        showToast(`${label} ready (${database.presentTables.length}/${database.totalTables} tables)`, 'success');
       } else {
-        showToast('MySQL readiness check', mysql.connected ? 'info' : 'error', mysql.error);
+        showToast(`${label} readiness check`, database.connected ? 'info' : 'error', database.error);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Readiness check failed.', 'error');
@@ -286,7 +287,7 @@ export const AdminAiAssistantPanel: React.FC = () => {
         hfToken: '',
         githubModelsToken: '',
       });
-      showToast('AI config & encrypted keys saved to cPanel MySQL.', 'success');
+      showToast('AI config & encrypted keys saved to the active database.', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not save AI config.', 'error');
     } finally {
@@ -303,7 +304,7 @@ export const AdminAiAssistantPanel: React.FC = () => {
         clearKeys: [keyName],
       });
       setAiConfig(saved);
-      showToast(`Cleared stored ${keyName} key from MySQL.`, 'success');
+      showToast(`Cleared stored ${keyName} key from the database.`, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not clear key.', 'error');
     } finally {
@@ -349,7 +350,8 @@ export const AdminAiAssistantPanel: React.FC = () => {
     }
   };
 
-  const isMysql = dataStatus?.activeProvider === 'mysql';
+  const isSqlActive = dataStatus?.activeProvider === 'mysql' || dataStatus?.activeProvider === 'postgres';
+  const databaseLabel = dataStatus?.activeProvider === 'postgres' ? 'PostgreSQL' : 'MySQL';
   const filteredClients = clients.filter(
     (c) =>
       c.displayName.toLowerCase().includes(clientSearch.toLowerCase()) ||
@@ -358,7 +360,7 @@ export const AdminAiAssistantPanel: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header with live DB_PROVIDER Indicator & One-Click MySQL Check */}
+      {/* Header with live DB_PROVIDER Indicator & One-Click Database Check */}
       <div className="bg-slate-900 dark:bg-slate-950 text-white p-5 sm:p-6 rounded-2xl shadow-xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 mb-1.5">
@@ -368,22 +370,22 @@ export const AdminAiAssistantPanel: React.FC = () => {
             <h2 className="text-lg sm:text-xl font-bold tracking-tight">Admin AI Agent</h2>
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                isMysql
+                isSqlActive
                   ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                   : 'bg-amber-500/20 text-amber-200 border-amber-500/40'
               }`}
             >
-              {isMysql ? <Database className="w-3 h-3" /> : <Flame className="w-3 h-3" />}
-              {isMysql ? 'Live cPanel MySQL' : 'Firebase Fallback'}
+              {isSqlActive ? <Database className="w-3 h-3" /> : <Flame className="w-3 h-3" />}
+              {isSqlActive ? `Live cPanel ${databaseLabel}` : 'Firebase Fallback'}
             </span>
-            {dataStatus?.mysql.connected ? (
+            {dataStatus?.database.connected ? (
               <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                {dataStatus.mysql.presentTables.length}/{dataStatus.mysql.totalTables} tables
+                {dataStatus.database.presentTables.length}/{dataStatus.database.totalTables} tables
               </span>
-            ) : isMysql ? (
+            ) : isSqlActive ? (
               <span className="inline-flex items-center gap-1 text-[11px] text-rose-300">
-                <XCircle className="w-3.5 h-3.5" /> MySQL unreachable
+                <XCircle className="w-3.5 h-3.5" /> {databaseLabel} unreachable
               </span>
             ) : null}
           </div>
@@ -399,7 +401,7 @@ export const AdminAiAssistantPanel: React.FC = () => {
           className="inline-flex items-center justify-center gap-1.5 px-4 h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white whitespace-nowrap shrink-0 disabled:opacity-60"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${checkingMysql ? 'animate-spin' : ''}`} />
-          {checkingMysql ? 'Checking...' : 'Check MySQL'}
+          {checkingMysql ? 'Checking...' : 'Check Database'}
         </button>
       </div>
 
@@ -489,12 +491,12 @@ export const AdminAiAssistantPanel: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  disabled={applying || !isMysql || selectedIds.size === 0}
+                  disabled={applying || !isSqlActive || selectedIds.size === 0}
                   onClick={() => void handleApplyApproved()}
                   className="inline-flex items-center justify-center gap-1.5 px-5 h-9 rounded-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  {applying ? 'Applying...' : isMysql ? 'Approve & Apply to MySQL' : 'Enable MySQL to Apply'}
+                  {applying ? 'Applying...' : isSqlActive ? `Approve & Apply to ${databaseLabel}` : 'Enable a SQL database to Apply'}
                 </button>
               </div>
 
@@ -551,13 +553,13 @@ export const AdminAiAssistantPanel: React.FC = () => {
                 AI Agent Runs &amp; Snapshot Rollback
               </h3>
               <p className="text-xs text-slate-500">
-                Every approved run writes before/after snapshots to <code className="font-mono">ai_versions</code> in MySQL.
+                Every approved run writes before/after snapshots to <code className="font-mono">ai_versions</code> in the active SQL database.
               </p>
             </div>
             <button
               type="button"
               onClick={() => void loadRuns()}
-              disabled={loadingRuns || !isMysql}
+              disabled={loadingRuns || !isSqlActive}
               className="inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full border border-slate-300 dark:border-slate-700 text-xs font-semibold disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingRuns ? 'animate-spin' : ''}`} />
@@ -565,9 +567,9 @@ export const AdminAiAssistantPanel: React.FC = () => {
             </button>
           </div>
 
-          {!isMysql ? (
+          {!isSqlActive ? (
             <p className="py-8 text-center text-xs text-slate-500">
-              Set <code className="font-mono">DB_PROVIDER=mysql</code> to view MySQL AI runs and 1-click rollbacks.
+              Set <code className="font-mono">DB_PROVIDER=mysql</code> or <code className="font-mono">postgres</code> to view database AI runs and 1-click rollbacks.
             </p>
           ) : loadingRuns ? (
             <p className="py-8 text-center text-xs text-slate-500">Loading run history...</p>
@@ -645,7 +647,7 @@ export const AdminAiAssistantPanel: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: AI Config & Encrypted API Keys (saved to MySQL settings table) */}
+      {/* TAB 3: AI Config & Encrypted API Keys (saved to SQL settings table) */}
       {tab === 'config' && (
         <form
           onSubmit={(e) => void handleSaveConfig(e)}
@@ -657,11 +659,11 @@ export const AdminAiAssistantPanel: React.FC = () => {
                 Admin AI Provider &amp; Encrypted Keys
               </h3>
               <p className="text-xs text-slate-500">
-                Stored encrypted in cPanel MySQL <code className="font-mono">settings</code> table when <code className="font-mono">DB_PROVIDER=mysql</code>. Keys are write-only and never returned to the browser.
+                Stored encrypted in the active SQL database <code className="font-mono">settings</code> table when a SQL provider is enabled. Keys are write-only and never returned to the browser.
               </p>
             </div>
             <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-              Storage: {aiConfig?.storage === 'mysql' ? 'MySQL settings' : 'Server env fallback'}
+              Storage: {aiConfig?.storage === 'database' ? 'SQL database settings' : 'Server env fallback'}
             </span>
           </div>
 
@@ -724,7 +726,7 @@ export const AdminAiAssistantPanel: React.FC = () => {
                     {info?.configured ? (
                       <span className="inline-flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400 font-mono">
                         {info.hint} ({info.source})
-                        {info.source === 'mysql' && isMysql && (
+                        {info.source === 'database' && isSqlActive && (
                           <button
                             type="button"
                             onClick={() => void handleClearKey(item.keyName)}
@@ -754,10 +756,10 @@ export const AdminAiAssistantPanel: React.FC = () => {
           <div className="flex justify-end pt-2">
             <button
               type="submit"
-              disabled={savingCfg || !isMysql}
+              disabled={savingCfg || !isSqlActive}
               className="px-5 h-10 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-white text-xs font-semibold"
             >
-              {savingCfg ? 'Saving...' : isMysql ? 'Save Config to MySQL' : 'Switch to MySQL to Save'}
+              {savingCfg ? 'Saving...' : isSqlActive ? `Save Config to ${databaseLabel}` : 'Configure a SQL database to Save'}
             </button>
           </div>
         </form>
