@@ -42,7 +42,7 @@ import { sanitizeProfilePhotoInput } from '../utils/avatarImage';
 import type { CrmUser, UserRole } from '../types/crm';
 
 export const EMAIL_LINK_STORAGE_KEY = 'igdma_email_link_address';
-const DEFAULT_EMAIL_LINK_REDIRECT_URL = 'https://igdma-agency-crm.ai.studio/?app=iclient';
+const DEFAULT_EMAIL_LINK_REDIRECT_URL = 'https://crm.igdma.com/?app=iclient';
 
 function getEmailLinkRedirectUrl(): string {
   const configured = (import.meta.env.VITE_EMAIL_LINK_REDIRECT_URL || '').trim();
@@ -159,7 +159,7 @@ function formatAuthError(err: unknown, fallback: string): string {
     return 'Please enter a valid email address.';
   }
   if (code === 'auth/unauthorized-continue-uri' || raw.includes('unauthorized-continue-uri') || code === 'auth/invalid-continue-uri') {
-    return 'The sign-in redirect domain is not allowlisted in Firebase Console. Add igdma-agency-crm.ai.studio under Authentication → Settings → Authorized domains.';
+    return 'The sign-in redirect domain is not allowlisted in Firebase Console. Add crm.igdma.com and igdma.com under Authentication → Settings → Authorized domains.';
   }
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
     return 'Incorrect email or password. If this email was registered with Google or a sign-in link, use Google below or click "Forgot password?" to set a password.';

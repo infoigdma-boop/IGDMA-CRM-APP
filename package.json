@@ -15,7 +15,8 @@
     "clean": "rm -rf dist dist-server server.js",
     "lint": "tsc --noEmit",
     "test:db": "tsx --test tests/db-provider.test.ts",
-    "migrate:mysql-to-pg": "tsx scripts/migrate-mysql-to-postgres.ts"
+    "migrate:mysql-to-pg": "tsx scripts/migrate-mysql-to-postgres.ts",
+    "cpanel:preflight": "tsx scripts/cpanel-preflight.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

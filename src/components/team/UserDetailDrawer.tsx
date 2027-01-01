@@ -307,7 +307,7 @@ export const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({
           category: 'team',
           priority: 'important',
           title: `Your workspace role is now ${nextRole}`,
-          body: `${currentUser.displayName} updated your account role from ${user.role} to ${nextRole}. Sign in at https://igdma-agency-crm.ai.studio/ to use your updated access.`,
+          body: `${currentUser.displayName} updated your account role from ${user.role} to ${nextRole}. Sign in at https://crm.igdma.com/ to use your updated access.`,
           linkTab: 'dashboard',
           actorUid: currentUser.uid,
           actorName: currentUser.displayName,
@@ -342,7 +342,7 @@ export const UserDetailDrawer: React.FC<UserDetailDrawerProps> = ({
         showToast(
           'Welcome & login email sent',
           'success',
-          `Sent to ${user.email} (${res.loginUrl || 'https://igdma-agency-crm.ai.studio/'}).`
+          `Sent to ${user.email} (${res.loginUrl || 'https://crm.igdma.com/'}).`
         );
       } else if (res.skipped) {
         showToast('Email skipped', 'info', res.reason || 'Configure Gmail SMTP in Admin Control → Email & SMTP.');

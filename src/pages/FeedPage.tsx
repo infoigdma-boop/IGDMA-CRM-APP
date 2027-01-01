@@ -1529,7 +1529,7 @@ export const FeedPage: React.FC<FeedPageProps> = ({
     const webOrigin =
       configuredOrigin ||
       (isLocalApkOrigin
-        ? 'https://ais-pre-f3vl3e5t7ov2hqav5cn7by-597638188361.asia-northeast1.run.app'
+        ? 'https://crm.igdma.com'
         : window.location.origin);
     const url = `${webOrigin}/post/${encodeURIComponent(post.id)}`;
     const snippet = `${post.title || post.authorName}: ${(post.summary || post.body).slice(0, 120)}`;

@@ -64,7 +64,7 @@ export const DEFAULT_TEMPLATE_VARS: EmailTemplateVars = {
   amount: '$2,400.00',
   due_date: 'Jan 15, 2027',
   cta_label: 'Sign In to Workspace',
-  cta_url: 'https://igdma-agency-crm.ai.studio/',
+  cta_url: 'https://crm.igdma.com/',
 };
 
 function escapeHtml(value: string): string {

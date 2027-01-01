@@ -356,6 +356,14 @@ async function bootstrap() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
+  // Baseline production security headers
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
   // Strict CORS allowlist so main site (igdma.com) can safely read public data from crm.igdma.com
   const defaultOrigins = [
     'https://crm.igdma.com',
@@ -629,7 +637,7 @@ async function bootstrap() {
     'settings',
   ]);
 
-  const DEFAULT_WORKSPACE_URL = 'https://igdma-agency-crm.ai.studio';
+  const DEFAULT_WORKSPACE_URL = 'https://crm.igdma.com';
 
   function resolveWorkspaceOrigin(): string {
     const candidate = sanitizeHeaderText(
@@ -2423,15 +2431,47 @@ async function bootstrap() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`IGDMA server listening on http://localhost:${PORT}`);
-  });
+  const rawPort = (process.env.PORT || '').trim();
+  const isSocket = Boolean(rawPort && !/^\d+$/.test(rawPort));
+  const listenTarget = isSocket ? rawPort : Number(rawPort) || PORT;
+
+  const onListening = () => {
+    const provider = getDbProvider();
+    console.log(
+      `IGDMA server ready (${IS_PROD ? 'production' : 'development'}, db=${provider}) on ${
+        isSocket ? rawPort : `http://localhost:${listenTarget}`
+      }`,
+    );
+  };
+
+  const server = isSocket
+    ? app.listen(rawPort, onListening)
+    : app.listen(Number(listenTarget), '0.0.0.0', onListening);
+
+  const shutdown = () => {
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 void bootstrap();

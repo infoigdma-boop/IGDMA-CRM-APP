@@ -258,7 +258,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
           personalNote: inviteForm.personalNote,
         });
         if (mailRes.ok && !mailRes.skipped) {
-          emailDesc = `Welcome & login email sent to ${emailLower} (${mailRes.loginUrl || 'https://igdma-agency-crm.ai.studio/'}).`;
+          emailDesc = `Welcome & login email sent to ${emailLower} (${mailRes.loginUrl || 'https://crm.igdma.com/'}).`;
         } else if (mailRes.skipped) {
           emailDesc = `Role saved (${mailRes.reason || 'SMTP not configured'} — email skipped).`;
         } else if (!mailRes.ok) {
@@ -307,7 +307,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
         showToast(
           'Welcome & login email sent',
           'success',
-          `Sent to ${emailLower} with login URL ${res.loginUrl || 'https://igdma-agency-crm.ai.studio/'}.`
+          `Sent to ${emailLower} with login URL ${res.loginUrl || 'https://crm.igdma.com/'}.`
         );
       } else if (res.skipped) {
         showToast('Email skipped', 'info', res.reason || 'Configure Gmail SMTP in Admin Control → Email & SMTP.');
@@ -337,7 +337,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
         category: 'team',
         priority: 'important',
         title: `Your workspace role is now ${role}`,
-        body: `${profile.displayName} updated your account role from ${user.role} to ${role}. Sign in at https://igdma-agency-crm.ai.studio/ to use your updated permissions.`,
+        body: `${profile.displayName} updated your account role from ${user.role} to ${role}. Sign in at https://crm.igdma.com/ to use your updated permissions.`,
         linkTab: 'dashboard',
         actorUid: profile.uid,
         actorName: profile.displayName,
@@ -918,7 +918,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
               {smtpStatus.configured ? (
                 <>
                   Gmail SMTP ready ({smtpStatus.fromEmail}) · Login URL sent:{' '}
-                  <span className="font-mono font-semibold">https://igdma-agency-crm.ai.studio/</span>
+                  <span className="font-mono font-semibold">https://crm.igdma.com/</span>
                 </>
               ) : (
                 <>
@@ -997,7 +997,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
                 }
                 className="w-4 h-4 rounded accent-blue-600"
               />
-              <span>Send Welcome &amp; Login Gmail now (https://igdma-agency-crm.ai.studio/)</span>
+              <span>Send Welcome &amp; Login Gmail now (https://crm.igdma.com/)</span>
             </label>
             {inviteForm.sendInviteEmail && (
               <div>

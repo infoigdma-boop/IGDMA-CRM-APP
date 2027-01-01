@@ -566,7 +566,7 @@ const WorkspaceRouter: React.FC = () => {
           <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
             <button
               type="button"
-              onClick={() => openSafeExternalUrl('https://igdma-agency-crm.ai.studio/')}
+              onClick={() => openSafeExternalUrl('https://crm.igdma.com/')}
               className="flex-1 min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center justify-center"
             >
               Open Web CRM

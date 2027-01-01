@@ -1,0 +1,22 @@
+# ==============================================================================
+# Optional Apache / LiteSpeed .htaccess hardening reference for crm.igdma.com
+#
+# IMPORTANT: When using cPanel "Setup Node.js App", Passenger automatically
+# adds its own Passenger* directives to .htaccess in your subdomain docroot.
+# DO NOT overwrite those lines — only append the security rules below if needed.
+# ==============================================================================
+
+# Disable directory listing
+Options -Indexes
+
+# Block direct HTTP access to dotfiles (.env, .git), server files, and SQL schemas
+<FilesMatch "(^\.env|^\.git|^\.cpanel\.yml|package\.json|package-lock\.json|bun\.lock|cpanel-entry\.cjs|\.sql$|\.mjs$|\.ts$)">
+  Require all denied
+</FilesMatch>
+
+# Force HTTPS on crm.igdma.com
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTPS} !=on
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+</IfModule>
