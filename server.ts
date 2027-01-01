@@ -6,6 +6,7 @@ import path from 'path';
 import nodemailer from 'nodemailer';
 import { GoogleGenAI } from '@google/genai';
 import type { Request, Response, NextFunction } from 'express';
+import { mountMysqlRoutes } from './server/mysqlRoutes.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -352,12 +353,61 @@ async function requireVerifiedApprovedClient(req: Request, res: Response, next: 
 async function bootstrap() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '256kb' }));
+  app.set('trust proxy', 1);
+
+  // Strict CORS allowlist so main site (igdma.com) can safely read public data from crm.igdma.com
+  const defaultOrigins = [
+    'https://crm.igdma.com',
+    'https://igdma.com',
+    'https://www.igdma.com',
+  ];
+  const envOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const appUrlOrigin = (process.env.PUBLIC_APP_URL || process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  const allowedOriginSet = new Set<string>([
+    ...defaultOrigins,
+    ...envOrigins,
+    ...(appUrlOrigin.startsWith('http') ? [appUrlOrigin] : []),
+  ]);
+
+  app.use('/api', (req, res, next) => {
+    const origin = String(req.headers.origin || '').trim().replace(/\/+$/, '');
+    if (origin && allowedOriginSet.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  const defaultJsonParser = express.json({ limit: '256kb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/admin/media/upload') {
+      next();
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
 
   // Health check
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    const provider = (process.env.DB_PROVIDER || 'firebase').trim().toLowerCase() === 'mysql' ? 'mysql' : 'firebase';
+    res.json({
+      ok: true,
+      mode: IS_PROD ? 'production' : 'development',
+      provider,
+    });
   });
+
+  // Dual Database Layer (cPanel MySQL primary when DB_PROVIDER=mysql, Firebase fallback)
+  mountMysqlRoutes(app, { requireAdmin });
 
   // Safe SMTP configuration status (never returns passwords or credentials)
   app.get('/api/smtp/status', requireAdmin, (_req, res) => {
@@ -2292,9 +2342,12 @@ async function bootstrap() {
     }
 
     const encodedId = encodeURIComponent(rawId);
+    const configuredBase = (process.env.PUBLIC_APP_URL || process.env.APP_URL || '').trim().replace(/\/+$/, '');
     const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
     const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
-    const safeOrigin = `${proto === 'http' ? 'http' : 'https'}://${host}`;
+    const safeOrigin = /^https?:\/\/[A-Za-z0-9.:-]+$/.test(configuredBase)
+      ? configuredBase
+      : `${proto === 'http' ? 'http' : 'https'}://${host}`;
     const browserUrl = `${safeOrigin}/#/feed?post=${encodedId}`;
     const apkSchemeUrl = `iclient://feed?post=${encodedId}`;
     const intentUrl = `intent://feed?post=${encodedId}#Intent;scheme=iclient;package=com.igdma.client;S.browser_fallback_url=${encodeURIComponent(browserUrl)};end`;

@@ -73,6 +73,7 @@ export const TAB_SUB_PAGES: Partial<Record<AppTab, SubPageConfig[]>> = {
     { id: 'profile', label: 'My Profile', description: 'Personal contact details, avatar & preferences' },
     { id: 'notifications', label: 'Notification Preferences', description: 'Browser alerts, chime & email notification toggles' },
     { id: 'workspace', label: 'Workspace Settings', description: 'Agency currency, invoice prefix & system defaults' },
+    { id: 'connections', label: 'Connections', description: 'Live cPanel MySQL vs Firebase provider status & readiness check', access: 'admin' },
   ],
 };
 

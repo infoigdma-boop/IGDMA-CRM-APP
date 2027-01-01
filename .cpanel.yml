@@ -1,0 +1,17 @@
+---
+# cPanel Git™ Version Control deployment tasks for crm.igdma.com
+# Before first deploy:
+#   1. Replace CPANEL_USERNAME below with your real cPanel account username.
+#   2. Create /home/CPANEL_USERNAME/crm.igdma.com/.env from docs/cpanel.env.example
+#   3. In cPanel -> Setup Node.js App, point Application Root to crm.igdma.com
+#      and Application Startup File to cpanel-entry.cjs
+deployment:
+  tasks:
+    - export DEPLOYPATH=/home/CPANEL_USERNAME/crm.igdma.com
+    - /bin/mkdir -p $DEPLOYPATH/uploads $DEPLOYPATH/tmp $DEPLOYPATH/docs
+    - /bin/cp -f package.json cpanel-entry.cjs firebase-applet-config.json $DEPLOYPATH/
+    - /bin/cp -f docs/cpanel-mysql-schema.sql docs/cpanel.env.example $DEPLOYPATH/docs/
+    - /bin/rm -rf $DEPLOYPATH/dist $DEPLOYPATH/dist-server
+    - /bin/cp -R dist $DEPLOYPATH/
+    - /bin/cp -R dist-server $DEPLOYPATH/
+    - /bin/touch $DEPLOYPATH/tmp/restart.txt

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Mail, Moon, SlidersHorizontal, Smartphone, Sun, User, Volume2 } from 'lucide-react';
+import { Bell, Database, Mail, Moon, SlidersHorizontal, Smartphone, Sun, User, Volume2 } from 'lucide-react';
 import { ProfileEditorPanel } from '../components/profile/ProfileEditorPanel';
+import { ConnectionsPanel } from '../components/admin/ConnectionsPanel';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { firebaseConfigMeta } from '../config/firebase';
@@ -76,7 +77,7 @@ const EMAIL_EVENT_OPTIONS: { key: NotificationEventKey; label: string; descripti
   { key: 'admin_broadcast', label: 'Admin Role Broadcasts', description: 'Role-targeted workspace updates & announcements' },
 ];
 
-export type SettingsTab = 'profile' | 'notifications' | 'workspace';
+export type SettingsTab = 'profile' | 'notifications' | 'workspace' | 'connections';
 
 interface SettingsPageProps {
   initialTab?: SettingsTab;
@@ -100,7 +101,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     if (initialTab) return initialTab;
     try {
       const requested = sessionStorage.getItem('igdma_settings_tab');
-      if (requested === 'profile' || requested === 'notifications' || requested === 'workspace') {
+      if (requested === 'profile' || requested === 'notifications' || requested === 'workspace' || requested === 'connections') {
         sessionStorage.removeItem('igdma_settings_tab');
         return requested;
       }
@@ -248,6 +249,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             Workspace
+          </button>
+        )}
+        {!isClientApk && canEdit && (
+          <button
+            type="button"
+            onClick={() => selectTab('connections')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              activeTab === 'connections'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Database className="w-3.5 h-3.5" />
+            Connections
           </button>
         )}
       </div>
@@ -609,6 +624,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </div>
       </div>
       )}
+
+      {activeTab === 'connections' && canEdit && <ConnectionsPanel />}
     </div>
   );
 };
