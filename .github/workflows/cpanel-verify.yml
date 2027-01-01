@@ -34,18 +34,18 @@ jobs:
       - name: Run cPanel preflight check
         run: npm run cpanel:preflight
 
+      - name: Stage lean cPanel release bundle
+        run: |
+          rm -rf cpanel-release
+          mkdir -p cpanel-release/docs
+          cp -R dist dist-server cpanel-release/
+          cp cpanel-entry.cjs firebase-applet-config.json cpanel-release/
+          cp docs/cpanel-package.json cpanel-release/package.json
+          cp docs/cpanel-postgres-schema.sql docs/cpanel-mysql-schema.sql docs/cpanel.env.example docs/cpanel.htaccess.example cpanel-release/docs/
+
       - name: Upload cPanel release artifact
         uses: actions/upload-artifact@v4
         with:
           name: igdma-cpanel-release
-          path: |
-            dist/
-            dist-server/
-            cpanel-entry.cjs
-            package.json
-            firebase-applet-config.json
-            docs/cpanel-postgres-schema.sql
-            docs/cpanel-mysql-schema.sql
-            docs/cpanel.env.example
-            docs/cpanel.htaccess.example
+          path: cpanel-release/
           retention-days: 14

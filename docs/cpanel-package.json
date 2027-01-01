@@ -1,0 +1,21 @@
+{
+  "name": "igdma-crm-cpanel",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "main": "cpanel-entry.cjs",
+  "scripts": {
+    "start": "node cpanel-entry.cjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "mysql2": "^3.27.0",
+    "nodemailer": "^11.4.1",
+    "pg": "^8.23.1"
+  }
+}

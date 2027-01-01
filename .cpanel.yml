@@ -9,7 +9,8 @@ deployment:
   tasks:
     - export DEPLOYPATH=/home/igdmacom/crm.igdma.com
     - /bin/mkdir -p $DEPLOYPATH/uploads $DEPLOYPATH/tmp $DEPLOYPATH/docs
-    - /bin/cp -f package.json cpanel-entry.cjs firebase-applet-config.json $DEPLOYPATH/
+    - /bin/cp -f cpanel-entry.cjs firebase-applet-config.json $DEPLOYPATH/
+    - /bin/cp -f docs/cpanel-package.json $DEPLOYPATH/package.json
     - /bin/cp -f docs/cpanel-postgres-schema.sql docs/cpanel-mysql-schema.sql docs/cpanel.env.example docs/cpanel.htaccess.example $DEPLOYPATH/docs/
     - /bin/rm -rf $DEPLOYPATH/dist $DEPLOYPATH/dist-server
     - /bin/cp -R dist $DEPLOYPATH/
