@@ -230,12 +230,12 @@ export function useIsClientApk(): {
           : next,
       );
     };
-    window.addEventListener('hashchange', sync);
     window.addEventListener('popstate', sync);
+    window.addEventListener('hashchange', sync);
     window.addEventListener('iclient:querychange', sync);
     return () => {
-      window.removeEventListener('hashchange', sync);
       window.removeEventListener('popstate', sync);
+      window.removeEventListener('hashchange', sync);
       window.removeEventListener('iclient:querychange', sync);
     };
   }, []);

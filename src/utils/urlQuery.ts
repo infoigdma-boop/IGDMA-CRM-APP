@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 
 const QUERY_EVENT = 'iclient:querychange';
 
+function isFileProtocol(): boolean {
+  return typeof window !== 'undefined' && window.location.protocol === 'file:';
+}
+
 export function splitHashParts(hash?: string): { pathPart: string; queryPart: string } {
   const raw = (hash ?? (typeof window !== 'undefined' ? window.location.hash : '')).replace(/^#/, '');
   const qIdx = raw.indexOf('?');
@@ -14,10 +18,37 @@ export function splitHashParts(hash?: string): { pathPart: string; queryPart: st
   };
 }
 
+export function getCurrentRouteParts(): { pathPart: string; queryPart: string } {
+  if (typeof window === 'undefined') return { pathPart: '', queryPart: '' };
+  if (isFileProtocol()) {
+    return splitHashParts(window.location.hash);
+  }
+  // If an older hash route link (e.g. /#/feed?post=123) is open before migration, read from it seamlessly
+  const hash = window.location.hash || '';
+  if (hash.startsWith('#/')) {
+    return splitHashParts(hash);
+  }
+  return {
+    pathPart: window.location.pathname || '/',
+    queryPart: (window.location.search || '').replace(/^\?/, ''),
+  };
+}
+
 export function getHashQueryParams(): URLSearchParams {
   if (typeof window === 'undefined') return new URLSearchParams();
-  const { queryPart } = splitHashParts(window.location.hash);
-  return new URLSearchParams(queryPart);
+  if (isFileProtocol()) {
+    return new URLSearchParams(splitHashParts(window.location.hash).queryPart);
+  }
+  const params = new URLSearchParams(window.location.search || '');
+  // Include any legacy hash query params if still present
+  const hash = window.location.hash || '';
+  if (hash.startsWith('#/')) {
+    const legacy = new URLSearchParams(splitHashParts(hash).queryPart);
+    legacy.forEach((v, k) => {
+      if (!params.has(k)) params.set(k, v);
+    });
+  }
+  return params;
 }
 
 export function getHashQueryParam(key: string): string | null {
@@ -27,11 +58,47 @@ export function getHashQueryParam(key: string): string | null {
 export function serializeHashWithQuery(pathPart: string, params: URLSearchParams): string {
   const cleanPath = pathPart.replace(/^\/+/, '');
   const qs = params.toString();
-  return `#/${cleanPath}${qs ? `?${qs}` : ''}`;
+  if (isFileProtocol()) {
+    return `#/${cleanPath}${qs ? `?${qs}` : ''}`;
+  }
+  return `/${cleanPath}${qs ? `?${qs}` : ''}`;
+}
+
+export function navigateToRealUrl(
+  targetPath: string,
+  options: { replace?: boolean } = {},
+): void {
+  if (typeof window === 'undefined') return;
+  if (isFileProtocol()) {
+    const clean = targetPath.startsWith('#')
+      ? targetPath
+      : `#/${targetPath.replace(/^\/+/, '')}`;
+    if (window.location.hash !== clean) {
+      if (options.replace) {
+        window.history.replaceState(null, '', clean);
+      } else {
+        window.history.pushState(null, '', clean);
+      }
+      window.dispatchEvent(new CustomEvent(QUERY_EVENT));
+    }
+    return;
+  }
+
+  const normalized = targetPath.startsWith('/') ? targetPath : `/${targetPath.replace(/^#?\/*/, '')}`;
+  const current = `${window.location.pathname}${window.location.search}`;
+  if (current === normalized && !window.location.hash.startsWith('#/')) {
+    return;
+  }
+  if (options.replace) {
+    window.history.replaceState(null, '', normalized);
+  } else {
+    window.history.pushState(null, '', normalized);
+  }
+  window.dispatchEvent(new CustomEvent(QUERY_EVENT));
 }
 
 /**
- * Updates one or more URL query parameters inside the current hash route (`#/tab/sub?k=v`).
+ * Updates one or more query parameters on the real URL (`/tab/sub?k=v`).
  * Empty/null/undefined values delete the parameter cleanly.
  */
 export function updateHashQuery(
@@ -39,7 +106,7 @@ export function updateHashQuery(
   options: { push?: boolean } = {},
 ): void {
   if (typeof window === 'undefined') return;
-  const { pathPart, queryPart } = splitHashParts(window.location.hash);
+  const { pathPart, queryPart } = getCurrentRouteParts();
   const params = new URLSearchParams(queryPart);
 
   let changed = false;
@@ -59,19 +126,19 @@ export function updateHashQuery(
 
   if (!changed) return;
 
-  const basePath = pathPart || 'feed';
-  const nextHash = serializeHashWithQuery(basePath, params);
+  const basePath = pathPart.replace(/^\/+/, '') || 'feed';
+  const nextUrl = serializeHashWithQuery(basePath, params);
   if (options.push) {
-    window.history.pushState(null, '', nextHash);
+    window.history.pushState(null, '', nextUrl);
   } else {
-    window.history.replaceState(null, '', nextHash);
+    window.history.replaceState(null, '', nextUrl);
   }
   window.dispatchEvent(new CustomEvent(QUERY_EVENT));
 }
 
 /**
- * Reactive React hook binding a UI state value directly to a URL hash query key.
- * Defaults (e.g. 'All' or '') are omitted from the URL to keep links concise unless stored.
+ * Reactive React hook binding a UI state value directly to a real URL query parameter.
+ * Defaults (e.g. 'All' or '') are omitted from the URL to keep links clean.
  */
 export function useUrlQueryState<T extends string = string>(
   key: string,
@@ -93,9 +160,11 @@ export function useUrlQueryState<T extends string = string>(
       setValue((prev) => (prev === next ? prev : next));
     };
     sync();
+    window.addEventListener('popstate', sync);
     window.addEventListener('hashchange', sync);
     window.addEventListener(QUERY_EVENT, sync);
     return () => {
+      window.removeEventListener('popstate', sync);
       window.removeEventListener('hashchange', sync);
       window.removeEventListener(QUERY_EVENT, sync);
     };

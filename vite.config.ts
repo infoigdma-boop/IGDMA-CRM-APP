@@ -11,7 +11,7 @@ export default defineConfig(() => {
   let resolvedOutDir = 'dist';
 
   return {
-    base: './',
+    base: process.env.VITE_CLIENT_ONLY === 'true' ? './' : '/',
     plugins: [
       react(),
       tailwindcss(),

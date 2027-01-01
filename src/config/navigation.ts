@@ -108,7 +108,12 @@ export function buildHashUrl(
   queryParams?: Record<string, string | null | undefined>,
 ): string {
   const cleanSub = (subPage || '').trim().toLowerCase();
-  const basePath = cleanSub && getSubPageMeta(tab, cleanSub) ? `#/${tab}/${cleanSub}` : `#/${tab}`;
+  const isFile = typeof window !== 'undefined' && window.location.protocol === 'file:';
+  const prefix = isFile ? '#/' : '/';
+  const basePath =
+    cleanSub && getSubPageMeta(tab, cleanSub)
+      ? `${prefix}${tab}/${cleanSub}`
+      : `${prefix}${tab}`;
   if (!queryParams) return basePath;
   const search = new URLSearchParams();
   for (const [k, v] of Object.entries(queryParams)) {
@@ -119,3 +124,5 @@ export function buildHashUrl(
   const qs = search.toString();
   return qs ? `${basePath}?${qs}` : basePath;
 }
+
+export const buildRouteUrl = buildHashUrl;

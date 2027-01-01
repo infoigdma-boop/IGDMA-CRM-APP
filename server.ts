@@ -654,7 +654,7 @@ async function bootstrap() {
     if (tabSlug === 'dashboard') {
       return `${origin}/`;
     }
-    return `${origin}/#/${tabSlug}`;
+    return `${origin}/${tabSlug}`;
   }
 
   function formatSummaryHtml(summary: string): string {
@@ -2340,7 +2340,7 @@ async function bootstrap() {
   app.get('/post/:postId', (req: Request, res: Response) => {
     const rawId = String(req.params.postId || '').trim();
     if (!/^[A-Za-z0-9_-]{3,120}$/.test(rawId)) {
-      res.redirect(302, '/#/feed');
+      res.redirect(302, '/feed');
       return;
     }
 
@@ -2351,7 +2351,7 @@ async function bootstrap() {
     const safeOrigin = /^https?:\/\/[A-Za-z0-9.:-]+$/.test(configuredBase)
       ? configuredBase
       : `${proto === 'http' ? 'http' : 'https'}://${host}`;
-    const browserUrl = `${safeOrigin}/#/feed?post=${encodedId}`;
+    const browserUrl = `${safeOrigin}/feed?post=${encodedId}`;
     const apkSchemeUrl = `iclient://feed?post=${encodedId}`;
     const intentUrl = `intent://feed?post=${encodedId}#Intent;scheme=iclient;package=com.igdma.client;S.browser_fallback_url=${encodeURIComponent(browserUrl)};end`;
 

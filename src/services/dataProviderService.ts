@@ -45,8 +45,10 @@ export interface SafeAiConfigView {
 export interface DataStatusResponse {
   ok: boolean;
   activeProvider: DbProviderMode;
+  activeEngine?: 'postgres' | 'mysql';
   authProvider: 'firebase';
   allowedTables: string[];
+  database?: MysqlReadinessStatus;
   mysql: MysqlReadinessStatus;
   aiConfig: SafeAiConfigView;
   safetyBoundaries: {

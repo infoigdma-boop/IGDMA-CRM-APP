@@ -14,7 +14,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist dist-server server.js",
     "lint": "tsc --noEmit",
-    "test:db": "tsx --test tests/db-provider.test.ts"
+    "test:db": "tsx --test tests/db-provider.test.ts",
+    "migrate:mysql-to-pg": "tsx scripts/migrate-mysql-to-postgres.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

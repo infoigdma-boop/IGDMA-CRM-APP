@@ -337,15 +337,17 @@ export function mountMysqlRoutes(app: Express, opts: MountOptions): void {
     res.sendFile(resolved);
   });
 
-  // 3. Database Provider Status & One-Click MySQL Readiness Check
+  // 3. Database Provider Status & One-Click SQL Readiness Check
   app.get('/api/admin/data/status', requireAdmin, async (_req, res) => {
     const readiness = await checkMysqlReadiness();
     const { safeView } = await readResolvedAiConfig();
     res.json({
       ok: true,
       activeProvider: getDbProvider(),
+      activeEngine: readiness.engine,
       authProvider: 'firebase',
       allowedTables: [...CANONICAL_TABLES],
+      database: readiness,
       mysql: readiness,
       aiConfig: safeView,
       safetyBoundaries: {

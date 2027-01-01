@@ -50,15 +50,21 @@ import { SettingsPage, type SettingsTab } from './pages/SettingsPage';
 import { AdminControlPage } from './pages/AdminControlPage';
 import { ClientAiPage } from './pages/ClientAiPage';
 import { buildHashUrl, getSubPageMeta } from './config/navigation';
-import { getHashQueryParam, getHashQueryParams, splitHashParts, updateHashQuery } from './utils/urlQuery';
+import {
+  getCurrentRouteParts,
+  getHashQueryParam,
+  getHashQueryParams,
+  navigateToRealUrl,
+  updateHashQuery,
+} from './utils/urlQuery';
 import type { AdminCmsTab, AppTab } from './types/crm';
 
 const VALID_TABS = new Set<AppTab>(NAV_ITEMS.map((i) => i.id));
 
 function parseHashRoute(): { tab: AppTab; subPage?: string } {
   if (typeof window === 'undefined') return { tab: 'feed' };
-  const { pathPart } = splitHashParts(window.location.hash);
-  const cleaned = pathPart.replace(/^\/+/, '').trim().toLowerCase();
+  const { pathPart } = getCurrentRouteParts();
+  const cleaned = pathPart.replace(/^\/+|\/+$/g, '').trim().toLowerCase();
   if (!cleaned) return { tab: 'feed' };
   const [rawTab, rawSub] = cleaned.split('/');
   const tab = VALID_TABS.has(rawTab as AppTab) ? (rawTab as AppTab) : 'feed';
@@ -298,8 +304,26 @@ const WorkspaceRouter: React.FC = () => {
     };
   }, [isClientApk]);
 
+  // Upgrade any legacy hash URL (e.g. /#/feed?post=123) to a real clean URL once on load
   useEffect(() => {
-    const onHash = () => {
+    if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
+    if (window.location.hash.startsWith('#/')) {
+      const { pathPart, queryPart } = getCurrentRouteParts();
+      const cleanPath = pathPart.replace(/^\/+/, '') || 'feed';
+      const merged = new URLSearchParams(window.location.search || '');
+      if (queryPart) {
+        new URLSearchParams(queryPart).forEach((v, k) => {
+          if (!merged.has(k)) merged.set(k, v);
+        });
+      }
+      const qs = merged.toString();
+      window.history.replaceState(null, '', `/${cleanPath}${qs ? `?${qs}` : ''}`);
+      window.dispatchEvent(new CustomEvent('iclient:querychange'));
+    }
+  }, []);
+
+  useEffect(() => {
+    const syncRoute = () => {
       const parsed = parseHashRoute();
       setActiveTab(parsed.tab);
       setSubPages((prev) => ({
@@ -309,8 +333,12 @@ const WorkspaceRouter: React.FC = () => {
       const urlQ = getHashQueryParam('q') || '';
       setSearchQuery((prev) => (prev === urlQ ? prev : urlQ));
     };
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
   }, []);
 
   useEffect(() => {
@@ -319,14 +347,15 @@ const WorkspaceRouter: React.FC = () => {
       const pendingSvcId = sessionStorage.getItem('igdma_pending_service_id');
       if (pendingSvcId) {
         setActiveTab('services');
-        if (window.location.hash !== '#/services') {
-          window.location.hash = '#/services';
-        }
+        navigateToRealUrl('/services', { replace: true });
         return;
       }
-      if (!window.location.hash || window.location.hash === '#' || window.location.hash === '#/') {
+      const { pathPart } = getCurrentRouteParts();
+      const cleanedPath = pathPart.replace(/^\/+|\/+$/g, '');
+      if (!cleanedPath) {
         setActiveTab('feed');
-        window.location.hash = '#/feed';
+        const qs = typeof window !== 'undefined' ? window.location.search || '' : '';
+        navigateToRealUrl(`/feed${qs}`, { replace: true });
       }
     } catch {
       // ignore storage errors
@@ -357,14 +386,12 @@ const WorkspaceRouter: React.FC = () => {
       setActiveTab(candidate);
       setSubPages((prev) => ({ ...prev, [candidate]: validSub }));
       setSearchQuery(parsedQuery.q || '');
-      const targetHash = buildHashUrl(
+      const targetUrl = buildHashUrl(
         candidate,
         validSub,
         Object.keys(parsedQuery).length > 0 ? parsedQuery : undefined,
       );
-      if (window.location.hash !== targetHash) {
-        window.location.hash = targetHash;
-      }
+      navigateToRealUrl(targetUrl, { replace: false });
     };
 
     const queued = consumePendingNavTab();
@@ -394,10 +421,8 @@ const WorkspaceRouter: React.FC = () => {
     setSubPages((prev) => ({ ...prev, [tab]: cleanSub }));
     const nextSearch = queryParams?.q ? String(queryParams.q) : '';
     setSearchQuery(nextSearch);
-    const targetHash = buildHashUrl(tab, cleanSub, queryParams);
-    if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
-    }
+    const targetUrl = buildHashUrl(tab, cleanSub, queryParams);
+    navigateToRealUrl(targetUrl, { replace: false });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -412,10 +437,8 @@ const WorkspaceRouter: React.FC = () => {
         queryObj![key] = val;
       });
     }
-    const targetHash = buildHashUrl(tab, cleanSub, queryObj);
-    if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
-    }
+    const targetUrl = buildHashUrl(tab, cleanSub, queryObj);
+    navigateToRealUrl(targetUrl, { replace: true });
   };
 
   const renderRouteContent = () => {

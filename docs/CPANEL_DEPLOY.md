@@ -33,6 +33,7 @@ Choose either method:
   ```bash
   psql -h PG_HOST -p 5432 -U PG_USER -d PG_DATABASE -f docs/cpanel-postgres-schema.sql
   ```
+  *(If using a custom `PG_SCHEMA` other than `public`, run `CREATE SCHEMA IF NOT EXISTS your_schema; SET search_path TO your_schema;` before executing the SQL.)*
 
 ## 3. Create Subdomain, SSL & Firebase Auth Domains
 1. Open **cPanel → Domains** and create **`crm.igdma.com`**.
@@ -77,7 +78,15 @@ This app **never** automatically migrates, deletes, or overwrites existing MySQL
    - Firebase: export Firestore collections via Firebase Console / `gcloud firestore export`.
 2. **Keep `DB_PROVIDER` unchanged** (`mysql` or `firebase`) until PostgreSQL is verified.
 3. **Create the 20 empty PostgreSQL tables** using `docs/cpanel-postgres-schema.sql` and verify `20/20` via **Check PostgreSQL Readiness**.
-4. **Copy records table-by-table in read-only mode** from your source (MySQL/Firestore) into PostgreSQL using `INSERT ... ON CONFLICT ("id") DO NOTHING` (so existing rows are never overwritten). Each table shares the exact columns `("id", "slug", "title", "status", "data", "created_at", "updated_at")`.
+4. **Copy records table-by-table in read-only mode** from MySQL into PostgreSQL using the built-in safe migration helper (never deletes or overwrites existing rows — uses `ON CONFLICT ("id") DO NOTHING`):
+   ```bash
+   # Step 1: Dry-run (read-only row count comparison)
+   npm run migrate:mysql-to-pg
+
+   # Step 2: Copy only missing rows after verifying counts & backups
+   npm run migrate:mysql-to-pg -- --execute
+   ```
+   Each table shares the exact columns `("id", "slug", "title", "status", "data", "created_at", "updated_at")`.
 5. **Note on encrypted AI keys**: If you keep the exact same `SETTINGS_ENCRYPTION_KEY`, encrypted `settings.ai_agent_config` values decrypt identically in PostgreSQL; otherwise simply re-enter keys once in **Admin AI Agent → AI Config**.
 6. **Verify row counts** in both source and target:
    ```sql
