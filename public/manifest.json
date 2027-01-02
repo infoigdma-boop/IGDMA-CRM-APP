@@ -1,0 +1,17 @@
+{
+  "name": "IGDMA Agency CRM & iChat",
+  "short_name": "IGDMA CRM",
+  "description": "International Growth & Digital Marketing Agency CRM and Client Portal",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/assets/aistudio/Glossy-Multicolor-Ribbon-Logo-1024x683_a1a24a51.png",
+      "sizes": "192x192 512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

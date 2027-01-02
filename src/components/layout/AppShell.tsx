@@ -48,6 +48,7 @@ import {
   requestOpenApkUpdateModal,
   type ApkUpdateSummary,
 } from '../../services/apkUpdateService';
+import { MobileAppDownloadBanner } from './MobileAppDownloadBanner.tsx';
 import {
   CLIENT_APK_ALLOWED_TABS,
   sanitizeCustomApkBottomTabs,
@@ -1338,6 +1339,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         onClose={() => setPhotoMenuOpen(false)}
         onEditProfile={openProfileSettings}
       />
+      <MobileAppDownloadBanner />
     </div>
   );
 };

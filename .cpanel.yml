@@ -11,7 +11,7 @@ deployment:
     - /bin/mkdir -p $DEPLOYPATH/uploads $DEPLOYPATH/tmp $DEPLOYPATH/docs
     - /bin/cp -f cpanel-entry.cjs firebase-applet-config.json $DEPLOYPATH/
     - /bin/cp -f docs/cpanel-package.json $DEPLOYPATH/package.json
-    - /bin/cp -f docs/cpanel-postgres-schema.sql docs/cpanel-mysql-schema.sql docs/cpanel.env.example docs/cpanel.htaccess.example $DEPLOYPATH/docs/
+    - /bin/cp -f docs/cpanel-postgres-schema.sql docs/cpanel-mysql-schema.sql docs/cpanel.env.example docs/cpanel.env docs/cpanel.htaccess.example $DEPLOYPATH/docs/
     - /bin/rm -rf $DEPLOYPATH/dist $DEPLOYPATH/dist-server
     - /bin/cp -R dist $DEPLOYPATH/
     - /bin/cp -R dist-server $DEPLOYPATH/

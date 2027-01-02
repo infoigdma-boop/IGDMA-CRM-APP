@@ -41,7 +41,7 @@ jobs:
           cp -R dist dist-server cpanel-release/
           cp cpanel-entry.cjs firebase-applet-config.json cpanel-release/
           cp docs/cpanel-package.json cpanel-release/package.json
-          cp docs/cpanel-postgres-schema.sql docs/cpanel-mysql-schema.sql docs/cpanel.env.example docs/cpanel.htaccess.example cpanel-release/docs/
+          cp docs/cpanel-postgres-schema.sql docs/cpanel-mysql-schema.sql docs/cpanel.env.example docs/cpanel.env docs/cpanel.htaccess.example cpanel-release/docs/
 
       - name: Upload cPanel release artifact
         uses: actions/upload-artifact@v4

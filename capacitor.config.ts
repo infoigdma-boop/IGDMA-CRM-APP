@@ -4,6 +4,8 @@ const config = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
+    url: 'https://crm.igdma.com',
+    cleartext: false,
   },
   android: {
     allowMixedContent: false,
