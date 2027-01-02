@@ -100,5 +100,7 @@ This app **never** automatically migrates, deletes, or overwrites existing MySQL
 ## 8. Future Updates (AI Studio → GitHub → cPanel)
 1. Push changes from **AI Studio** to **GitHub**.
 2. On cPanel:
-   - **With SSH**: `cd ~/igdma-website && git pull origin main && npm install && npm run test:db && npm run build:cpanel`, then deploy via `.cpanel.yml` (after setting `CPANEL_USERNAME`).
+   - **With SSH**: `cd ~/igdma-website && git pull origin main && npm install && npm run test:db && npm run build:cpanel`, then deploy via `.cpanel.yml`.
    - **Without SSH**: extract the latest **`igdma-cpanel-release`** zip from GitHub Actions into `~/crm.igdma.com` (never overwrite `.env` or `uploads/`), and click **Restart** in **Setup Node.js App**.
+
+The GitHub workflow validates the build and publishes the release artifact; it does not connect to cPanel. A GitHub push deploys automatically only if cPanel Git Version Control is connected and its deployment is triggered there.
